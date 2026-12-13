@@ -1,3 +1,5 @@
+@AGENTS.md
+
 
 # AX-Lead — Claude Code
 

@@ -712,9 +712,13 @@ function weekly() {
   }
   const ownersByTask = new Map();
   const taskIdsByOwner = new Map();
+  const unknownTasks = new Set();
   for (const { task, subtask } of rows) {
     const owner = subtask.owner;
-    if (!owner || ['unknown', '미정', '담당자 미정'].includes(owner)) continue;
+    if (!owner || ['unknown', '미정', '담당자 미정'].includes(owner)) {
+      unknownTasks.add(task.id);
+      continue;
+    }
     if (!ownersByTask.has(task.id)) ownersByTask.set(task.id, new Set());
     if (!taskIdsByOwner.has(owner)) taskIdsByOwner.set(owner, new Set());
     ownersByTask.get(task.id).add(owner);
@@ -766,7 +770,7 @@ function weekly() {
       ).length;
       return `<tr><th title="${esc(ownerName(owner))}">${esc(ownerName(owner))}</th><td>${assigned.size}개</td><td class="${review ? 'has-review' : ''}">${review}건</td></tr>`;
     })
-    .join('')}</tbody></table></div></aside></div>${summaryTasks()}</section>`;
+    .join('')}${unknownTasks.size ? `<tr class="owner-unknown"><th><span class="check-tag">작업자 미상</span></th><td>${unknownTasks.size}개</td><td>—</td></tr>` : ''}</tbody></table></div></aside></div>${summaryTasks()}</section>`;
 }
 function projectToolbar() {
   return `<div class="project-toolbar">${linearTheme() ? '' : `<strong class="project-list-label">모든 프로젝트 <span>${projects.length}</span></strong>`}<div class="toolbar-filters"><label class="searchbox">${icon('search', 16)}<input id="homeSearch" aria-label="프로젝트·태스크 검색" placeholder="프로젝트·태스크 검색" value="${esc(state.query)}"><kbd>/</kbd></label><label class="select-filter"><span class="sr-only">담당자</span><select id="ownerFilter">${['전체', ...teamOwners()].map((x) => `<option ${state.owner === x ? 'selected' : ''} value="${esc(x)}">${x === '전체' ? '모든 담당자' : esc(ownerName(x))}</option>`).join('')}</select></label>${statusFilters(projectFilterTasks(), state.projectStatus, 'project-status')}</div></div>${linearTheme() ? '' : `<div class="project-sort-note">${icon('sort', 14)} 최근 순</div>`}`;

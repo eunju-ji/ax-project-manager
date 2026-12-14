@@ -89,6 +89,25 @@ describe('team evidence judgment', () => {
     expect(result.tasks[0].assignee_id).toBe(me);
   });
 
+  it('folds an earlier email-less namesake into the connected member once the member appears', async () => {
+    const prior = {
+      ...snap(),
+      persons: [{ person_id: 'person-source-old', display_name: '은주' }],
+      tasks: [{ task_id: 'T-old', project_id: 'existing', title: '이전 일', assignee_id: 'person-source-old', status: 'in_progress' }],
+      worklogs: [{ worklog_id: 'W-old', task_id: 'T-old', performer_id: 'person-source-old', title: '이전 작업', performed_at: monday }],
+    };
+    const member = { userId: 'u-1', name: '은주', author: true, assignee: false };
+    reply(response([{ ...action, owner: undefined, plan: undefined, work: [{ ...action.work[0], actor: '은주' }] }]));
+    const result = (await judgeTeam(prior, [{ ...evidence, actor: '은주', member }])) as {
+      persons: { person_id: string; merged_into?: string }[];
+      tasks: { task_id: string; assignee_id: string }[];
+      worklogs: { worklog_id: string; performer_id: string }[];
+    };
+    expect(result.persons.find((p) => p.person_id === 'person-source-old')?.merged_into).toBe('person-os-u-1');
+    expect(result.tasks.find((t) => t.task_id === 'T-old')?.assignee_id).toBe('person-os-u-1');
+    expect(result.worklogs.find((w) => w.worklog_id === 'W-old')?.performer_id).toBe('person-os-u-1');
+  });
+
   it('gives an ownerless task to the person who did its recorded work', async () => {
     reply(response([{ ...action, owner: undefined, plan: undefined }]));
     const result = (await judgeTeam(snap(), [evidence])) as {

@@ -792,6 +792,7 @@ class Merge {
     const mapped = mappings.find((m) => m.user_id === member.userId);
     if (mapped) mapped.person_id = key;
     else mappings.push({ user_id: member.userId, person_id: key });
+    this.absorbNamesakes(key, [member.name, ...aliases], basis, confidence);
     return key;
   }
 
@@ -821,6 +822,30 @@ class Merge {
     }
     this.save('persons', key, { display_name: name, email_digest: emailDigest }, basis, confidence);
     return key;
+  }
+
+  // Email-less persons made from the member's name before the member was known are the
+  // member: their work moves over so one person shows up once.
+  absorbNamesakes(key: string, names: string[], basis: string[], confidence: number) {
+    const from = new Set<unknown>(
+      names
+        .flatMap((n) => personsNamed(this.data, n))
+        .filter((p) => p.person_id !== key && !p.email_digest && !str(p.person_id).startsWith('person-os-'))
+        .map((p) => p.person_id),
+    );
+    if (!from.size) return;
+    for (const id of from) this.save('persons', str(id), { merged_into: key }, basis, confidence);
+    for (const t of this.data.tasks) {
+      const people = Array.isArray(t.assigned_person_ids) ? t.assigned_person_ids : [];
+      const fields: Row = {};
+      if (from.has(t.assignee_id) && !guarded(this.data, t, 'tasks', 'assignee_id')) fields.assignee_id = key;
+      if (people.some((id) => from.has(id)))
+        fields.assigned_person_ids = [...new Set(people.map((id) => (from.has(id) ? key : id)))];
+      if (Object.keys(fields).length) this.save('tasks', str(t.task_id), fields, basis, confidence);
+    }
+    for (const w of this.data.worklogs)
+      if (from.has(w.performer_id) && !guarded(this.data, w, 'worklogs', 'performer_id'))
+        this.save('worklogs', str(w.worklog_id), { performer_id: key }, basis, confidence);
   }
 
   // A plan proof that names its assignee is an explicit assignment by that person's name.

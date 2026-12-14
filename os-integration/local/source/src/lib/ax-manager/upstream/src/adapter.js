@@ -188,9 +188,6 @@
             completionBasis: t.completion_basis || undefined,
             ...(kstDay(t.eta) ? { eta: kstDay(t.eta) } : {}),
             ...(typeof t.eta_basis === 'string' && t.eta_basis ? { etaBasis: t.eta_basis } : {}),
-            ...(typeof t.effort_plan === 'number' && Number.isFinite(t.effort_plan) && t.effort_plan >= 0
-              ? { effortPlan: t.effort_plan }
-              : {}),
             ...execution(t, logs.filter((w) => w.task_id === t.task_id)),
             title: t.title,
             description: t.description || undefined,

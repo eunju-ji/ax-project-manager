@@ -143,8 +143,7 @@
       "status": "in_progress",
       "assignee_id": "p-kim",
       "start_date": "2026-12-10",
-      "due_date": "2026-12-17",
-      "effort_plan": 4
+      "due_date": "2026-12-17"
     },
     {
       "plan_source": "activity",
@@ -162,7 +161,6 @@
       "assignee_id": "p-lee",
       "start_date": "2026-12-16",
       "due_date": "2026-12-19",
-      "effort_plan": 3,
       "assigned_at": "2026-12-12"
     },
     {
@@ -183,8 +181,7 @@
       "status": "in_progress",
       "assignee_id": "p-park",
       "start_date": "2026-12-07",
-      "due_date": "2026-12-16",
-      "effort_plan": 6
+      "due_date": "2026-12-16"
     },
     {
       "plan_source": "activity",

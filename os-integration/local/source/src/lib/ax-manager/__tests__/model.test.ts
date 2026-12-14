@@ -322,7 +322,8 @@ describe('weekly report on the synthetic ledger', () => {
       etaBasis: '2팀 일정 변경 요청 메일',
       expectedEnd: '2026-12-22',
     });
-    expect(tasks.get('T-search-eval')).toMatchObject({ expectedEnd: '2026-12-17', effortPlan: 4 });
+    expect(tasks.get('T-search-eval')).toMatchObject({ expectedEnd: '2026-12-17' });
+    expect(tasks.get('T-search-eval')).not.toHaveProperty('effortPlan');
     expect(tasks.get('T-mgr-sheet')).toMatchObject({ expectedEnd: null });
     const row = (fields: Record<string, unknown>) =>
       adapt({
@@ -361,30 +362,49 @@ describe('weekly report on the synthetic ledger', () => {
     const row = report.lastWeek.progressed.find((r: { taskId: string }) => r.taskId === 'T-mgr-weekly');
     expect(row.worklogs).toEqual(['주간 보고 규칙 정리', '주간 보고 집계 구현', '주간 보고 테스트 작성']);
     expect(row.moreWorklogs).toBe(1);
-    expect(row.effortPlan).toBe(6);
     const text = model.weeklyReportText(report, (id: string) =>
       fixture.persons.find((p: { person_id: string }) => p.person_id === id)?.display_name ?? id,
     );
-    expect(text).toContain('- 2팀 이관 완료 (박도윤, 김하늘) · 12/9~12/14 · 종료 예정 12/22 · 투입 4일');
-    expect(text).toContain('- 시트 주간 탭 정리 (이서준) · 작업 없음 · 종료 예정 미정 · 투입 0일');
+    expect(text).toContain('- 2팀 이관 완료 (박도윤, 김하늘) · 12/9~12/11 · 종료 예정 12/22');
+    expect(text).toContain('- 2팀 이관 완료 (박도윤) · 12/9~12/14 · 종료 예정 12/22');
+    expect(text).not.toContain('투입');
+    expect(text).toContain('- 시트 주간 탭 정리 (이서준) · 작업 없음 · 종료 예정 미정');
     expect(text).toContain('    · 외 1건');
   });
-  it('a person can correct eta and effort_plan within range', () => {
+  it('a last-week row stops its actual period at that week end', () => {
+    const row = report.lastWeek.progressed.find((r: { taskId: string }) => r.taskId === 'T-search-eval');
+    // Work on 12/10, 12/11 and 12/14: the last-week row ends on 12/11, this week's on 12/14.
+    expect(row).toMatchObject({ actualStart: '2026-12-10', actualEnd: '2026-12-11' });
+    const now = report.thisWeek.continuing.find((r: { taskId: string }) => r.taskId === 'T-search-eval');
+    expect(now).toMatchObject({ actualEnd: '2026-12-14' });
+  });
+  it('marks only open tasks whose plan or expected end a person still has to write', () => {
+    const all = [
+      ...report.lastWeek.completed, ...report.lastWeek.progressed, ...report.thisWeek.completed,
+      ...report.thisWeek.continuing, ...report.thisWeek.starting, ...report.stalled,
+    ];
+    const by = (id: string) => all.find((r: { taskId: string }) => r.taskId === id);
+    expect(by('T-mgr-sheet')).toMatchObject({ open: true, needs: { plan: true, expected: 'none' } });
+    expect(by('T-mgr-ai')).toMatchObject({ needs: { plan: false, expected: 'past' } });
+    expect(by('T-search-eval')).toMatchObject({ needs: { plan: false, expected: '' } });
+    expect(by('T-drive-13')).toMatchObject({ open: false, needs: { plan: false, expected: '' } });
+  });
+  it('a person can correct eta within range and effort is no longer accepted', () => {
     const base = {
       ...fixture,
       tasks: fixture.tasks.map((t: Record<string, unknown>) => ({ ...t })),
     };
     const apply = (fields: Record<string, unknown>) =>
       correct(base, { entity: 'task', op: 'update', id: 'T-search-eval', version: 1, fields }, 'p-kim', 'c1', '2026-12-14T00:00:00Z');
-    const next = apply({ eta: '2026-12-21', effort_plan: '5.5' }).dataset;
+    const next = apply({ eta: '2026-12-21' }).dataset;
     expect(next.tasks.find((t: { task_id: string }) => t.task_id === 'T-search-eval')).toMatchObject({
       eta: '2026-12-21',
       eta_basis: '직접 입력',
-      effort_plan: 5.5,
     });
     expect(() => apply({ eta: '2026-13-01' })).toThrow('invalid_date');
-    expect(() => apply({ effort_plan: '366' })).toThrow('invalid_value');
-    expect(() => apply({ effort_plan: -1 })).toThrow('invalid_value');
-    expect(apply({ eta: null, effort_plan: null }).result.ok).toBe(true);
+    expect(() => apply({ effort_plan: 4 })).toThrow('invalid_field');
+    expect(apply({ eta: null }).result.ok).toBe(true);
+    expect(apply({ start_date: '2026-12-11' }).result.ok).toBe(true);
+    expect(() => apply({ start_date: '2026-12-20' })).toThrow('invalid_range');
   });
 });

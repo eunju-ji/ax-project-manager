@@ -537,13 +537,17 @@
   // Weekly report (ADR 2026-12-14 §2–4). Plan = start/due only; actual = worklog days.
   const knownLogs = (t) =>
     (t.subtasks || []).filter((s) => s.performedAtPrecision !== 'unknown' && day(s.performedAt));
-  const taskActual = (t) => {
-    const logs = knownLogs(t),
+  // `until` cuts the actual period at a report's last day so a past week never shows later work.
+  const taskActual = (t, until) => {
+    const logs = knownLogs(t).filter((s) => !until || day(s.performedAt) <= until),
       days = logs.map((s) => day(s.performedAt)).sort(),
-      completed = t.status === 'completed' ? day(t.completedAt) : '';
+      completed =
+        t.status === 'completed' && (!until || day(t.completedAt) <= until)
+          ? day(t.completedAt)
+          : '';
     return {
-      actualStart: t.actualStart || days[0] || '',
-      actualEnd: t.actualEnd || completed || days.at(-1) || '',
+      actualStart: (!until && t.actualStart) || days[0] || '',
+      actualEnd: (!until && t.actualEnd) || completed || days.at(-1) || '',
       workDays: Number.isInteger(t.workDays)
         ? t.workDays
         : new Set(logs.map((s) => (s.ownerId || s.owner || '') + '|' + day(s.performedAt))).size,
@@ -557,7 +561,7 @@
   const completedBy = (t, date) =>
     t.status === 'completed' &&
     (!day(t.completedAt) || day(t.completedAt) <= date);
-  const reportRow = (project, task, range, limit = 3) => {
+  const reportRow = (project, task, range, until, limit = 3) => {
     const logs = knownLogs(task)
         .filter((s) => !range || inRange(day(s.performedAt), range))
         .sort((a, b) => timestamp(a.performedAt) - timestamp(b.performedAt)),
@@ -581,10 +585,16 @@
       moreWorklogs: Math.max(0, titles.length - limit),
       planStart: day(task.startDate),
       planEnd: day(task.dueDate),
-      ...taskActual(task),
-      effortPlan: typeof task.effortPlan === 'number' ? task.effortPlan : null,
+      eta: day(task.eta),
+      ...taskActual(task, until),
     };
   };
+  // What a person still has to write: no plan dates, or an open task whose expected end is
+  // missing or already past. Everything else comes from evidence.
+  const reportNeeds = (row, asOf, open) => ({
+    plan: open && !row.planStart && !row.planEnd,
+    expected: !open ? '' : !row.expectedEnd ? 'none' : row.expectedEnd < asOf ? 'past' : '',
+  });
   const weeklyReport = (view, asOf) => {
     const d = day(asOf),
       thisWeek = weekRange(d, 0),
@@ -606,13 +616,17 @@
       const logs = knownLogs(t).map((s) => day(s.performedAt)),
         has = (r) => logs.some((x) => inRange(x, r)),
         open = !completedBy(t, d),
-        closed = project.state === 'closed';
+        closed = project.state === 'closed',
+        row = (range, until) => {
+          const r = reportRow(project, t, range, until);
+          return { ...r, open: open && !closed, needs: reportNeeds(r, d, open && !closed) };
+        };
       if (t.status === 'completed' && inRange(day(t.completedAt), lastWeek))
-        out.lastWeek.completed.push(reportRow(project, t, lastWeek));
+        out.lastWeek.completed.push(row(lastWeek, lastWeek.end));
       if (has(lastWeek) && !completedBy(t, lastWeek.end))
-        out.lastWeek.progressed.push(reportRow(project, t, lastWeek));
+        out.lastWeek.progressed.push(row(lastWeek, lastWeek.end));
       if (t.status === 'completed' && inRange(day(t.completedAt), sofar))
-        out.thisWeek.completed.push(reportRow(project, t, sofar));
+        out.thisWeek.completed.push(row(sofar, d));
       if (!open || closed) continue;
       const start = day(t.startDate),
         due = day(t.dueDate),
@@ -622,14 +636,14 @@
         !before &&
         (inRange(start, thisWeek) || (t.status === 'planned' && !start && assigned))
       )
-        out.thisWeek.starting.push(reportRow(project, t, sofar));
+        out.thisWeek.starting.push(row(sofar, d));
       else if (
         has({ start: lastWeek.start, end: d }) ||
         overlaps({ startDate: start, dueDate: due }, thisWeek)
       )
-        out.thisWeek.continuing.push(reportRow(project, t, sofar));
+        out.thisWeek.continuing.push(row(sofar, d));
       else if (!has(recent) && !((due || start) >= thisWeek.start))
-        out.stalled.push(reportRow(project, t, null));
+        out.stalled.push(row(null, d));
     }
     const order = (a, b) =>
       Number(a.projectKind === 'ops') - Number(b.projectKind === 'ops') ||
@@ -680,10 +694,7 @@
                   ') · ' +
                   (span(r.actualStart, r.actualEnd) || '작업 없음') +
                   ' · 종료 예정 ' +
-                  (md(r.expectedEnd) || '미정') +
-                  ' · 투입 ' +
-                  r.workDays +
-                  '일',
+                  (md(r.expectedEnd) || '미정'),
                 ...r.worklogs.map((w) => '    · ' + w),
                 ...(r.moreWorklogs ? ['    · 외 ' + r.moreWorklogs + '건'] : []),
               ]),

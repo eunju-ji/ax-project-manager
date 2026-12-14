@@ -5,20 +5,24 @@ const path = require("node:path");
 const { safePath } = require("./ontology-handoff.cjs");
 
 const fixturePath = path.join(__dirname, "fixtures", "manager-weekly-sample.json");
+const { randomUUID } = require("node:crypto");
 const { makeView } = require(
   "../os-integration/local/source/src/lib/ax-manager/upstream/server/core/view.cjs",
 );
+const { correct } = require(
+  "../os-integration/local/source/src/lib/ax-manager/upstream/server/core/correction.cjs",
+);
 
 // Synthetic ledger -> the same makeView the OS API uses (ADR 2026-12-14).
-function sampleView() {
-  const ledger = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
+const readFixture = () => JSON.parse(fs.readFileSync(fixturePath, "utf8"));
+function sampleView(ledger = readFixture(), editable = false) {
   const view = makeView(ledger);
   return {
     ...view,
-    role: "viewer",
+    role: editable ? "member" : "viewer",
     isExample: false,
-    viewerConnected: false,
-    correctionReady: false,
+    viewerConnected: editable,
+    correctionReady: editable,
     version: "synthetic-preview",
     demoAsOf: ledger.demoAsOf || "2026-12-14",
     demoNotice: ledger.demoNotice || "합성 데이터",
@@ -28,7 +32,10 @@ function sampleView() {
   };
 }
 
-function createPreview(variant) {
+// --edit keeps a copy of the synthetic ledger in memory and applies the same correction.cjs
+// the OS API uses. Nothing is written to disk; a restart returns to the fixture.
+function createPreview(variant, { editable = false } = {}) {
+  let ledger = readFixture();
   if (!["local", "production"].includes(variant))
     throw new Error("local 또는 production을 선택하세요");
   const root = path.resolve(
@@ -40,10 +47,40 @@ function createPreview(variant) {
   );
   if (!fs.existsSync(path.join(root, "index.html")))
     throw new Error("선택한 화면 보존본이 없습니다");
+  function applyCorrection(request, response) {
+    let body = "";
+    request.on("data", (chunk) => {
+      body += chunk;
+      if (body.length > 65536) request.destroy();
+    });
+    request.on("end", () => {
+      response.setHeader("Content-Type", "application/json; charset=utf-8");
+      try {
+        const out = correct(
+          ledger,
+          JSON.parse(body),
+          ledger.persons[0].person_id,
+          randomUUID(),
+          new Date().toISOString(),
+        );
+        ledger = out.dataset;
+        response.end(JSON.stringify(out.result));
+      } catch (error) {
+        response.statusCode = error.status || 400;
+        response.end(JSON.stringify({ error: error.code || "invalid_correction" }));
+      }
+    });
+  }
   return http.createServer((request, response) => {
     const url = new URL(request.url, "http://127.0.0.1");
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("X-Content-Type-Options", "nosniff");
+    if (
+      editable &&
+      request.method === "POST" &&
+      url.pathname === "/api/ax-manager/work"
+    )
+      return applyCorrection(request, response);
     if (request.method !== "GET") return response.writeHead(405).end();
     if (url.pathname === "/")
       return response
@@ -53,7 +90,7 @@ function createPreview(variant) {
         .end();
     if (url.pathname === "/api/ax-manager/work") {
       response.setHeader("Content-Type", "application/json; charset=utf-8");
-      return response.end(JSON.stringify(sampleView()));
+      return response.end(JSON.stringify(sampleView(ledger, editable)));
     }
     if (url.pathname === "/api/ax-manager/demos") {
       response.setHeader("Content-Type", "application/json");
@@ -88,8 +125,9 @@ function createPreview(variant) {
 module.exports = { createPreview, sampleView };
 if (require.main === module) {
   const variant = process.argv[2] || "local";
+  const editable = process.argv.includes("--edit");
   const port = Number(process.env.PORT || (variant === "local" ? 8771 : 8772));
-  const server = createPreview(variant);
+  const server = createPreview(variant, { editable });
   server.on("error", (error) => {
     console.error(error.message);
     process.exitCode = 1;

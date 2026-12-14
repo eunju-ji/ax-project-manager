@@ -10,6 +10,7 @@
     "integration:typecheck": "node scripts/manager-typecheck.cjs",
     "integration:prepare": "node scripts/ontology-handoff.cjs prepare",
     "test:integration": "node --test os-integration/tests/*.test.cjs",
-    "test:preview": "node os-integration/tests/preview.browser.cjs"
+    "test:preview": "node os-integration/tests/preview.browser.cjs",
+    "preview:edit": "node scripts/manager-preview.cjs local --edit"
   }
 }

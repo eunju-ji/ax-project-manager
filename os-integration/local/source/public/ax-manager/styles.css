@@ -8447,3 +8447,61 @@ body[data-layout='layout-3'] .board-and-rail {
   color: var(--muted);
   font-size: var(--t2);
 }
+.report-week-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px 4px;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.report-week-toggle strong {
+  font-size: var(--t5);
+}
+.report-week-toggle small,
+.report-counts {
+  color: var(--muted);
+  font-size: var(--t2);
+}
+.report-counts em {
+  color: var(--late, #b4542f);
+  font-style: normal;
+  font-weight: 700;
+}
+.report-edit {
+  white-space: nowrap;
+}
+.report-input {
+  width: 8.6em;
+  padding: 2px 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t2);
+}
+.report-edit span {
+  margin: 0 4px;
+  color: var(--muted);
+}
+.report-need {
+  background: color-mix(in srgb, var(--late, #b4542f) 7%, transparent);
+}
+.report-input.needs-none,
+.report-input.needs-past,
+.report-need .report-input:placeholder-shown {
+  border-color: var(--late, #b4542f);
+}
+.report-edit small,
+.report-need small {
+  margin-left: 4px;
+  color: var(--late, #b4542f);
+}

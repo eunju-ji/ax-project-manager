@@ -61,9 +61,35 @@ async function main() {
         if (variant === "local") {
           const report = page.locator(".weekly-report-section");
           await report.waitFor();
+          const order = await page.evaluate(() =>
+            [...document.querySelectorAll("#main > section")].map((s) => s.className),
+          );
           check(
-            (await page.locator("#main > section").first().getAttribute("class")).includes("weekly-report-section"),
-            "주간 보고가 첫 구역이 아닙니다",
+            order.findIndex((c) => c.includes("weekly-section")) <
+              order.findIndex((c) => c.includes("weekly-report-section")),
+            "주간 보고가 한 주의 업무 아래에 있지 않습니다: " + order.join(" | "),
+          );
+          check(
+            (await report.locator("#report-last").isHidden()) &&
+              (await report.locator("#report-this").isHidden()),
+            "지난주·이번 주가 처음부터 펼쳐져 있습니다",
+          );
+          await report.locator('[data-action="report-toggle"][data-value="last"]').click();
+          await report.locator("#report-last").waitFor({ state: "visible" });
+          await report.locator('[data-action="report-toggle"][data-value="this"]').click();
+          await report.locator("#report-this").waitFor({ state: "visible" });
+          check(
+            !(await report.getByRole("columnheader", { name: "투입" }).count()),
+            "투입 칸이 남아 있습니다",
+          );
+          check(
+            (await report.locator('#report-last .summary-task-row[data-task="T-search-eval"] td').nth(4).innerText()) ===
+              "12/10~12/11",
+            "지난주 줄의 실제 기간이 지난주 마지막 날에서 끝나지 않습니다",
+          );
+          check(
+            (await report.locator('[data-action="report-toggle"][data-value="this"]').innerText()).includes("입력 필요 1"),
+            "이번 주 입력 필요 건수가 다릅니다",
           );
           const groups = await reportGroups(report);
           check(
@@ -73,7 +99,8 @@ async function main() {
           check(await report.locator("#report-stalled").isHidden(), "멈춤이 펼쳐져 있습니다");
           const text = await page.evaluate(() => weeklyReportPlainText());
           check(
-            text.includes("- 2팀 이관 완료 (박도윤, 김하늘) · 12/9~12/14 · 종료 예정 12/22 · 투입 4일"),
+            text.includes("- 2팀 이관 완료 (박도윤, 김하늘) · 12/9~12/11 · 종료 예정 12/22") &&
+              !text.includes("투입"),
             "텍스트 복사 내용이 다릅니다",
           );
           await report.getByRole("button", { name: /텍스트 복사/ }).click();
@@ -117,11 +144,10 @@ async function main() {
             "계획 기간": "12/7 ~ 12/16",
             "실제 기간": "12/8~12/14",
             "종료 예정": "12/16",
-            "투입 일수": "5일",
-            "계획 투입": "6일",
           };
           for (const [k, v] of Object.entries(want))
             check(props[k] === v, `태스크 상세 ${k}: ${props[k]}`);
+          check(!("투입 일수" in props) && !("계획 투입" in props), "태스크 상세에 투입이 남아 있습니다");
         }
         await page.screenshot({
           path: path.join(output, variant + "-task.png"),
@@ -134,8 +160,53 @@ async function main() {
         await new Promise((resolve) => server.close(resolve));
       }
     }
+    await editInPlace(browser, output);
   } finally {
     await browser.close();
+  }
+}
+
+// --edit preview: plan dates and the expected end are written in the weekly report row.
+async function editInPlace(browser, output) {
+  const server = createPreview("local", { editable: true });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await page.goto("http://127.0.0.1:" + server.address().port);
+    const report = page.locator(".weekly-report-section");
+    await report.locator('[data-action="report-toggle"][data-value="this"]').click();
+    const row = () => report.locator('#report-this .summary-task-row[data-task="T-mgr-sheet"]');
+    const eta = () => row().locator('[data-inline="eta"]');
+    check(await eta().evaluate((e) => e.classList.contains("needs-none")), "종료 예정 미정 표시가 없습니다");
+    await eta().click();
+    check(!(await page.locator(".task-drawer").count()), "입력칸을 누르면 상세가 열립니다");
+    await eta().fill("2026-12-19");
+    await eta().dispatchEvent("change");
+    await page.waitForFunction(() =>
+      document.querySelector('#report-this .summary-task-row[data-task="T-mgr-sheet"] [data-inline="eta"]')?.defaultValue === "2026-12-19",
+    );
+    await row().locator('[data-inline="start_date"]').fill("2026-12-15");
+    await row().locator('[data-inline="start_date"]').dispatchEvent("change");
+    await page.waitForFunction(() =>
+      document.querySelector('#report-this .summary-task-row[data-task="T-mgr-sheet"] [data-inline="start_date"]')?.defaultValue === "2026-12-15",
+    );
+    check(
+      !(await report.locator('[data-action="report-toggle"][data-value="this"]').innerText()).includes("입력 필요"),
+      "입력 후에도 입력 필요 표시가 남아 있습니다",
+    );
+    // A start after the due date is refused before anything is sent.
+    const search = report.locator('#report-this .summary-task-row[data-task="T-search-eval"] [data-inline="start_date"]');
+    await search.fill("2026-12-30");
+    await search.dispatchEvent("change");
+    await page.getByText("계획 시작일이 마감일보다 늦습니다.").waitFor();
+    await report.screenshot({ path: path.join(output, "local-edit.png") });
+    if (errors.length) throw new Error(errors.join("\n"));
+    console.log("local 주간 보고 바로 입력 검증 통과");
+  } finally {
+    await page.close();
+    await new Promise((resolve) => server.close(resolve));
   }
 }
 main().catch((error) => {

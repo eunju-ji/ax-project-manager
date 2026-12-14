@@ -171,7 +171,6 @@ const historyFields: Record<string, string> = {
   summary: '요약',
   completion_basis: '완료 근거',
   eta: '종료 예정',
-  effort_plan: '계획 투입',
 };
 export function projectSheet(dataset: object) {
   const raw = dataset as Raw;

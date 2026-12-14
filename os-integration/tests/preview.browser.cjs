@@ -88,8 +88,20 @@ async function main() {
             "지난주 줄의 실제 기간이 지난주 마지막 날에서 끝나지 않습니다",
           );
           check(
-            (await report.locator('[data-action="report-toggle"][data-value="this"]').innerText()).includes("입력 필요 1"),
-            "이번 주 입력 필요 건수가 다릅니다",
+            (await report.locator('[data-action="report-toggle"][data-value="this"]').innerText()).includes("확인 필요 3"),
+            "이번 주 확인 필요 건수가 다릅니다",
+          );
+          const tags = async (id) =>
+            report
+              .locator(`#report-this .summary-task-row[data-task="${id}"] .check-tag`)
+              .allInnerTexts();
+          check(
+            JSON.stringify(await tags("T-drive-guide")) === JSON.stringify(["담당자", "작업 날짜 1", "작업자 1"]),
+            "담당·작업 내역 확인 태그가 다릅니다: " + (await tags("T-drive-guide")),
+          );
+          check(
+            (await tags("T-drive-2")).includes("완료 확인"),
+            "완료 확인 태그가 없습니다",
           );
           const groups = await reportGroups(report);
           check(
@@ -193,14 +205,47 @@ async function editInPlace(browser, output) {
       document.querySelector('#report-this .summary-task-row[data-task="T-mgr-sheet"] [data-inline="start_date"]')?.defaultValue === "2026-12-15",
     );
     check(
-      !(await report.locator('[data-action="report-toggle"][data-value="this"]').innerText()).includes("입력 필요"),
-      "입력 후에도 입력 필요 표시가 남아 있습니다",
+      (await report.locator('[data-action="report-toggle"][data-value="this"]').innerText()).includes("확인 필요 2"),
+      "입력 후 확인 필요 건수가 줄지 않았습니다",
+    );
+    // The drawer lists what to confirm and resolves it in place; the page keeps scrolling.
+    await report.locator('#report-this .summary-task-row[data-task="T-drive-guide"] .summary-task-name').click();
+    const drawer = page.locator(".task-drawer");
+    await drawer.waitFor({ state: "visible" });
+    check(!(await drawer.locator('[data-action="drawer-step"]').count()), "상세 창에 위·아래 이동 화살표가 남아 있습니다");
+    check(!(await page.evaluate(() => document.body.classList.contains("overlay-open"))), "상세 창이 본문 스크롤을 막습니다");
+    const before = await page.evaluate(() => window.scrollY);
+    await page.mouse.move(300, 500);
+    await page.mouse.wheel(0, 600);
+    await page.waitForFunction((y) => window.scrollY > y, before);
+    check(
+      JSON.stringify(await drawer.locator(".drawer-checks li .check-tag").allInnerTexts()) ===
+        JSON.stringify(["담당자", "작업 날짜 1", "작업자 1"]),
+      "상세 창 확인 필요 항목이 다릅니다",
+    );
+    await drawer.locator('.drawer-checks [data-inline-owner]').selectOption("p-kim");
+    await drawer.locator('.drawer-checks li .check-tag', { hasText: "담당자" }).waitFor({ state: "detached" });
+    await drawer.locator('.entry-checks [data-inline-worklog="performed_at"]').fill("2026-12-12");
+    await drawer.locator('.entry-checks [data-inline-worklog="performed_at"]').dispatchEvent("change");
+    await drawer.locator('.entry-checks [data-inline-worklog="performed_at"]').waitFor({ state: "detached" });
+    await drawer.locator('.entry-checks [data-inline-worklog="owner"]').selectOption("p-kim");
+    await drawer.locator(".drawer-checks").waitFor({ state: "detached" });
+    await drawer.screenshot({ path: path.join(output, "local-drawer-checks.png") });
+    await drawer.locator('[data-action="drawer-close"]').first().click();
+    await drawer.waitFor({ state: "detached" });
+    await report.locator('#report-this .summary-task-row[data-task="T-drive-2"] .summary-task-name').click();
+    await drawer.locator('.drawer-checks [data-action="review-answer"][data-value="진행 중"]').click();
+    await drawer.locator(".drawer-checks").waitFor({ state: "detached" });
+    await drawer.locator('[data-action="drawer-close"]').first().click();
+    check(
+      !(await report.locator('[data-action="report-toggle"][data-value="this"]').innerText()).includes("확인 필요"),
+      "모두 확인한 뒤에도 확인 필요 표시가 남아 있습니다",
     );
     // A start after the due date is refused before anything is sent.
     const search = report.locator('#report-this .summary-task-row[data-task="T-search-eval"] [data-inline="start_date"]');
     await search.fill("2026-12-30");
     await search.dispatchEvent("change");
-    await page.getByText("계획 시작일이 마감일보다 늦습니다.").waitFor();
+    await page.locator(".demo-mark", { hasText: "계획 시작일이 마감일보다 늦습니다." }).waitFor();
     await report.screenshot({ path: path.join(output, "local-edit.png") });
     if (errors.length) throw new Error(errors.join("\n"));
     console.log("local 주간 보고 바로 입력 검증 통과");

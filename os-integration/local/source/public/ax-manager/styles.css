@@ -8505,3 +8505,68 @@ body[data-layout='layout-3'] .board-and-rail {
   margin-left: 4px;
   color: var(--late, #b4542f);
 }
+.check-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.summary-task-row .check-tags {
+  display: flex;
+  margin: 4px 0 0;
+}
+.check-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--late, #b4542f) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--late, #b4542f) 8%, var(--surface));
+  color: var(--late, #b4542f);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.drawer-checks {
+  margin: 0 0 20px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--late, #b4542f) 35%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--late, #b4542f) 4%, var(--surface));
+}
+.drawer-checks h3 {
+  margin: 0 0 8px;
+  font-size: var(--t4);
+}
+.drawer-checks h3 small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.drawer-checks ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.drawer-checks li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+}
+.drawer-checks .task-review-form,
+.drawer-checks .review-record {
+  margin-top: 10px;
+}
+.check-jump {
+  color: var(--accent);
+  font-size: var(--t2);
+}
+.entry-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}

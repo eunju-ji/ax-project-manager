@@ -105,7 +105,7 @@
       "title": "이관 안내문 배포",
       "category": "운영·지원",
       "status": "in_progress",
-      "assignee_id": "p-kim",
+      "assignee_id": "unknown",
       "start_date": "2026-12-10",
       "due_date": "2026-12-16"
     },
@@ -467,6 +467,16 @@
       "title": "AI 대화 내보내기 형식 조사",
       "summary": "AI 대화 내보내기 형식 조사.",
       "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W-guide-draft",
+      "task_id": "T-drive-guide",
+      "performer_id": "unknown",
+      "performed_at": "2026-12-12T00:00:00Z",
+      "performed_at_precision": "unknown",
+      "title": "이관 안내문 초안 작성",
+      "summary": "이관 안내문 초안 작성.",
+      "run_id": "run-sample-1"
     }
   ],
   "sources": [
@@ -768,7 +778,18 @@
       "state": "complete"
     }
   ],
-  "reviews": [],
+  "reviews": [
+    {
+      "review_id": "RV-drive-2",
+      "kind": "completion",
+      "status": "open",
+      "subject_type": "task",
+      "subject_id": "T-drive-2",
+      "proposal": "2팀 이관 완료 보고 메일이 왔습니다. 완료로 볼까요?",
+      "run_id": "run-sample-1",
+      "version": 1
+    }
+  ],
   "suppressions": [],
   "sourceEvents": [],
   "history": []

@@ -10,6 +10,7 @@
 - 예시 데이터: `scripts/fixtures/manager-weekly-sample.json`, `npm.cmd run preview:local`.
 - 설정 문서: AGENTS.md·CLAUDE.md를 팀 고유 규칙만 남기고 줄였다.
 - 검증: ax-manager vitest 244 통과·25 실패(변경 전과 같은 인증·환경 의존 테스트 4개 파일), 타입 검사 144 파일 통과, 통합 도구 9/9, 브라우저 미리보기 local·production 통과, integration:verify 통과. 파일럿 원장(12/13)으로 주간 보고 계산이 원장 직접 집계와 일치(지난주 완료 0, 작업한 태스크 4).
+- Git: 로컬 브랜치 `feat/weekly-report-ledger`(기반 `chore/centralize-manager-development` 58648ea) 커밋 2591e0b·426734a. Push는 이 세션에서 권한 확인에 막혀 사용자 확인 대기.
 - 남은 일: 운영 원장으로 같은 비교, 마이그레이션 0158 실제 DB 적용 검증, 로그인한 OS에서 업로드·판별 종단 확인, 재판별 계획(백업 후 수집 시작일부터).
 
 ## 2026-12-14 공유 드라이브 범위 및 주간 판별 기준

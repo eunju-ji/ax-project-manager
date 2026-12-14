@@ -14,7 +14,8 @@ const { correct } = require(
 );
 
 // Synthetic ledger -> the same makeView the OS API uses (ADR 2026-12-14).
-const readFixture = () => JSON.parse(fs.readFileSync(fixturePath, "utf8"));
+// --ledger <file> shows a judged ledger (for example a local measurement) instead of the fixture.
+const readFixture = (file = fixturePath) => JSON.parse(fs.readFileSync(file, "utf8"));
 function sampleView(ledger = readFixture(), editable = false) {
   const view = makeView(ledger);
   return {
@@ -34,8 +35,8 @@ function sampleView(ledger = readFixture(), editable = false) {
 
 // --edit keeps a copy of the synthetic ledger in memory and applies the same correction.cjs
 // the OS API uses. Nothing is written to disk; a restart returns to the fixture.
-function createPreview(variant, { editable = false } = {}) {
-  let ledger = readFixture();
+function createPreview(variant, { editable = false, ledgerPath } = {}) {
+  let ledger = readFixture(ledgerPath);
   if (!["local", "production"].includes(variant))
     throw new Error("local 또는 production을 선택하세요");
   const root = path.resolve(
@@ -126,8 +127,10 @@ module.exports = { createPreview, sampleView };
 if (require.main === module) {
   const variant = process.argv[2] || "local";
   const editable = process.argv.includes("--edit");
+  const at = process.argv.indexOf("--ledger");
+  const ledgerPath = at > 0 ? path.resolve(process.argv[at + 1]) : undefined;
   const port = Number(process.env.PORT || (variant === "local" ? 8771 : 8772));
-  const server = createPreview(variant, { editable });
+  const server = createPreview(variant, { editable, ledgerPath });
   server.on("error", (error) => {
     console.error(error.message);
     process.exitCode = 1;

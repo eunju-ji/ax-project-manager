@@ -16,7 +16,8 @@ const { correct } = require(
 // Synthetic ledger -> the same makeView the OS API uses (ADR 2026-12-14).
 // --ledger <file> shows a judged ledger (for example a local measurement) instead of the fixture.
 const readFixture = (file = fixturePath) => JSON.parse(fs.readFileSync(file, "utf8"));
-function sampleView(ledger = readFixture(), editable = false) {
+// --edit views as a workspace admin by default (project management); --role member tests a member.
+function sampleView(ledger = readFixture(), editable = false, role = "admin") {
   // Like the OS API: classification questions are listed separately, never echoed in reviews.
   const view = makeView({
     ...ledger,
@@ -25,7 +26,7 @@ function sampleView(ledger = readFixture(), editable = false) {
   const questions = ledger.previewReviews || {};
   return {
     ...view,
-    role: editable ? "member" : "viewer",
+    role: editable ? role : "viewer",
     isExample: false,
     viewerConnected: editable,
     correctionReady: editable,
@@ -42,7 +43,8 @@ function sampleView(ledger = readFixture(), editable = false) {
 
 // --edit keeps a copy of the synthetic ledger in memory and applies the same correction.cjs
 // the OS API uses. Nothing is written to disk; a restart returns to the fixture.
-function createPreview(variant, { editable = false, ledgerPath } = {}) {
+function createPreview(variant, { editable = false, ledgerPath, role = "admin" } = {}) {
+  if (!["admin", "member"].includes(role)) throw new Error("--role은 admin 또는 member입니다");
   let ledger = readFixture(ledgerPath);
   if (!["local", "production"].includes(variant))
     throw new Error("local 또는 production을 선택하세요");
@@ -70,6 +72,8 @@ function createPreview(variant, { editable = false, ledgerPath } = {}) {
           ledger.persons[0].person_id,
           randomUUID(),
           new Date().toISOString(),
+          false,
+          role,
         );
         ledger = out.dataset;
         response.end(JSON.stringify(out.result));
@@ -98,7 +102,7 @@ function createPreview(variant, { editable = false, ledgerPath } = {}) {
         .end();
     if (url.pathname === "/api/ax-manager/work") {
       response.setHeader("Content-Type", "application/json; charset=utf-8");
-      return response.end(JSON.stringify(sampleView(ledger, editable)));
+      return response.end(JSON.stringify(sampleView(ledger, editable, role)));
     }
     if (url.pathname === "/api/ax-manager/demos") {
       response.setHeader("Content-Type", "application/json");
@@ -136,8 +140,10 @@ if (require.main === module) {
   const editable = process.argv.includes("--edit");
   const at = process.argv.indexOf("--ledger");
   const ledgerPath = at > 0 ? path.resolve(process.argv[at + 1]) : undefined;
+  const roleAt = process.argv.indexOf("--role");
+  const role = roleAt > 0 ? process.argv[roleAt + 1] : "admin";
   const port = Number(process.env.PORT || (variant === "local" ? 8771 : 8772));
-  const server = createPreview(variant, { editable, ledgerPath });
+  const server = createPreview(variant, { editable, ledgerPath, role });
   server.on("error", (error) => {
     console.error(error.message);
     process.exitCode = 1;

@@ -4,8 +4,84 @@ const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinit
 const stages=['리서치','기획','프로토타입','개발·테스트','출시·운영'];
 const seoulDay=value=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));
 // This function only returns a new dataset. Connectors publish it atomically.
-function correct(dataset,input,actor,id,now,partialWorklog=false){
- if(!object(input)||Object.keys(input).some(k=>!['entity','op','id','version','task_version','fields'].includes(k))||!object(input.fields)||!['task','worklog','review'].includes(input.entity)||!['update','create','remove','decide','reopen'].includes(input.op)||!actor||actor==='system')fail('invalid_correction');
+const projectKinds=['hq','core','ops'];
+const fold=v=>String(v??'').trim().toLowerCase();
+const secret=fields=>{if(JSON.stringify(fields).match(/AIza[0-9A-Za-z_-]{20,}|token=|-----BEGIN|SMTP_PASSWORD=|KEY_JSON=/))fail('secret_pattern');};
+// Projects are managed by a workspace admin only. Every change appends a person's history
+// entry, so automatic judgment treats the changed fields as human-set (autoJudgment guarded()).
+function correctProject(dataset,input,actor,id,now,role){
+ if(role!=='admin')fail('admin_required',403);
+ const {op,fields}=input;
+ if(!['create','update','merge'].includes(op))fail('invalid_operation');
+ if(op==='create'&&input.id!==undefined)fail('invalid_create_id');
+ if('task_version'in input)fail('invalid_field');
+ if(Object.keys(fields).some(k=>!(op==='merge'?['into']:['name','kind','goal']).includes(k)))fail('invalid_field');
+ for(const [k,v] of Object.entries(fields)){
+  if(typeof v!=='string')fail('invalid_value');
+  if(k==='name'&&(!v.trim()||[...v.trim()].length>80)||k==='goal'&&[...v].length>200)fail('length_limit');
+  if(k==='kind'&&!projectKinds.includes(v))fail('invalid_enum');
+ }
+ secret(fields);
+ const next=structuredClone(dataset);next.projects||=[];next.history||=[];
+ let seq=0;
+ const log=(table,entityId,before,after,reason)=>next.history.push({change_id:seq++?id+'-'+seq:id,entity_type:table,entity_id:entityId,actor_id:actor,before,after,reason,result:'applied',applied_at:now});
+ const live=next.projects.filter(p=>!p.merged_into);
+ const taken=(name,self)=>live.some(p=>p.project_id!==self&&fold(p.name)===fold(name));
+ if(op==='create'){
+  if(input.version!==0)fail('version_conflict',409);
+  if(!fields.name||!fields.kind)fail('required_field');
+  const name=fields.name.trim();
+  if(taken(name))fail('duplicate_name',409);
+  const after={project_id:id,name,kind:fields.kind,purpose:fields.goal||'',state:'active',lifecycle:fields.kind==='ops'?'ongoing':'oneoff',aliases:[],version:1,created_at:now,created_by:actor};
+  next.projects.push(after);log('projects',id,null,after,'human project create');
+  return {dataset:next,result:{ok:true,id,version:1}};
+ }
+ const before=next.projects.find(p=>p.project_id===input.id);
+ if(!before)fail('not_found',404);
+ if(before.merged_into)fail('project_merged',409);
+ if(!Number.isSafeInteger(input.version)||input.version!==(before.version||1))fail('version_conflict',409);
+ if(op==='update'){
+  const after=structuredClone(before);
+  if('name'in fields){
+   const name=fields.name.trim();
+   if(taken(name,before.project_id))fail('duplicate_name',409);
+   const aliases=(Array.isArray(before.aliases)?before.aliases:[]).filter(a=>fold(a)!==fold(name));
+   if(fold(before.name)&&fold(before.name)!==fold(name)&&!aliases.some(a=>fold(a)===fold(before.name)))aliases.push(before.name);
+   after.name=name;after.aliases=aliases;
+  }
+  if('kind'in fields)after.kind=fields.kind;
+  if('goal'in fields)after.purpose=fields.goal;
+  after.version=(before.version||1)+1;
+  next.projects=next.projects.map(p=>p===before?after:p);
+  log('projects',before.project_id,before,after,'human project update');
+  return {dataset:next,result:{ok:true,id:input.id,version:after.version}};
+ }
+ // merge: the same semantics as projectOps.mergeProjects, applied by a person.
+ if(!fields.into)fail('required_field');
+ let into=fields.into;
+ for(let hop=0;hop<8;hop++){const p=next.projects.find(r=>r.project_id===into);if(!p?.merged_into)break;into=p.merged_into;}
+ const dst=next.projects.find(p=>p.project_id===into);
+ if(!dst)fail('merge_target_missing',404);
+ if(into===input.id)fail('merge_into_self');
+ const touch=(table,key,row,values,reason)=>{const old=structuredClone(row);Object.assign(row,values,{version:(row.version||1)+1});log(table,row[key],old,structuredClone(row),reason);};
+ const reason='human project merge';
+ for(const t of next.tasks||[])if(t.project_id===input.id)touch('tasks','task_id',t,{project_id:into},reason);
+ for(const w of next.worklogs||[])if(w.project_id===input.id)touch('worklogs','worklog_id',w,{project_id:into},reason);
+ for(const l of next.links||[])if(l.target_type==='project'&&l.target_id===input.id)touch('links','link_id',l,{target_id:into},reason);
+ for(const r of next.reviews||[])if(r.subject_type==='project'&&r.subject_id===input.id)touch('reviews','review_id',r,{subject_id:into},reason);
+ const fromNames=[before.name,...(Array.isArray(before.aliases)?before.aliases:[])].map(fold);
+ for(const s of next.autoProjectSignals||[])if(fromNames.includes(fold(s.name)))s.name=dst.name;
+ const aliases=[];
+ for(const name of [...(Array.isArray(dst.aliases)?dst.aliases:[]),before.name,...(Array.isArray(before.aliases)?before.aliases:[])].map(v=>String(v??'').trim()))
+  if(name&&fold(name)!==fold(dst.name)&&!aliases.some(a=>fold(a)===fold(name)))aliases.push(name);
+ touch('projects','project_id',dst,{aliases},reason);
+ touch('projects','project_id',before,{merged_into:into},reason);
+ return {dataset:next,result:{ok:true,id:input.id,version:before.version,into}};
+}
+function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
+ if(!object(input)||Object.keys(input).some(k=>!['entity','op','id','version','task_version','fields'].includes(k))||!object(input.fields)||!actor||actor==='system')fail('invalid_correction');
+ if(input.entity==='project')return correctProject(dataset,input,actor,id,now,role);
+ if(!['task','worklog','review'].includes(input.entity)||!['update','create','remove','decide','reopen'].includes(input.op))fail('invalid_correction');
  const {entity,op,fields}=input,table={task:'tasks',worklog:'worklogs',review:'reviews'}[entity],key=entity+'_id';
  if(op==='create'&&input.id!==undefined)fail('invalid_create_id');
  if(entity!=='review'&&'task_version'in input)fail('invalid_field');
@@ -20,10 +96,10 @@ function correct(dataset,input,actor,id,now,partialWorklog=false){
   if(['start_date','due_date','completed_at','performed_at','eta'].includes(k)&&!date(v))fail('invalid_date');
   if(k==='stage'&&!stages.includes(v)||k==='status'&&!['진행 중','완료'].includes(v))fail('invalid_enum');
   if(k==='owner'&&!(dataset.persons||[]).some(p=>p.person_id===v))fail('owner_missing',404);
-  if(k==='project_id'&&!(dataset.projects||[]).some(p=>p.project_id===v))fail('project_missing',404);
+  if(k==='project_id'&&!(dataset.projects||[]).some(p=>p.project_id===v&&!p.merged_into))fail('project_missing',404);
   if(k==='task_id'&&!(dataset.tasks||[]).some(t=>t.task_id===v&&!t.merged_into))fail('task_missing',404);
  }
- if(JSON.stringify(fields).match(/AIza[0-9A-Za-z_-]{20,}|token=|-----BEGIN|SMTP_PASSWORD=|KEY_JSON=/))fail('secret_pattern');
+ secret(fields);
  const next=structuredClone(dataset);next[table]||=[];next.history||=[];
  const before=op==='create'?null:next[table].find(r=>r[key]===input.id);
  if(op!=='create'&&!before)fail('not_found',404);

@@ -162,9 +162,12 @@
           });
         return {
           id: p.project_id,
-          kind: p.kind || 'core',
+          kind: ['hq', 'core', 'ops'].includes(p.kind) ? p.kind : 'core',
+          version: p.version || 1,
           name: p.name,
           desc: p.purpose || '',
+          goal: p.purpose || '',
+          aliases: Array.isArray(p.aliases) ? p.aliases.filter((a) => typeof a === 'string') : [],
           owner: p.display_owner || owner(p.owner_id),
           ownerId: owner(p.owner_id) ? p.owner_id : '',
           lifecycle: p.lifecycle || 'ongoing',

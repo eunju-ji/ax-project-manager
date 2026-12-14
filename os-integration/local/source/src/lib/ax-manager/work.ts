@@ -44,12 +44,13 @@ const { correct } = require('./upstream/server/core/correction.cjs') as {
     id: string,
     time: string,
     partialWorklog?: boolean,
+    role?: string,
   ) => { dataset: object; result: { ok: boolean; id: string; version: number | null } };
 };
 type Workspace = {
   id: string;
   name: string;
-  role: 'member' | 'viewer';
+  role: 'admin' | 'member';
   isExample: boolean;
   hasTeamAccount: boolean;
 };
@@ -61,7 +62,7 @@ function visibleWorkspaces() {
 export function listWorkspaces(userId: string) {
   return withUserScope(userId, (tx) =>
     tx.execute<Workspace>(sql`
-    SELECT w.id, w.name, 'member' AS role, d.is_example AS "isExample",
+    SELECT w.id, w.name, m.role, d.is_example AS "isExample",
       EXISTS(SELECT 1 FROM ax_manager_sync_jobs j
         WHERE j.workspace_id = w.id AND j.user_id = m.user_id AND j.kind = 'collect') AS "hasTeamAccount"
     FROM ax_manager_workspaces d JOIN workspaces w ON w.id = d.workspace_id
@@ -83,10 +84,11 @@ export async function workspaceData(
     revision: string;
     name: string;
     description: string | null;
+    role: 'admin' | 'member';
     members: { id: string; name: string }[];
   }>(sql`
     SELECT d.dataset, d.is_example AS "isExample", d.updated_at::text AS revision, w.name,w.description,
-      roster.members
+      m.role, roster.members
     FROM ax_manager_workspaces d JOIN workspaces w ON w.id=d.workspace_id
     JOIN workspace_members m ON m.workspace_id = d.workspace_id
     CROSS JOIN LATERAL (
@@ -158,8 +160,9 @@ export function getWorkView(
 ): Promise<WorkView | { version: string; unchanged: true }>;
 export function getWorkView(userId: string, workspaceId: string, etag?: string | null): Promise<WorkView | {version: string; unchanged: true}> {
   return withUserScope(userId, async (tx) => {
-    const { dataset, isExample, revision, members } = await workspaceData(tx, userId, workspaceId, false);
-    const version = '"' + workspaceId + '/' + revision + '"';
+    const { dataset, isExample, revision, members, role } = await workspaceData(tx, userId, workspaceId, false);
+    // The role is part of the ETag so a role change is not hidden by a cached view.
+    const version = '"' + workspaceId + '/' + revision + '/' + role + '"';
     if (etag === version) return { version, unchanged: true as const };
     // The legacy view echoes full decided completion reviews. Classification evidence is private.
     const reviews = ((dataset as { reviews?: { kind?: string }[] }).reviews ?? []).filter(
@@ -179,7 +182,7 @@ export function getWorkView(userId: string, workspaceId: string, etag?: string |
       classificationReviews: [...classifications, ...missingWorkReviews(dataset, view)],
       worklogReviewIds: worklogReviewIds(dataset, visibleReviews),
       isExample,
-      role: 'member',
+      role,
       correctionReady: true,
       version,
     };
@@ -202,7 +205,7 @@ export function correctWork(userId: string, workspaceId: string, input: unknown)
   return withUserScope(userId, async (tx) => {
     if ((input as { entity?: unknown } | null)?.entity === 'review')
       await requireConnected(tx, userId, workspaceId);
-    const { dataset } = await workspaceData(tx, userId, workspaceId, true);
+    const { dataset, role } = await workspaceData(tx, userId, workspaceId, true);
     const now = new Date().toISOString();
     const answer = input as { entity?:string; op?:string; id?:string; version?:number; fields?: Record<string,unknown> } | null;
     if (answer?.entity==='review' && answer.op==='decide' && typeof answer.id==='string' && answer.id.startsWith('missing-work:')) {
@@ -226,7 +229,7 @@ export function correctWork(userId: string, workspaceId: string, input: unknown)
     }
     const update =
       resolveClassification(dataset, input, userId, now) ??
-      correct(dataset, input, userId, randomUUID(), now);
+      correct(dataset, input, userId, randomUUID(), now, false, role);
     await tx.execute(sql`UPDATE ax_manager_workspaces SET dataset = ${JSON.stringify(update.dataset)}::jsonb,
       updated_at = now() WHERE workspace_id = ${workspaceId}::uuid`);
     return update.result;

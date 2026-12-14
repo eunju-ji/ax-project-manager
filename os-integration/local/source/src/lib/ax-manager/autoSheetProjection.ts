@@ -240,7 +240,7 @@ export function projectSheet(dataset: object) {
       '프로젝트 현황',
       p.id,
       p.name,
-      p.kind === 'ops' ? 'AX팀 운영' : '핵심 프로젝트',
+      p.kind === 'hq' ? '본부 프로젝트' : p.kind === 'ops' ? 'AX운영' : '프로젝트',
       p.owner,
       stages.join(', '),
       ratio.done + ' / ' + ratio.total,

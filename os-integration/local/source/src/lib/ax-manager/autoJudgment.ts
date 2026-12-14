@@ -46,7 +46,7 @@ export type Snapshot = Record<
 };
 const id = (prefix: string, ...parts: string[]) =>
   prefix + '-auto-' + digest(JSON.stringify(parts));
-const rulesVersion = 'ax-team-v7';
+const rulesVersion = 'ax-team-v8';
 type Credit = { key: string; revision: string; role: 'author' | 'assignee' };
 function authoredWork(record: Item, title: string) {
   if (/^(github:commits?:|ai:)/.test(record.key)) return true;
@@ -324,6 +324,7 @@ export function projectProfile(data: Snapshot, p: Row) {
   return {
     id: p.project_id,
     name: str(p.name).slice(0, 120),
+    kind: p.kind ?? 'core',
     aliases: p.aliases,
     goal: str(p.purpose || p.goal).slice(0, 160) || undefined,
     members: members.length ? members : undefined,
@@ -663,6 +664,19 @@ class Merge {
     const basis = [...new Set(records.map((r) => r.key))];
     for (const r of records) this.link('task', target, r, basis, 1);
     return { outcome: 'linked' };
+  }
+
+  // A task with no owner takes the person who did most of its recorded work.
+  ownerFromWork(taskKey: string, basis: string[], confidence: number) {
+    const task = this.data.tasks.find((t) => t.task_id === taskKey);
+    if (!task || (task.assignee_id && task.assignee_id !== 'unknown')) return;
+    if (guarded(this.data, task, 'tasks', 'assignee_id')) return;
+    const count = new Map<string, number>();
+    for (const w of this.data.worklogs)
+      if (w.task_id === taskKey && w.performer_id && w.performer_id !== 'unknown')
+        count.set(str(w.performer_id), (count.get(str(w.performer_id)) ?? 0) + 1);
+    const top = [...count].sort((x, y) => y[1] - x[1])[0]?.[0];
+    if (top) this.save('tasks', taskKey, { assignee_id: top }, basis, confidence);
   }
 
   // The connected member behind a record they authored, under their OS name.
@@ -1340,11 +1354,14 @@ class Merge {
       .filter((p): p is string => !!p);
     // An explicit assignment names the owner. A note's creator only joins assigned_person_ids.
     const assigned = this.assignedPerson(action, confidence);
-    // Without an assignment or a named owner, work the connected member did themselves
-    // (AI chat, a file they made) makes them the owner rather than leaving it unknown.
-    const ownWork = records.find(
-      (r) => r.member?.author && authoredWork(r, action.work[0]?.title ?? action.title),
-    );
+    // Without an assignment or a named owner, the connected member who made or edited the
+    // evidence (AI chat, a file, a commit) is the owner rather than leaving it unknown.
+    // An explicit assignment (issue assignees) decides on its own, even when it names an outsider.
+    const assignmentNamed = records.some((r) => r.assignees?.length);
+    const ownWork = assignmentNamed
+      ? undefined
+      : records.find((r) => r.member?.author && authoredWork(r, action.work[0]?.title ?? action.title)) ??
+      records.find((r) => r.member?.author);
     const owner =
       assigned ??
       creators[0] ??
@@ -1594,6 +1611,7 @@ class Merge {
       this.link('worklog', key, r, [r.key], confidence);
       this.startPlanned(taskKey, [r.key], confidence);
     }
+    if (!records.some((r) => r.assignees?.length)) this.ownerFromWork(taskKey, basis, confidence);
     return attached;
   }
 }

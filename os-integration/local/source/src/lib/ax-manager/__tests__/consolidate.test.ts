@@ -83,7 +83,7 @@ describe('consolidation input', () => {
     };
     expect(input.projects[0].tasks.map((t) => t.id)).toEqual(['t1', 't2']);
     expect(input.projects[0].work).toHaveLength(1);
-    expect(input.otherProjects).toEqual([{ id: 'B', name: '연말 리뷰', aliases: [] }]);
+    expect(input.otherProjects).toEqual([{ id: 'B', name: '연말 리뷰', aliases: [], kind: 'core', goal: undefined }]);
     expect(JSON.stringify(input)).not.toContain('수집 원문 본문');
   });
 });

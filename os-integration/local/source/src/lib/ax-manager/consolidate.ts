@@ -118,7 +118,8 @@ export function consolidationInput(data: Snapshot, projectIds: string[]): object
         id: p.project_id,
         name: str(p.name).slice(0, 120),
         aliases: p.aliases ?? [],
-        goal: str(p.description).slice(0, 120) || undefined,
+        goal: str(p.purpose || p.description).slice(0, 120) || undefined,
+        kind: p.kind ?? 'core',
       })),
   };
 }
@@ -131,6 +132,7 @@ function valid(data: Snapshot, a: ConsolidationAction, projectId: string) {
   if (!ids.length || secret.test(text)) return null;
   const tasksOk = ids.every((id) => inProject.has(id));
   const project = (id?: string) => !!id && !!projectRow(data, id);
+  const hq = (id: string) => projectRow(data, id)?.kind === 'hq';
   switch (a.type) {
     case 'merge_tasks':
       return tasksOk && !!a.into && inProject.has(a.into) ? ids : null;
@@ -138,12 +140,13 @@ function valid(data: Snapshot, a: ConsolidationAction, projectId: string) {
       return tasksOk && project(a.into) && a.into !== projectId ? ids : null;
     case 'rename_task':
       return tasksOk && ids.length === 1 && a.title && a.summary ? ids : null;
+    // An admin's 본부 프로젝트 can absorb others but is never merged away or closed automatically.
     case 'merge_projects':
-      return ids.every(project) && project(a.into) && [...ids, a.into].includes(projectId)
+      return ids.every(project) && !ids.some(hq) && project(a.into) && [...ids, a.into].includes(projectId)
         ? ids
         : null;
     case 'close_project':
-      return ids.length === 1 && project(ids[0]) ? ids : null;
+      return ids.length === 1 && project(ids[0]) && !hq(ids[0]) ? ids : null;
   }
 }
 

@@ -78,6 +78,27 @@ function reply(value: TeamDecision) {
   );
 }
 describe('team evidence judgment', () => {
+  it('makes the connected member who edited the evidence the owner when nothing else names one', async () => {
+    const member = { userId: 'u-1', name: '은주', author: true, assignee: false };
+    reply(response([{ ...action, owner: undefined, plan: undefined, work: [{ ...action.work[0], actor: undefined }] }]));
+    const result = (await judgeTeam(snap(), [{ ...evidence, actor: '은주', member }])) as {
+      tasks: { assignee_id: string }[];
+      persons: { person_id: string; display_name: string }[];
+    };
+    const me = result.persons.find((p) => p.display_name === '은주')!.person_id;
+    expect(result.tasks[0].assignee_id).toBe(me);
+  });
+
+  it('gives an ownerless task to the person who did its recorded work', async () => {
+    reply(response([{ ...action, owner: undefined, plan: undefined }]));
+    const result = (await judgeTeam(snap(), [evidence])) as {
+      tasks: { assignee_id: string }[];
+      worklogs: { performer_id: string }[];
+    };
+    expect(result.worklogs[0].performer_id).not.toBe('unknown');
+    expect(result.tasks[0].assignee_id).toBe(result.worklogs[0].performer_id);
+  });
+
   it('revalidates a failed page in smaller batches against its original evidence', async () => {
     const records = [1, 2, 3].map((i) => ({ ...evidence, key: 'drive:' + i }));
     reply({ tasks: [], ignored: skip(0, 1) });
@@ -573,7 +594,7 @@ describe('team evidence judgment', () => {
     const result = await judgeTeam(prior, [evidence]);
     expect(makeView(result).projects[0].tasks).toHaveLength(1);
     expect(result).toMatchObject({
-      autoEvidence: [{ outcome: 'linked', rulesVersion: 'ax-team-v7' }],
+      autoEvidence: [{ outcome: 'linked', rulesVersion: 'ax-team-v8' }],
     });
     expect(await judgeTeam(result, [evidence])).toBe(result);
   });
@@ -904,7 +925,7 @@ describe('v6 judgment apply', () => {
     });
     const asked = (await judgeTeam(snap(), [evidence])) as unknown as Ledger;
     const receipt = asked.autoEvidence[0];
-    expect(receipt).toMatchObject({ outcome: 'question', rulesVersion: 'ax-team-v7' });
+    expect(receipt).toMatchObject({ outcome: 'question', rulesVersion: 'ax-team-v8' });
     const review = asked.reviews.find((r) => r.review_id === receipt.reviewId);
     expect(review).toMatchObject({
       kind: 'classification',

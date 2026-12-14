@@ -160,7 +160,15 @@ async function collect(job: Job) {
           : record.assignees,
         member:
           author || assignee
-            ? { userId: user, name: initial.actorName, author, assignee }
+            ? {
+                userId: user,
+                name: initial.actorName,
+                author,
+                assignee,
+                ...(author && record.actor && record.actor !== initial.actorName
+                  ? { alias: record.actor }
+                  : {}),
+              }
             : undefined,
       };
     });

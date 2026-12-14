@@ -17,7 +17,12 @@ const { correct } = require(
 // --ledger <file> shows a judged ledger (for example a local measurement) instead of the fixture.
 const readFixture = (file = fixturePath) => JSON.parse(fs.readFileSync(file, "utf8"));
 function sampleView(ledger = readFixture(), editable = false) {
-  const view = makeView(ledger);
+  // Like the OS API: classification questions are listed separately, never echoed in reviews.
+  const view = makeView({
+    ...ledger,
+    reviews: (ledger.reviews || []).filter((r) => r.kind !== "classification"),
+  });
+  const questions = ledger.previewReviews || {};
   return {
     ...view,
     role: editable ? "member" : "viewer",
@@ -27,9 +32,11 @@ function sampleView(ledger = readFixture(), editable = false) {
     version: "synthetic-preview",
     demoAsOf: ledger.demoAsOf || "2026-12-14",
     demoNotice: ledger.demoNotice || "합성 데이터",
-    connectedPersonIds: ledger.persons.map((p) => p.person_id),
-    classificationReviews: [],
-    worklogReviewIds: {},
+    connectedPersonIds: ledger.workspacePersons?.length
+      ? ledger.workspacePersons.map((m) => m.person_id)
+      : ledger.persons.filter((p) => !p.merged_into).map((p) => p.person_id),
+    classificationReviews: questions.classificationReviews || [],
+    worklogReviewIds: questions.worklogReviewIds || {},
   };
 }
 

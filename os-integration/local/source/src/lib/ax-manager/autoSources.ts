@@ -19,7 +19,8 @@ export interface Evidence {
   actorPrincipal?: string;
   assigneePrincipals?: (string | undefined)[];
   // Added by the worker only after it verifies the provider identity.
-  member?: { userId: string; name: string; author: boolean; assignee: boolean };
+  // alias: the provider's display name for the connected user (another script or spelling).
+  member?: { userId: string; name: string; author: boolean; assignee: boolean; alias?: string };
   assignees?: string[];
   createdAt?: string;
   completedAt?: string;

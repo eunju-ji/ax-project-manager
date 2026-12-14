@@ -89,6 +89,18 @@ function sourceFor(data: Snapshot, r: Item) {
   );
 }
 
+const personName = (v: unknown) => str(v).normalize('NFKC').trim().toLowerCase();
+// People known by a display name or one of their aliases (another script, account name).
+export function personsNamed(data: Snapshot, name: string) {
+  const wanted = personName(name);
+  return data.persons.filter(
+    (p) =>
+      !p.merged_into &&
+      (personName(p.display_name) === wanted ||
+        (Array.isArray(p.aliases) && p.aliases.some((a) => personName(a) === wanted))),
+  );
+}
+
 export function guarded(data: Snapshot, row: Row, table: Table, field: string) {
   const key = row[columns[table]];
   return data.history.some((h) => {
@@ -203,15 +215,18 @@ function modelContext(data: Snapshot, batch: Item[], team?: TeamIdentity) {
     projects: projects.map((p) => projectProfile(data, p)),
     // Names only: connected person ids embed OS user ids and never leave the server.
     persons: [
-      ...new Set(
+      ...new Map(
         data.persons
-          .filter((p) => !data.excluded?.persons?.includes(str(p.person_id)))
-          .map((p) => str(p.display_name).slice(0, 120))
-          .filter(Boolean),
-      ),
-    ]
-      .slice(0, 100)
-      .map((name) => ({ name })),
+          .filter((p) => !p.merged_into && !data.excluded?.persons?.includes(str(p.person_id)))
+          .filter((p) => str(p.display_name))
+          .map((p) => [
+            str(p.display_name).slice(0, 120),
+            Array.isArray(p.aliases) && p.aliases.length
+              ? { name: str(p.display_name).slice(0, 120), aliases: p.aliases.map(str).slice(0, 5) }
+              : { name: str(p.display_name).slice(0, 120) },
+          ]),
+      ).values(),
+    ].slice(0, 100),
     tasks: tasks.map((t): Row => ({
       id: t.task_id,
       project: t.project_id,
@@ -650,6 +665,13 @@ class Merge {
     return { outcome: 'linked' };
   }
 
+  // The connected member behind a record they authored, under their OS name.
+  memberPerson(r: Item, confidence: number) {
+    const m = r.member;
+    if (!m?.author) return undefined;
+    return this.person(m.name, [{ ...r, actor: m.name }], [r.key], confidence, true);
+  }
+
   learnAlias(projectKey: string, name: string, basis: string[], confidence: number) {
     const project = this.data.projects.find((p) => p.project_id === projectKey);
     if (!project || norm(project.name) === norm(name)) return;
@@ -738,7 +760,20 @@ class Merge {
     if (!member || matches.some((match) => match?.userId !== member.userId)) return undefined;
     const key = 'person-os-' + member.userId;
     if (this.data.excluded?.persons?.includes(key)) return undefined;
-    this.save('persons', key, { display_name: member.name }, basis, confidence);
+    const known = this.data.persons.find((p) => p.person_id === key);
+    const aliases = [
+      ...new Set(
+        [...(Array.isArray(known?.aliases) ? known.aliases.map(str) : []), member.alias]
+          .filter((a): a is string => !!a && personName(a) !== personName(member.name)),
+      ),
+    ];
+    this.save(
+      'persons',
+      key,
+      { display_name: member.name, ...(aliases.length ? { aliases } : {}) },
+      basis,
+      confidence,
+    );
     const mappings = (this.data.workspacePersons ??= []);
     const mapped = mappings.find((m) => m.user_id === member.userId);
     if (mapped) mapped.person_id = key;
@@ -757,12 +792,14 @@ class Merge {
   ) {
     const emailDigest = email ? digest(email.trim().toLowerCase()) : undefined;
     if (!this.data.persons.some((p) => p.person_id === key)) {
-      const exact = (v: unknown) => str(v).normalize('NFKC').trim();
+      // Without an email the name is the identity: the connected member first, then the
+      // first person already known by that name or alias. Emails keep namesakes apart.
+      const named = personsNamed(this.data, name);
+      const connected = new Set<unknown>((this.data.workspacePersons ?? []).map((m) => m.person_id));
       const target = emailDigest
         ? this.data.persons.find((p) => p.email_digest === emailDigest)
-        : ((namesakes) => (namesakes.length === 1 ? namesakes[0] : undefined))(
-            this.data.persons.filter((p) => exact(p.display_name) === exact(name)),
-          );
+        : (named.find((p) => connected.has(p.person_id)) ??
+          (named.filter((p) => !p.email_digest).length === named.length ? named[0] : undefined));
       if (target) {
         const merged = str(target.person_id);
         return this.data.excluded?.persons?.includes(merged) ? undefined : merged;
@@ -1303,7 +1340,16 @@ class Merge {
       .filter((p): p is string => !!p);
     // An explicit assignment names the owner. A note's creator only joins assigned_person_ids.
     const assigned = this.assignedPerson(action, confidence);
-    const owner = assigned ?? creators[0] ?? this.person(action.owner, records, basis, confidence);
+    // Without an assignment or a named owner, work the connected member did themselves
+    // (AI chat, a file they made) makes them the owner rather than leaving it unknown.
+    const ownWork = records.find(
+      (r) => r.member?.author && authoredWork(r, action.work[0]?.title ?? action.title),
+    );
+    const owner =
+      assigned ??
+      creators[0] ??
+      this.person(action.owner, records, basis, confidence) ??
+      (ownWork ? this.memberPerson(ownWork, confidence) : undefined);
     const assignments = records.filter((r) => /^github:(issue|pr):/.test(r.key) && r.assignees);
     const assignedIds = assignments.flatMap((r) =>
       (r.assignees ?? [])
@@ -1501,6 +1547,9 @@ class Merge {
       const actorName =
         claimedActor ?? (authorCredit && r.member?.author ? r.member.name : undefined);
       let actor = this.person(actorName, [r], [r.key], confidence, true);
+      // The connected member's own work (an uploaded AI chat, a file they made) is theirs
+      // even when the model spells the name differently.
+      if (!actor && directAuthor && r.member?.author) actor = this.memberPerson(r, confidence);
       if (!actor && w.actor && /^(drive:|github:doc:)/.test(r.key)) {
         const escaped = w.actor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const explicit = new RegExp(

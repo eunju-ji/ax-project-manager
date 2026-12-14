@@ -990,9 +990,24 @@ describe('v6 judgment apply', () => {
     expect(merged.persons).toHaveLength(1);
     const twin = { person_id: 'person-source-auto-twin', display_name: 'Heechang Lee' };
     reply(response([planned]));
-    const separate = (await judgeTeam({ ...snap(), persons: [known, twin] }, [
+    // Without emails a name is one person: no third record for the same name.
+    const reused = (await judgeTeam({ ...snap(), persons: [known, twin] }, [
       meeting,
     ])) as unknown as Ledger;
+    expect(reused.persons).toHaveLength(2);
+    expect(reused.tasks[0].assignee_id).toBe(known.person_id);
+    // Namesakes told apart by email stay apart; an email-less mention is not forced onto either.
+    reply(response([planned]));
+    const separate = (await judgeTeam(
+      {
+        ...snap(),
+        persons: [
+          { ...known, email_digest: 'a' },
+          { ...twin, email_digest: 'b' },
+        ],
+      },
+      [meeting],
+    )) as unknown as Ledger;
     expect(separate.persons).toHaveLength(3);
     expect([known.person_id, twin.person_id]).not.toContain(separate.tasks[0].assignee_id);
   });

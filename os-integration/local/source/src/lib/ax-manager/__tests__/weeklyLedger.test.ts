@@ -228,3 +228,72 @@ describe('record kinds', () => {
     expect(kind(record({ key: 'ai:claude_code:s1:2026-12-09' }))).toBe('ai_chat');
   });
 });
+
+describe('one person per name', () => {
+  it('reuses the connected member and aliases instead of a new person per source', async () => {
+    const { personsNamed } = await import('../autoJudgment');
+    const data = ledger();
+    data.persons.push(
+      { person_id: 'person-os-u1', display_name: 'Eunju Ji', aliases: ['지은주'] },
+      { person_id: 'person-source-x', display_name: 'Eunju Ji' },
+    );
+    data.workspacePersons = [{ user_id: 'u1', person_id: 'person-os-u1' }];
+    expect(personsNamed(data, '지은주').map((p) => p.person_id)).toEqual(['person-os-u1']);
+    reply({
+      tasks: [decision({ projectId: 'mig', owner: 'Eunju Ji', work: [{ ...decision().work[0], actor: 'Eunju Ji' }] })],
+      ignored: [],
+    });
+    const out = (await judgeTeam(data, [record({ actor: 'Eunju Ji', key: 'drive:other:activity:2026-12-09' })])) as Ledger;
+    expect(out.persons.filter((p) => p.display_name === 'Eunju Ji')).toHaveLength(2);
+    expect(out.worklogs[0].performer_id).toBe('person-os-u1');
+  });
+
+  it('merges split people into one and keeps their names as aliases', async () => {
+    const { mergePersons } = await import('../projectOps');
+    const data = ledger();
+    data.persons.push(
+      { person_id: 'person-os-u1', display_name: 'Eunju Ji' },
+      { person_id: 'p-a', display_name: 'Eunju Ji' },
+      { person_id: 'p-b', display_name: '지은주' },
+    );
+    data.tasks[0].assignee_id = 'p-b';
+    data.tasks[0].assigned_person_ids = ['p-a', 'p-b'];
+    data.worklogs.push({ worklog_id: 'W', task_id: 'T-mig-13', performer_id: 'p-a' });
+    const out = mergePersons(data, ['p-a', 'p-b'], 'person-os-u1', 'person-1', day);
+    expect(out.tasks[0]).toMatchObject({ assignee_id: 'person-os-u1', assigned_person_ids: ['person-os-u1'] });
+    expect(out.worklogs[0].performer_id).toBe('person-os-u1');
+    expect(out.persons.find((p) => p.person_id === 'person-os-u1')!.aliases).toEqual(['지은주']);
+    expect(out.persons.filter((p) => p.merged_into).map((p) => p.person_id)).toEqual(['p-a', 'p-b']);
+  });
+});
+
+describe('own work belongs to the connected member', () => {
+  it('assigns an uploaded AI chat to its uploader even when the model names someone else', async () => {
+    const chat = record({
+      key: 'ai:claude_code:s1:2026-12-09',
+      service: 'ai_chat',
+      title: 'Claude Code · ax-project-manager',
+      text: '요청:\n- 주간 보고 화면에 텍스트 복사를 추가해 줘\nAI 정리: 텍스트 복사를 구현했습니다.',
+      actor: 'Eunju Ji',
+      location: undefined,
+      member: { userId: 'u1', name: 'Eunju Ji', author: true, assignee: false },
+    });
+    const done = { ref: 0, quote: '텍스트 복사를 구현했습니다' };
+    reply({
+      tasks: [
+        decision({
+          projectId: 'mig',
+          title: '주간 보고 화면 개선',
+          owner: '사용자',
+          proofs: [done],
+          work: [{ title: '텍스트 복사 구현', summary: '복사 기능을 만듦', actor: 'Claude', proof: done }],
+        }),
+      ],
+      ignored: [],
+    });
+    const out = (await judgeTeam(ledger(), [chat])) as Ledger;
+    const task = out.tasks.find((t) => t.title === '주간 보고 화면 개선')!;
+    expect(task.assignee_id).toBe('person-os-u1');
+    expect(out.worklogs[0].performer_id).toBe('person-os-u1');
+  });
+});

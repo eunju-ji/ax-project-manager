@@ -5,6 +5,7 @@ import { str, norm } from './judgmentChecks';
 import type { ProjectState } from './ledgerTypes';
 
 const KEY = {
+  persons: 'person_id',
   projects: 'project_id',
   tasks: 'task_id',
   links: 'link_id',
@@ -84,6 +85,43 @@ export function mergeTasks(
   if (target.status === 'planned' && next.worklogs.some((w) => w.task_id === into))
     fields.status = 'in_progress';
   apply(ctx, 'tasks', target, fields);
+  return next;
+}
+
+// One person under several records (spellings, scripts, per-source ids) becomes the
+// surviving person. Their names become aliases so later evidence resolves to them.
+export function mergePersons(
+  data: Snapshot,
+  from: string[],
+  into: string,
+  actor: string,
+  now: string,
+): Snapshot {
+  const next = structuredClone(data);
+  const ctx = { data: next, actor, now, reason: '사람 합치기' };
+  const target = next.persons.find((p) => p.person_id === into);
+  if (!target) return next;
+  const merged = new Set<unknown>(from.filter((id) => id !== into));
+  const names = next.persons
+    .filter((p) => merged.has(p.person_id))
+    .flatMap((p) => [p.display_name, ...(Array.isArray(p.aliases) ? p.aliases : [])])
+    .map(str)
+    .filter((n) => n && n !== target.display_name);
+  for (const p of next.persons) if (merged.has(p.person_id)) apply(ctx, 'persons', p, { merged_into: into });
+  const aliases = [...new Set([...(Array.isArray(target.aliases) ? target.aliases.map(str) : []), ...names])];
+  if (aliases.length) apply(ctx, 'persons', target, { aliases });
+  const swap = (id: unknown) => (merged.has(id) ? into : id);
+  for (const t of next.tasks) {
+    const people = Array.isArray(t.assigned_person_ids) ? t.assigned_person_ids : [];
+    apply(ctx, 'tasks', t, {
+      assignee_id: swap(t.assignee_id),
+      ...(people.some((id) => merged.has(id))
+        ? { assigned_person_ids: [...new Set(people.map(swap))] }
+        : {}),
+    });
+  }
+  for (const w of next.worklogs) apply(ctx, 'worklogs', w, { performer_id: swap(w.performer_id) });
+  for (const m of next.workspacePersons ?? []) m.person_id = String(swap(m.person_id));
   return next;
 }
 

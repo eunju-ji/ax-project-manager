@@ -295,3 +295,18 @@ body[data-theme=linear][data-palette=notion] .summary-tasks{background:var(--bg-
 
 /* Compact resource cards keep a two-line title and a single metadata row. */
 .week-board-card{gap:4px;padding:8px;margin-bottom:6px}.week-board-card strong{font-size:var(--t3);line-height:var(--lh3)}.resource-card-meta{display:flex;align-items:baseline;gap:4px;flex-wrap:wrap;width:100%;font-size:var(--t2)}.resource-card-meta time{font-size:var(--t2)}.resource-more,.stalled-work>button{font-size:var(--t3);padding:6px 0;text-align:left}.stalled-work{border-top:1px solid var(--line);margin-top:8px;padding-top:4px}.stalled-work>div:not([hidden]){margin-top:6px}
+
+/* Shared review control on the ledger, including its empty state. */
+.header-right .review-trigger {
+  background: #fff1e3;
+  border: 1px solid #ffb573;
+  color: #994200;
+}
+.header-right .review-trigger b {
+  background: #a94d10;
+  color: #fff;
+}
+
+.progress-main .progress-track, .unified-timeline .timeline-summary { display: flex; }
+.progress-track .activity-fill, .timeline-summary .activity-fill { display: block; height: 100%; background: #91b4e2; }
+.progress-main .progress-percent { white-space: nowrap; }

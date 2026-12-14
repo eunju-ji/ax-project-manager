@@ -1,5 +1,7 @@
 # AX 프로젝트 관리장 기획안
 
+**OS 내장 앱 현황 · 2026-12-07**  [계정 연결, AI 판별, 자료 상세, 시트 게시와 운영 검증 상태](CURRENT_IMPLEMENTATION.md). 아래의 독립 실행판·파일럿 기록은 작성 당시 환경을 기준으로 한다.
+
 기준 시점 **2026-11-19 11:00 KST 전후** · [현상황](PROJECT_STATUS.md) · [요구사항 추적표](REQUIREMENTS_TRACEABILITY.md)
 
 ## 목적과 파일럿 범위

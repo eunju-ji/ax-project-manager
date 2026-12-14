@@ -1,29 +1,32 @@
-# AX 프로젝트 관리장 — Paseo 3-Agent Starter
+# AX 프로젝트 관리장
 
-## 구성
-- `AX-Lead` (Claude Code): 기획·통합·조율, Medium 또는 High(복잡한 결정만).
-- `AX-Builder` (Codex): 승인된 구현·테스트, Medium.
-- `AX-Reviewer` (Codex): 읽기 전용 독립 검토, Medium.
+[새 Paseo 세션용 인수인계](prompts/02-resume.md)
 
-별도 Architect/Planner 프로필 없음. Lead가 기획과 시스템 설계를 맡는다. 필요 시 Reviewer 의견 1회.
+[수집·판별 기준](prompts/04-ledger-classification.md)
 
-## 설정 (Paseo)
-1. Claude Code/Codex CLI 로그인 확인: `claude --version`, `codex --version`.
-2. Paseo Settings → host → Agents → Enable Paseo tools 활성화, **새 세션 시작 또는 reload**.
-3. Settings → host → Agents → Agent profiles에 정확히 3개 프로필 생성 (설정은 `docs/07-agent-profiles.md`).
-4. Orchestration skills에서 `/paseo-handoff`, `/paseo-advisor` 설치. `/paseo-committee`는 선택 사항. 또는 `npx skills add getpaseo/paseo`.
-5. 프로젝트 폴더 열고 AX-Lead로 `prompts/01-first-prompt.md` 실행.
-6. 기획 승인 후 `prompts/03-approved-build.md`; 새 세션은 `prompts/02-resume.md`.
+[초기 설정·판별 규칙·운영 인수인계](docs/design/관리장-초기화와-업데이트.md)
 
-## Context / Auto-compaction
-- Auto-compaction은 Paseo Skills가 아닌 **Claude Code 및 Codex CLI의 내장 기능**이다.
-- Claude Code: `/config`에서 Auto-compact ON 확인; `/context`로 사용량 확인; 필요 시 `/compact`.
-- Codex: 자체 자동 압축 정책 적용, 모델/CLI 설정에 따름.
-- 이 스타터는 압축을 대신 구현하지 않는다. 압축으로 소실될 수 있는 결정·진행상태는 `tasks/current-state.md`, `docs/decisions/`에 보존.
-- 자동 압축 시 파일 저장 직전 이벤트가 보장되지는 않는다. 주요 단계 완료마다 상태를 기록.
+[현재 구현과 검증 결과](docs/project-review/CURRENT_IMPLEMENTATION.md)
 
-## 첫 목표
-실제 GWS에 접근하지 않고 제품 기획 초안 → 독립 검토 → 승인 필요 결정사항까지 작성.
+## 개발 위치 · 2026-12-14
 
-## 주의
-프로필은 기존 세션에 소급 적용되지 않으므로 새 세션에서 선택해야 한다. 회사 자료/API 접근 권한은 별도로 승인받는다.
+관리장 화면·기능 구현과 검증은 이 저장소에서 진행한다. [OS 연동 개발 안내](os-integration/README.md)에 실행·검증·Ontology 반영 명령이 있다.
+
+| 위치 | 역할 |
+| --- | --- |
+| `app/` | 기존 독립 앱 형식 |
+| `os-integration/local/source/` | OS 연동 앱의 화면·API·수집·판별 개발 원본 |
+| `os-integration/baselines/local-20261214/` | 기존 Ontology 로컬 수정본 보존 |
+| `os-integration/baselines/production-20261214/` | 운영 화면 파일과 이미지 보존 정보 |
+
+로컬 OS 화면은 `npm.cmd run preview:local` 후 http://127.0.0.1:8771, 운영판 화면 보존본은 `npm.cmd run preview:production` 후 http://127.0.0.1:8772 에서 동일한 예시 데이터로 확인한다. 계정 연결·DB·Codex 실제 동작은 OS 연동 환경에서 별도로 검증한다.
+
+운영의 자동 수집·판별·시트 게시 예약은 2026-12-13 사용자 요청으로 중지했다. 아래 기능 설명은 보존된 기존 구현의 설명이며 새 판별 설계의 확정 요구사항을 뜻하지 않는다.
+
+## 보존된 기존 관리장
+
+팀원은 Ontology OS의 **내 업무 계정**에서 자신의 Google·GitHub 계정을 연결한다. 같은 사람이 계정을 여러 개 연결해도 팀 관리장에는 OS 사용자 한 명으로 표시된다. 연결 계정 목록과 해제 기능은 본인에게만 보이고, 같은 관리장에 참여한 팀원은 프로젝트와 태스크를 함께 본다.
+
+Google Drive·Gmail·선택한 Chat 스페이스와 GitHub App에 허용한 저장소가 수집 대상이다. 연결 직후 첫 수집을 예약한다. 마이그레이션 0152가 적용된 환경의 정기 수집은 한국시간 11:30·15:00·20:00이다. AI는 새 자료를 기존 팀 기록과 대조해 태스크를 추가하거나 기존 업무에 근거를 연결한다. 한 계정에 읽을 저장소가 없어도 다른 계정의 수집은 계속된다. 팀 기록은 OS의 PostgreSQL에 저장하며, 지정된 공유 시트 한 개에 게시한다. 자동 게시가 꺼져 있으면 시트에는 마지막으로 게시한 내용이 남는다.
+
+이 저장소에 기획·판별 규칙·독립 앱과 OS 연동 개발 원본이 있다. 실제 OS 실행 시 인접한 Ontology가 공통 로그인·DB 연결과 배포 환경을 제공한다. [로컬 관리장 열기](http://127.0.0.1:3000/ax-manager)

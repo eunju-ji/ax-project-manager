@@ -1,5 +1,7 @@
 # 개념 데이터 모델 (제안)
 
+**OS 내장 앱 현황 · 2026-12-07**  [계정 연결, AI 판별, 자료 상세, 시트 게시와 운영 검증 상태](project-review/CURRENT_IMPLEMENTATION.md). 아래의 독립 실행판·파일럿 기록은 작성 당시 환경을 기준으로 한다.
+
 - Project(id, name, owner, scope, status)
 - Workstream(id, project_id, name, owner)
 - Task(id, workstream_id, title, owner, status, due_at, acceptance_criteria, estimated_hours)

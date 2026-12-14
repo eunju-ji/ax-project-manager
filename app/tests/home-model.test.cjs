@@ -19,6 +19,20 @@ test('taskState uses completion, overdue and start boundaries',()=>{
  for(const [task,state] of [[{status:'completed',dueDate:'2026-11-01'},'completed'],[{dueDate:'2026-11-19',subtasks:[{}]},'late'],[{dueDate:'2026-11-19',subtasks:[]},'unverified'],[{dueDate:now},'active'],[{startDate:now},'active'],[{startDate:'2026-11-21'},'upcoming'],[{},'undated']])assert.equal(M.taskState(task,now),state);
 });
 
+test('undated work contributes to execution while completion still requires a completed task',()=>{
+ const worked={subtasks:[{performedAtPrecision:'unknown'}]}, today='2026-12-09';
+ assert.equal(M.taskState(worked,today),'active');
+ assert.equal(M.taskState({...worked,startDate:'2026-12-12'},today),'active');
+ const progress=M.executionProgress({tasks:[worked,{status:'completed'},{}]},today);
+ assert.equal(progress.active,1);
+ assert.equal(progress.done,1);
+ assert.equal(progress.total,3);
+ assert.equal(progress.percent,33);
+ assert.equal(progress.executionPercent,50);
+ assert.equal(M.executionProgress({tasks:[worked,worked,worked]},today).executionPercent,50);
+ assert.equal(M.executionProgress({tasks:[worked,{subtasks:[{},{}]}]},today).executionPercent,50);
+});
+
 test('deadline urgency excludes completed tasks and includes today through three days',()=>{
  assert.equal(M.deadline({dueDate:'2026-11-16',subtasks:[{}]},'2026-11-17'),'late');
  assert.equal(M.deadline({dueDate:'2026-11-20'},'2026-11-17'),'soon');

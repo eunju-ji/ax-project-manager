@@ -1,5 +1,32 @@
 # 현재 상태 (세션 간 인수인계)
 
+## 2026-12-14 공유 드라이브 범위 및 주간 판별 기준
+
+- [수집·판별 지침](../prompts/04-ledger-classification.md)과 OS 연동 개발본의 판별 프롬프트에 태스크 중심 주간 집계, ARTIWS 묶기, 참여자·담당자, 완료 기간과 날짜 확인 기준을 기록했다. 주간 화면과 담당 표시의 추가 구현 여부는 이 문서 변경으로 확정하지 않는다.
+- 운영 원장의 기존 Drive 근거에는 공유 드라이브 ID가 기록되지 않았다. 업무 연결 계정에서 파일 소속을 확인한 결과 중 개인 Drive 파일 17개의 근거 18건과 연결 38건을 활성 원장에서 분리했다. 프로젝트, 태스크, 작업 내역, 검토 항목은 해당 DB 작업 전과 같음을 확인했다. 나머지 Drive 파일은 소속 확인을 계속해야 한다.
+- 수정 전 운영 원장 복구본은 운영 서버 `/home/axvm1/ax-manager-backups/ax-manager-before-drive-evidence-1797215087009.json`에 보관했다.
+- 로컬 OS의 Google 직접 연결은 공유 드라이브 목록을 먼저 조회하고 그 드라이브의 파일만 읽도록 변경했다. 기존 시트 수집 위치를 재개하는 경우에도 파일 소속을 확인한다. 운영 배포와 수집 재개는 하지 않았다. 기존 gws-work Drive 경로의 수집 범위 검증은 별도로 남아 있다.
+
+## 2026-12-14 개발 위치 정리
+
+관리장 구현·검증은 `ax-project-manager`를 기준으로 진행한다. 독립 앱 `app/`와 OS 연동 개발본 `os-integration/local/source/`는 서로 다른 형식으로 유지한다. 운영판·로컬 수정본은 `os-integration/baselines/`에 별도 보존했다. Ontology 반영 전 원본 비교와 검증을 진행한다. 운영 수집과 예약은 중지 상태다. 자세한 명령과 검증 범위는 프로젝트 루트의 `os-integration/README.md`를 따른다.
+
+검증 결과
+- 로컬 코드 보존본 195개, 운영 화면 보존본 5개 SHA-256 대조 통과.
+- OS 연동 개발 원본 TypeScript 139개 파일 검사 통과.
+- 반영 도구·원상복구·미리보기 테스트 9개 통과.
+- 실제 Edge 브라우저에서 로컬판·운영판 각각 프로젝트 목록과 태스크 상세 표시 통과.
+- prepare 결과 Ontology와 동일 195개, 반영 변경 0개, 충돌 0개. 실제 apply·배포·DB 변경·자동 수집 재개는 실행하지 않았다.
+- 독립 검토에서 발견한 부분 반영 복구 결함을 수정하고 회귀 테스트로 검증했다.
+- 프로젝트 본문 화면 미리보기는 합성 데이터다. 실제 계정 승인·API 호출·운영 DB 수집의 종단 검증은 이번 검증 범위에 포함하지 않았다.
+
+아래 내용은 기존 구현 기록이다. 새 로직을 설계할 때 현행 확정 요구사항과 구분한다.
+
+
+**로컬 초기화 · 2026-12-08**  [판별 기준·계정별 시작일·운영 인계](../docs/design/관리장-초기화와-업데이트.md).
+
+**OS 내장 앱 현황 · 2026-12-07**  [계정 연결, AI 판별, 자료 상세, 시트 게시와 운영 검증 상태](../docs/project-review/CURRENT_IMPLEMENTATION.md). 아래의 독립 실행판·파일럿 기록은 작성 당시 환경을 기준으로 한다.
+
 ## 2026-11-24 공개 사이트 인증 구현 (AX-Builder, feat/auth-site)
 - 독립 보안 검토 후속 수정: viewer 로그아웃을 Origin·CSRF 검사 후 역할 제한 전에 처리. 경로는 디코딩·정규화한 값을 모든 라우팅과 정적 허용 목록에서 공유하며 잘못된 인코딩·상위 경로·백슬래시·NUL을 400으로 거부. TRUSTED_PROXIES(IP/CIDR)로 신뢰한 peer만 XFF를 오른쪽부터 해석하고 로그인/콜백을 각각 클라이언트당 분당 20회로 제한. HS256·none 토큰을 실제 생성하는 알고리즘 치환 테스트와 각 지적의 회귀 테스트 추가. 변경 파일: 기존 auth.cjs·server.cjs·auth.test.cjs·deploy.md·이 문서 및 신규 client-ip.cjs. 후속 검증: `npm.cmd run test:server` 253/253, `npm.cmd test` 80/80, `git diff --check` 통과. 합성 데이터·모의 IdP만 사용했으며 커밋·푸시·추가 위임 없음.
 - ADR-022 구현: OIDC Code+PKCE, RS256/JWKS 검증, 초대·도메인 제한, 해시 저장 세션(12h/7d), CSRF·Origin·역할 인가, 관리자 초대/역할/비활성/담당자 연결, 수집 토큰 발급·폐기와 delta API, 감사·보안 헤더·시도 제한.
@@ -25,7 +52,7 @@
   - 변경은 항상 delta로: `inbox/delta-<run>.json` → `node server/real/apply-delta.cjs <delta> --dry-run` → 반영(app/ 기준). 형식 `docs/runbooks/real-delta-format.md`. 지원: persons·projects·tasks·worklogs·sources·links 추가, `task_updates`(status·완료일·근거·마감·제목·요약·담당·프로젝트·wbs_code·start_date·plan_source(wbs|activity)·plan_ref·description·wbs_groups), `worklog_updates`(task_id 재연결). `project_updates`(이름·목적·담당), `merged_into`(태스크 합치기 — 작업 내역은 worklog_updates로 옮김). category는 업무 유형 5종만 허용. `worklog_removals`·`task_removals`(업무 아닌 기록 삭제, 이력에 원래 값 보존).
   - `build-real-dataset.cjs`는 최초 생성용(state.json 있으면 거부). 다시 돌리지 않는다.
   - 생성기 기록: `wbs-delta.cjs`, `samsung-backfill-delta.cjs`, `descriptions-delta.cjs`, `wbs-groups-delta.cjs`, `folder-sources-delta.cjs`, `samsung-merge-delta.cjs`, `category-fix-delta.cjs`, `remove-nonwork-delta.cjs`. 백필 요약 `backfill/`.
-- 정기 수집: Paseo 스케줄 `55620666` — 매일 09·12·15·18시 KST, Claude Code 에이전트가 `docs/runbooks/real-collect.md` 수행(체크포인트 이후 수집 → WBS 동기화 → 판별·산출물 기반 완료 → delta 반영). 점검: `mcp__paseo__inspect_schedule 55620666`, `.real/runs.log`.
+- 정기 수집: Paseo 스케줄 `55620666`(매일 09·12·15·18시 KST, `docs/runbooks/real-collect.md` 수행)은 2026-12-13 사용자 지시로 삭제. 현재 로컬 정기 수집 예약 없음. 마지막 실행 RUN-AUTO-202612131800. 기록: `.real/runs.log`.
 - 현재 데이터(11/24): 프로젝트 11, 태스크 50(완료 26), 작업 내역 61, 근거 187, 사람 4. 체크포인트에 github·ai_chats 추가.
 
 ## 3. 판별 기준 (요약 — 상세는 ADR)

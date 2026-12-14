@@ -94,10 +94,10 @@ test('weekly summary includes all selected owner records; review is session-only
  assert.equal((a.run('weekly()').match(/data-action="record"/g)||[]).length,a.run('records().length'));
  const before=a.run('reviewCount()');a.run("state.reviewed.add(AX_DATA.reviews[0].id);render()");assert.equal(a.run('reviewCount()'),before-1);
 });
-test('settings exposes integration preparation without claiming an account is connected',()=>{
+test('settings exposes the OS account page without guessing the connection status',()=>{
  const a=app();a.run("state.settingsOpen=true;state.integration='github';render()");
- assert.match(a.html(),/GitHub 연결 설정/);assert.match(a.html(),/연결되지 않음/);
- assert.match(a.html(),/계정 연결이나 외부 자료 조회를 수행하지 않습니다/);
+ assert.match(a.html(),/GitHub 연결 설정/);assert.doesNotMatch(a.html(),/연결되지 않음/);
+ assert.ok(a.html().includes('href="https://os.artience.com/ax-manager?view=accounts"'));
  a.run('close()');assert.doesNotMatch(a.html(),/class="settings-dialog"/);
 });
 test('project review opens the exact work item; both answers update status and counts',()=>{
@@ -232,7 +232,7 @@ test('numberless tasks follow numbered tasks by start or first record with unifo
  assert.doesNotMatch(html,/gantt-group-label|wbs-group-row/);assert.equal((html.match(/--wbs-depth:1/g)||[]).length,3);assert.equal((html.match(/<code>/g)||[]).length,0);
 });
 for(const kind of ['commit','pull_request','issue','ai_chat'])test('index-only source modal '+kind,()=>{
- const a=app();a.run(`const f=projects[0].files[0];Object.assign(f,{kind:'${kind}',url:'https://github.com/o/r',folderId:'ignored',folderPath:['ignored']});state.modal={project:projects[0].id,file:f.id}`);let html=a.run('modal()');assert.match(html,/https:\/\/github.com\/o\/r/);assert.doesNotMatch(html,/folder-browser|<img|Google Drive/);a.run('projects[0].files[0].url=undefined');html=a.run('modal()');assert.doesNotMatch(html,/<a |folder-browser|<img/);
+ const a=app();a.run(`const f=projects[0].files[0];Object.assign(f,{kind:'${kind}',url:'https://github.com/o/r',summary:'팀 업무 요약',folderId:'ignored',folderPath:['ignored']});state.modal={project:projects[0].id,file:f.id}`);let html=a.run('modal()');assert.match(html,/https:\/\/github.com\/o\/r/);assert.doesNotMatch(html,/folder-browser|<img|Google Drive/);a.run('projects[0].files[0].url=undefined');html=a.run('modal()');assert.doesNotMatch(html,/<a |folder-browser|<img/);assert.match(html,/팀 업무 요약/);assert.match(html,/연결된 업무/);assert.match(html,/원본 링크가 없습니다/);
 });
 
 test('project sections separate core and always open operations; pins sort and persist per mode',()=>{

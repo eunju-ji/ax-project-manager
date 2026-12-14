@@ -13,6 +13,9 @@ Google Workspace의 허용된 업무 활동을
 - 계획 공수·실제 공수·가용량 관리
 - 업무 배분 및 병목 분석 지원
 
+## 판별 기준을 수정할 때
+사용자가 판별 원칙을 확정하거나 다른 업무에도 적용할 사례를 주면 이 저장소의 `os-integration/local/source/src/lib/ax-manager/judgmentRules.ts`와 제품 문서 `prompts/04-ledger-classification.md`를 함께 갱신한다. Ontology에는 검증·검토 후 반영 도구로 전달한다. 단일 프로젝트의 사실 정정과 일반 원칙을 구별한다. 규칙이 화면이나 저장 방식에 관한 것이면 실제 코드와 검증에도 반영한다.
+
 ## 2. 프로젝트 문서
 - docs/01-product-brief.md: 제품 목적 및 범위
 - docs/02-decisions-needed.md: 주요 미결정 사항
@@ -191,3 +194,11 @@ docs: 프로젝트 리소스 산정 기준 및 완료 조건 정리
 - AX-Lead: 완료 판정, Commit, Push, PR 관리
 
 Git 작업은 별도 전담 에이전트를 생성하지 않는다.
+
+## 개발 원본과 보존본 (2026-12-14 사용자 결정)
+
+- 독립 앱은 `app/`, OS 연동 개발본은 `os-integration/local/source/`에서 구현한다. 형식을 통합하지 않는다.
+- `os-integration/baselines/`의 로컬·운영 보존본은 직접 수정하지 않는다. 운영의 빌드 코드를 원래 TypeScript 소스로 간주하지 않는다.
+- 작업 시작 시 `os-integration/README.md`를 읽는다. Ontology에서만 관리장 기능을 변경하고 끝내지 않는다.
+- 원본 검증 후 `integration:prepare`로 패키지를 만들고 차이를 검토한 다음 로컬 Ontology에 반영한다. 운영 배포·main 병합은 사용자 승인 대상이다.
+- 운영 수집은 중지 상태다. 자료 판별 재설계나 코드 위치 정리 중 자동 수집·시트 게시를 재개하지 않는다.

@@ -63,6 +63,7 @@ const taskPeopleLabel = (task) => [...new Set(taskPeople(task).map(ownerName))].
 let correctionReady = false;
 let correctionEditor = null;
 const editable = () => correctionReady && ['member', 'admin'].includes(sessionInfo?.role);
+const isAdmin = () => editable() && sessionInfo?.role === 'admin';
 function editButton(label, entity, op, id, project = '', task = '') {
   return editable()
     ? `<button class="edit-action" data-action="correction" data-entity="${entity}" data-op="${op}" data-id="${esc(id)}" data-project="${esc(project)}" data-task="${esc(task)}">${op === 'create' ? '<span aria-hidden="true">＋</span> ' : ''}${label}</button>`
@@ -140,7 +141,9 @@ async function sendCorrection(entity, op, id, fields) {
       ? correctionData.tasks
       : entity === 'worklog'
         ? correctionData.worklogs
-        : correctionData.reviews;
+        : entity === 'project'
+          ? anyProject()
+          : correctionData.reviews;
   try {
     const response = await fetch(workUrl, {
       method: 'POST',
@@ -165,6 +168,8 @@ async function sendCorrection(entity, op, id, fields) {
       throw new Error(
         error.error === 'merge_target_referenced'
           ? '합쳐진 태스크가 참조하고 있어 변경할 수 없습니다.'
+          : error.error === 'admin_required'
+            ? '관리자만 바꿀 수 있습니다.'
           : response.status === 409
             ? '다른 변경이 먼저 저장됐습니다. 새로고침 후 다시 시도하세요.'
             : '저장하지 못했습니다. 입력을 확인하세요.',
@@ -187,7 +192,11 @@ async function saveReportDate(input) {
     id = input.dataset.task,
     value = input.value || null;
   if (input.value === input.defaultValue) return;
-  const row = input.closest('td');
+  if (field === 'completed_at' && !value) {
+    input.value = input.defaultValue;
+    return;
+  }
+  const row = input.closest('td, .date-range');
   const start = row?.querySelector('[data-inline="start_date"]')?.value,
     due = row?.querySelector('[data-inline="due_date"]')?.value;
   if (start && due && start > due) {
@@ -319,8 +328,16 @@ const state = {
   reviewAnswers: new Map(),
   taskStates: new Map(),
   closedOpen: false,
+  admin: false,
   modal: null,
 };
+// Project groups in screen order (view.projects[i].kind).
+const KINDS = [
+  ['hq', '본부 프로젝트'],
+  ['core', '프로젝트'],
+  ['ops', 'AX운영'],
+];
+const projectKind = (p) => (KINDS.some(([k]) => k === p.kind) ? p.kind : 'core');
 const esc = (v) =>
   String(v ?? '').replace(
     /[&<>"']/g,
@@ -386,7 +403,7 @@ function filtered() {
             matchesStatus(t, state.projectStatus) &&
             (state.topic === '전체' || t.topic === state.topic) &&
             (state.owner === '전체' ||
-              t.owner === state.owner ||
+              taskAssignees(t).includes(state.owner) ||
               t.subtasks.some((s) => s.owner === state.owner)),
         ) &&
         (!state.query ||
@@ -419,7 +436,7 @@ function projectFilterTasks() {
     .filter(
       (t) =>
         (state.owner === '전체' ||
-          t.owner === state.owner ||
+          taskAssignees(t).includes(state.owner) ||
           t.subtasks.some((s) => s.owner === state.owner)) &&
         (state.topic === '전체' || t.topic === state.topic),
     );
@@ -428,18 +445,36 @@ function statusFilters(tasks, value, actionName) {
   return `<div class="status-filters" aria-label="${actionName === 'summary-status' ? '기간 태스크 상태' : '프로젝트 태스크 상태'}">${statusOptions.map(([key, label]) => `<button data-action="${actionName}" data-value="${key}" aria-pressed="${value === key}">${label} <span>${tasks.filter((t) => matchesStatus(t, key)).length}</span></button>`).join('')}</div>`;
 }
 // 계획 기간 = start/due only; 실제 기간 is a separate cell (ADR 2026-12-14 §2).
+const dash = (d) => (d ? planDate(d) : '–');
 function plannedLabel(task) {
-  return task.startDate || task.dueDate
-    ? `${task.startDate ? planDate(task.startDate) : '시작일 미기록'} ~ ${task.dueDate ? planDate(task.dueDate) : '종료일 미기록'}`
-    : '일정 미정';
+  return task.startDate || task.dueDate ? `${dash(task.startDate)} ~ ${dash(task.dueDate)}` : '–';
 }
 function actualLabel(task) {
   const a = M.taskActual(effectiveTask(task));
-  return M.periodText(a.actualStart, a.actualEnd) || '작업 없음';
+  return M.periodText(a.actualStart, a.actualEnd) || '–';
 }
 function expectedLabel(task) {
-  const end = M.taskActual(effectiveTask(task)).expectedEnd;
-  return end ? planDate(end) : '미정';
+  return dash(M.taskActual(effectiveTask(task)).expectedEnd);
+}
+// Drawer dates: the value as text, then an always-visible calendar that edits it in place.
+function datePick(field, task, value, label) {
+  return editable()
+    ? `<input class="date-pick" type="date" data-inline="${field}" data-task="${esc(task.id)}" value="${esc(value || '')}" aria-label="${esc(label)}" title="${esc(label)}">`
+    : '';
+}
+function drawerDates(t) {
+  const task = effectiveTask(t),
+    done = task.status === 'completed',
+    end = M.taskActual(task).expectedEnd,
+    plan = `<span class="date-range"><span class="date-edit">${dash(t.startDate)}${datePick('start_date', t, t.startDate, '계획 시작')}</span> ~ <span class="date-edit">${dash(t.dueDate)}${datePick('due_date', t, t.dueDate, '계획 마감')}</span></span>`,
+    finish = done
+      ? `<span class="date-edit">${dash(M.day(t.completedAt || ''))}${datePick('completed_at', t, M.day(t.completedAt || ''), '완료일')}</span>`
+      : `<span class="date-edit">${dash(end)}${datePick('eta', t, t.eta || '', '종료 예정')}</span>`;
+  return [
+    ['계획 기간', plan],
+    ['실제 기간', esc(actualLabel(t))],
+    [done ? '완료일' : '종료 예정', finish],
+  ];
 }
 // eta_basis is a source key from collection or '직접 입력' from a correction.
 function etaBasisLabel(t, p) {
@@ -482,7 +517,7 @@ function summaryTasks() {
   }</tbody></table></div></div></section>`;
 }
 function workActions() {
-  return `<div class="header-right"><span class="demo-mark" role="status">${esc(saveStatus)}</span>${exampleWorkspace ? '<span class="demo-mark"><i></i>예시 데이터</span>' : ''}<button class="review-trigger ${reviewCount() ? 'needs-review' : ''}" data-action="reviews" aria-haspopup="dialog">${icon('bell', 17)} 검토 필요 <b>${reviewCount()}</b></button></div>`;
+  return `<div class="header-right"><span class="demo-mark" role="status">${esc(saveStatus)}</span>${exampleWorkspace ? '<span class="demo-mark"><i></i>예시 데이터</span>' : ''}<button class="review-trigger ${reviewCount() ? 'needs-review' : ''}" data-action="reviews" aria-haspopup="dialog">${icon('bell', 17)} 검토 필요 <b>${reviewCount()}</b></button>${isAdmin() ? `<button class="admin-trigger" data-action="admin" aria-pressed="${state.admin}">${icon('settings', 16)} 관리</button>` : ''}</div>`;
 }
 
 function summaryLabel(range) {
@@ -509,24 +544,18 @@ function weeklyReportPlainText() {
 }
 // Plan dates and the expected end are the only report values a person writes. They are
 // edited in place on open tasks; everything else comes from collected work.
-function reportDateInput(field, taskId, value, label, need = '') {
-  return `<input class="report-input${need ? ' needs-' + need : ''}" type="date" data-inline="${field}" data-task="${esc(taskId)}" value="${esc(value || '')}" aria-label="${esc(label)}">`;
+function reportDateInput(field, taskId, value, label) {
+  return `<input class="report-input" type="date" data-inline="${field}" data-task="${esc(taskId)}" value="${esc(value || '')}" aria-label="${esc(label)}">`;
 }
+// Schedule is not a review item: these cells are plain dates, never tagged or counted.
 function reportPlanCell(r) {
-  const text =
-    r.planStart || r.planEnd
-      ? `${r.planStart ? planDate(r.planStart) : ''} ~ ${r.planEnd ? planDate(r.planEnd) : ''}`
-      : '미정';
-  if (!editable() || !r.open)
-    return `<td class="${r.needs?.plan ? 'report-need' : ''}">${esc(text)}</td>`;
-  return `<td class="report-edit${r.needs.plan ? ' report-need' : ''}">${reportDateInput('start_date', r.taskId, r.planStart, cleanWbs(r.title) + ' 계획 시작')}<span aria-hidden="true">~</span>${reportDateInput('due_date', r.taskId, r.planEnd, cleanWbs(r.title) + ' 계획 마감')}</td>`;
+  const text = r.planStart || r.planEnd ? `${dash(r.planStart)} ~ ${dash(r.planEnd)}` : '–';
+  if (!editable() || !r.open) return `<td>${esc(text)}</td>`;
+  return `<td class="report-edit">${reportDateInput('start_date', r.taskId, r.planStart, cleanWbs(r.title) + ' 계획 시작')}<span aria-hidden="true">~</span>${reportDateInput('due_date', r.taskId, r.planEnd, cleanWbs(r.title) + ' 계획 마감')}</td>`;
 }
 function reportExpectedCell(r) {
-  const need = r.needs?.expected || '';
-  const label = r.expectedEnd ? planDate(r.expectedEnd) : '미정';
-  if (!editable() || !r.open)
-    return `<td class="${need ? 'report-need' : ''}">${esc(label)}${need === 'past' ? ' <small>지남</small>' : ''}</td>`;
-  return `<td class="report-edit${need ? ' report-need' : ''}">${reportDateInput('eta', r.taskId, r.expectedEnd, cleanWbs(r.title) + ' 종료 예정', need)}${need === 'past' ? '<small>지남</small>' : ''}</td>`;
+  if (!editable() || !r.open) return `<td>${esc(dash(r.expectedEnd))}</td>`;
+  return `<td class="report-edit">${reportDateInput('eta', r.taskId, r.expectedEnd, cleanWbs(r.title) + ' 종료 예정')}</td>`;
 }
 // Everything a person still has to confirm on one task. The same list drives the tags on the
 // page and the 확인 필요 section of the task drawer.
@@ -540,7 +569,6 @@ const reviewCheckLabels = {
 function taskChecks(t) {
   if (!t) return [];
   const task = effectiveTask(t),
-    asOf = M.day(AX_DATA.demoAsOf),
     open = !['completed', 'cancelled'].includes(task.status),
     checks = [],
     add = (key, label, count = 0) => {
@@ -552,14 +580,8 @@ function taskChecks(t) {
     (r) => r.subjectType === 'task' && r.subjectId === t.id,
   ))
     add('review', r.missingWork ? '작업 내역 확인' : reviewCheckLabels[r.questionKind] || '분류 확인');
-  if (open) {
-    if (!taskDetailOwners(t).length) add('owner', '담당자');
-    if (!task.startDate && !task.dueDate) add('plan', '계획 기간');
-    const end = M.taskActual(task).expectedEnd;
-    if (!end) add('expected', '종료 예정');
-    else if (end < asOf) add('expected', '종료 예정 지남');
-    if (M.taskState(task, AX_DATA.demoAsOf) === 'needs_check') add('progress', '진행 확인');
-  }
+  // Schedule (plan, expected end, progress) is not a review item; dates are edited in the drawer.
+  if (open && !taskDetailOwners(t).length) add('owner', '담당자');
   const noDate = t.subtasks.filter((s) => s.performedAtPrecision === 'unknown' || !s.performedAt).length,
     noOwner = t.subtasks.filter((s) => !s.owner || s.owner === 'unknown').length;
   if (noDate) add('work', '작업 날짜', noDate);
@@ -585,17 +607,10 @@ function personOptions(selected = '') {
 function drawerChecks(t, p) {
   const checks = taskChecks(t);
   if (!checks.length) return '';
-  const task = effectiveTask(t),
-    end = M.taskActual(task).expectedEnd;
   const control = (c) => {
     if (!editable()) return '';
     if (c.key === 'owner')
       return `<select class="report-input needs-none" data-inline-owner="1" data-task="${esc(t.id)}" aria-label="담당자">${personOptions()}</select>`;
-    if (c.key === 'plan')
-      return `<span class="report-edit">${reportDateInput('start_date', t.id, task.startDate, '계획 시작', 'none')}<span aria-hidden="true">~</span>${reportDateInput('due_date', t.id, task.dueDate, '계획 마감', 'none')}</span>`;
-    if (c.key === 'expected')
-      return `<span class="report-edit">${reportDateInput('eta', t.id, end, '종료 예정', end ? 'past' : 'none')}</span>`;
-    if (c.key === 'progress') return editButton('작업 추가', 'worklog', 'create', '', p.id, t.id);
     if (c.key === 'work') return '<a class="check-jump" href="#drawer-history">작업 내역에서 고치기</a>';
     return '';
   };
@@ -899,6 +914,12 @@ function timeline(list, inside = false, unified = false) {
 function projectOpen(p) {
   return state.project === p.id || state.openProjects.has(p.id);
 }
+function planSpan(range, month) {
+  const off = (d) => (Date.parse(d) - Date.parse(month.start)) / 86400000;
+  const left = (Math.max(0, off(range.start)) / month.days) * 100,
+    right = (Math.min(month.days, off(range.end) + 1) / month.days) * 100;
+  return right > left ? 'left:' + left + '%;width:' + (right - left) + '%' : '';
+}
 function plannedRange(p) {
   return M.plannedRange(p, AX_DATA.demoAsOf);
 }
@@ -917,8 +938,19 @@ function wbsGrid(month) {
     '</div>'
   );
 }
+// A project's actual work span, narrowed to one person when the person filter is on.
+function projectWork(p) {
+  const who = state.owner === '전체' ? '' : state.owner;
+  const days = ownerTasks(p.tasks, state.owner)
+    .flatMap((t) => M.workSpan(t, who).days)
+    .sort();
+  return days.length ? { start: days[0], end: days.at(-1) } : null;
+}
 function periodCell(p) {
   const period = M.projectPeriod({ ...p, tasks: p.tasks.map(effectiveTask) }, AX_DATA.demoAsOf);
+  const work = projectWork(p);
+  if (work) period.label = M.periodText(work.start, work.end);
+  if (period.label === '일정 미정') period.label = '–';
   return esc(period.label) + (period.activity ? '<small class="last-activity">' + esc(period.activity) + '</small>' : '');
 }
 function wbsTimeline(list) {
@@ -929,7 +961,9 @@ function wbsTimeline(list) {
       ? '<span class="today-line" style="left:' + ((index + 0.5) / month.days) * 100 + '%"></span>'
       : '';
   return (
-    '<section class="timeline-section calendar-month unified-timeline" aria-label="프로젝트 타임라인"><div class="section-top unified-timeline-top"><span class="project-sort-note">최근 순</span><div class="wbs-controls"><button data-action="projects-all">' +
+    '<section class="timeline-section calendar-month unified-timeline" aria-label="프로젝트 타임라인"><div class="section-top unified-timeline-top"><span class="project-sort-note">최근 순</span>' +
+    ganttLegend() +
+    '<div class="wbs-controls"><button data-action="projects-all">' +
     (list.every(projectOpen) ? '모두 접기' : '모두 펼치기') +
     '</button><div class="month-controls"><button class="icon-button" data-action="timeline-month" data-step="-1" aria-label="이전 달">' +
     icon('back', 14) +
@@ -952,7 +986,8 @@ function wbsTimeline(list) {
     list
       .map((p, i) => {
         const open = projectOpen(p),
-          range = plannedRange(p),
+          plan = plannedRange(p),
+          range = projectWork(p),
           progress = M.executionProgress({ ...p, tasks: p.tasks.map(effectiveTask) }, AX_DATA.demoAsOf);
         const left = range
             ? (Math.max(0, (Date.parse(range.start) - Date.parse(month.start)) / 86400000) /
@@ -1002,14 +1037,17 @@ function wbsTimeline(list) {
           '</span></div><div class="timeline-lane">' +
           wbsGrid(month) +
           today +
+          (plan && planSpan(plan, month)
+            ? '<span class="gantt-plan" style="' + planSpan(plan, month) + '" title="계획 ' + planDate(plan.start) + '–' + planDate(plan.end) + '"></span>'
+            : '') +
           (right > left
-            ? '<button title="계획 ' +
+            ? '<button title="작업 ' +
               planDate(range.start) +
               '–' +
               planDate(range.end) +
               ' · ' +
               progressCaption(progress) +
-              '" class="timeline-summary bar-' +
+              '" class="timeline-summary gantt-actual bar-' +
               (i % 3) +
               '" data-action="project" data-id="' +
               p.id +
@@ -1028,7 +1066,9 @@ function wbsTimeline(list) {
               '%;width:' +
               (right - left) +
               '%">' + progressFill(progress) + '</button>'
-            : '<span class="timeline-outside">이 달의 일정 없음</span>') +
+            : plan && planSpan(plan, month)
+              ? ''
+              : '<span class="timeline-outside">이 달의 작업 없음</span>') +
           '</div></div>' +
           (open
             ? '<div class="wbs-expanded" id="project-' +
@@ -1105,21 +1145,30 @@ function ganttSources(p) {
 function taskSchedule(t) {
   return M.taskSchedule(t, AX_DATA.demoAsOf);
 }
-function scheduleLabel(range, project = false) {
-  return (
-    planDate(range.start) +
-    (range.openEnd ? (project ? ' ~ 진행 중' : ' ~ 종료일 미정') : '–' + planDate(range.end))
-  );
+// Gantt (person view): solid bar = actual work (first..last dated worklog), faint outline = plan,
+// dots = work days. With a person filter, only that person's tasks, days and span.
+const taskAssignees = (t) => [...new Set([t.owner, ...(t.assignedPersonIds || [])].filter(Boolean))];
+function ownerTasks(tasks, owner) {
+  return owner === '전체'
+    ? tasks
+    : tasks.filter(
+        (t) =>
+          taskAssignees(t).includes(owner) || t.subtasks.some((s) => s.owner === owner),
+      );
+}
+function ganttLegend() {
+  return '<div class="gantt-legend" aria-label="범례"><span><i class="lg-actual"></i>실제 작업</span><span><i class="lg-plan"></i>계획</span><span><i class="lg-day"></i>작업일</span></div>';
 }
 function taskTimeline(p, month) {
-  const tasks = p.tasks.filter(
-    (t) =>
-      matchesStatus(t, state.projectStatus) &&
-      (state.topic === '전체' || t.topic === state.topic) &&
-      (state.owner === '전체' ||
-        t.owner === state.owner ||
-        t.subtasks.some((s) => s.owner === state.owner)),
+  const owner = state.owner;
+  const tasks = ownerTasks(
+    p.tasks.filter(
+      (t) =>
+        matchesStatus(t, state.projectStatus) && (state.topic === '전체' || t.topic === state.topic),
+    ),
+    owner,
   );
+  const spans = new Map(tasks.map((t) => [t.id, M.workSpan(t, owner === '전체' ? '' : owner)]));
   const planned = tasks
     .filter((t) => !!t.wbsCode)
     .sort(
@@ -1131,54 +1180,52 @@ function taskTimeline(p, month) {
     .filter((t) => !t.wbsCode)
     .sort(
       (a, b) =>
-        (taskSchedule(a)?.start || a.createdAt || '').localeCompare(
-          taskSchedule(b)?.start || b.createdAt || '',
+        (spans.get(a.id).start || a.startDate || a.createdAt || '').localeCompare(
+          spans.get(b.id).start || b.startDate || b.createdAt || '',
         ) || a.id.localeCompare(b.id),
     );
-  const today = M.day(AX_DATA.demoAsOf),
-    index = (Date.parse(today) - Date.parse(month.start)) / 86400000;
+  const offset = (d) => (Date.parse(d) - Date.parse(month.start)) / 86400000,
+    pct = (n) => (n / month.days) * 100,
+    span = (start, end) => {
+      const left = pct(Math.max(0, offset(start))),
+        right = pct(Math.min(month.days, offset(end) + 1));
+      return right > left ? `left:${left}%;width:${right - left}%` : '';
+    };
+  const index = offset(M.day(AX_DATA.demoAsOf));
   const todayLine =
     index >= 0 && index < month.days
-      ? `<span class="today-line" style="left:${((index + 0.5) / month.days) * 100}%"></span>`
+      ? `<span class="today-line" style="left:${pct(index + 0.5)}%"></span>`
       : '';
   const rows = (items) =>
     items
       .map((t) => {
-        const range = taskSchedule(t),
+        const work = spans.get(t.id),
           open = linearTheme() ? state.drawerTask === t.id : state.expanded.has(t.id),
-          planned = !!t.wbsCode;
-        const status = M.taskState(effectiveTask(t), AX_DATA.demoAsOf);
-        let lane = '<span class="timeline-outside">일정 미정</span>';
-        if (range) {
-          const from = (Date.parse(range.start) - Date.parse(month.start)) / 86400000,
-            to = (Date.parse(range.end) - Date.parse(month.start)) / 86400000;
-          const left = (Math.max(0, from) / month.days) * 100,
-            right = (Math.min(month.days, to + 1) / month.days) * 100;
-          lane =
-            right > left
-              ? `<button class="timeline-bar task-gantt-bar ${status} ${range.activity ? 'activity-bar' : range.openEnd ? 'is-open-ended' : ''}" style="left:${left}%;width:${right - left}%" data-action="task" data-task="${esc(t.id)}" aria-expanded="${open}" aria-controls="${linearTheme() ? 'task-drawer' : 'task-' + esc(t.id)}" title="${range.activity ? '작업' : '계획'} ${planDate(range.start)}–${planDate(range.end)}" aria-label="${esc(cleanWbs(t.title))} ${esc(range.start)}부터 ${esc(range.end)}까지"></button>`
-              : `<span class="timeline-outside">이 달의 일정 없음 · ${range.openEnd ? scheduleLabel(range) : planDate(range.start) + ' — ' + planDate(range.end)}</span>`;
-        }
-        if (range?.invalid) lane = '<span class="timeline-outside">일정 확인 필요</span>';
-        else if (range?.deadline)
-          lane =
-            range.start >= month.start && range.start <= month.end
-              ? `<button class="deadline-marker" style="left:${(((Date.parse(range.start) - Date.parse(month.start)) / 86400000 + 0.5) / month.days) * 100}%" data-action="task" data-task="${esc(t.id)}" title="마감 ${planDate(range.start)}" aria-label="마감 ${planDate(range.start)}">◆</button>`
-              : '<span class="timeline-outside">이 달의 일정 없음</span>';
-        const ticks = [
-          ...new Set(
-            t.subtasks
-              .map((s) => M.day(s.performedAt))
-              .filter((d) => d >= month.start && d <= month.end),
-          ),
-        ]
-          .map(
-            (d) =>
-              `<i class="task-work-tick" style="left:${(((Date.parse(d) - Date.parse(month.start)) / 86400000 + 0.5) / month.days) * 100}%" role="img" title="${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일 · 작업 ${t.subtasks.filter((s) => M.day(s.performedAt) === d).length}건" aria-label="${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일 · 작업 ${t.subtasks.filter((s) => M.day(s.performedAt) === d).length}건"></i>`,
-          )
+          status = M.taskState(effectiveTask(t), AX_DATA.demoAsOf),
+          name = esc(cleanWbs(t.title)),
+          controls = linearTheme() ? 'task-drawer' : 'task-' + esc(t.id);
+        const planStart = M.day(t.startDate || t.dueDate || ''),
+          planEnd = M.day(t.dueDate || t.startDate || '');
+        const plan =
+          planStart && planEnd >= planStart && span(planStart, planEnd)
+            ? `<span class="gantt-plan" style="${span(planStart, planEnd)}" title="계획 ${planDate(planStart)}–${planDate(planEnd)}"></span>`
+            : '';
+        const actual =
+          work.start && span(work.start, work.end)
+            ? `<button class="timeline-bar task-gantt-bar gantt-actual ${status}" style="${span(work.start, work.end)}" data-action="task" data-task="${esc(t.id)}" aria-expanded="${open}" aria-controls="${controls}" title="작업 ${planDate(work.start)}–${planDate(work.end)}" aria-label="${name} 작업 ${esc(work.start)}부터 ${esc(work.end)}까지"></button>`
+            : '';
+        const dots = work.days
+          .filter((d) => d >= month.start && d <= month.end)
+          .map((d) => {
+            const n = t.subtasks.filter(
+                (s) => M.day(s.performedAt) === d && (owner === '전체' || s.owner === owner),
+              ).length,
+              label = `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일 · 작업 ${n}건`;
+            return `<i class="task-work-tick gantt-day" style="left:${pct(offset(d) + 0.5)}%" role="img" title="${label}" aria-label="${label}"></i>`;
+          })
           .join('');
-        const depth = 1;
-        return `<div class="timeline-row task-gantt-row ${open ? 'is-expanded' : ''}" data-gantt-task="${esc(t.id)}"><button class="gantt-task-toggle wbs-columns" data-action="task" data-task="${esc(t.id)}" aria-expanded="${open}" aria-controls="${linearTheme() ? 'task-drawer' : 'task-' + esc(t.id)}"><span class="gantt-task-copy" style="--wbs-depth:${depth}" title="${esc([t.title, t.description].filter(Boolean).join('\n'))}">${linearTheme() ? '' : '<span class="expand-chevron">›</span>'}<strong>${esc(cleanWbs(t.title))}</strong>${checkTags(t)}</span><span class="wbs-owner">${avatar(taskPeople(t)[0] || '미정')}<span>${esc(taskPeopleLabel(t) || '미정')}</span></span><span class="wbs-period">${range ? scheduleLabel(range) : '일정 미정'}${status === 'late' ? planStatus(t, true) : ''}</span><span>${status === 'late' ? '' : planStatus(t, true)}<span class="row-open">열기</span></span></button><div class="timeline-lane">${wbsGrid(month)}${todayLine}${lane}${ticks}</div></div>${open && !linearTheme() ? '<div class="gantt-task-details">' + taskDetails(t, p) + '</div>' : ''}`;
+        const assignees = taskAssignees(t);
+        return `<div class="timeline-row task-gantt-row ${open ? 'is-expanded' : ''}" data-gantt-task="${esc(t.id)}"><button class="gantt-task-toggle wbs-columns" data-action="task" data-task="${esc(t.id)}" aria-expanded="${open}" aria-controls="${controls}"><span class="gantt-task-copy" style="--wbs-depth:1" title="${esc([t.title, t.description].filter(Boolean).join('\n'))}">${linearTheme() ? '' : '<span class="expand-chevron">›</span>'}<strong>${name}</strong>${checkTags(t)}</span><span class="wbs-owner">${avatar(assignees[0] || '미정')}<span>${esc([...new Set(assignees.map(ownerName))].join(', ') || '미정')}</span></span><span class="wbs-period">${esc(M.periodText(work.start, work.end) || '–')}</span><span>${planStatus(t, true)}<span class="row-open">열기</span></span></button><div class="timeline-lane">${wbsGrid(month)}${todayLine}${plan}${actual}${dots}</div></div>${open && !linearTheme() ? '<div class="gantt-task-details">' + taskDetails(t, p) + '</div>' : ''}`;
       })
       .join('');
   const ordered = [...planned, ...activity];
@@ -1302,22 +1349,27 @@ function projectArea() {
   return (
     projectToolbar() +
     '<div id="project-results">' +
-    ['core', 'ops']
-      .map((kind) => {
+    KINDS.map(([kind, label]) => {
         const rows = list
-          .filter((p) => (p.kind || 'core') === kind)
+          .filter((p) => projectKind(p) === kind)
           .sort((a, b) => Number(state.pins.has(b.id)) - Number(state.pins.has(a.id)));
+        // An empty 본부 group is shown only to an admin, who can add one.
+        if (kind === 'hq' && !rows.length && !isAdmin()) return '';
         return (
           '<section class="project-kind" data-kind="' +
           kind +
           '"><h2>' +
-          (kind === 'ops' ? 'AX팀 운영' : '핵심 프로젝트') +
+          label +
           ' <span>' +
           rows.length +
-          '</span></h2><div ' +
-          (kind === 'ops' ? 'id="ops-projects"' : '') +
-          '>' +
-          (rows.length ? view(rows) : '') +
+          '</span></h2><div id="' +
+          kind +
+          '-projects">' +
+          (rows.length
+            ? view(rows)
+            : kind === 'hq'
+              ? '<p class="kind-empty">없음 <button data-action="admin">추가</button></p>'
+              : '') +
           '</div></section>'
         );
       })
@@ -1327,6 +1379,43 @@ function projectArea() {
     closedSection() +
     (newLayout() ? '' : heatmap())
   );
+}
+// Admin page: every project by group, edited in place. Each change is one 'project' correction.
+function adminView() {
+  const all = anyProject(),
+    kindSelect = (p) =>
+      `<select data-admin-field="kind" data-id="${esc(p.id)}" aria-label="${esc(p.name)} 구분">${KINDS.map(([k, label]) => `<option value="${k}" ${projectKind(p) === k ? 'selected' : ''}>${label}</option>`).join('')}</select>`,
+    mergeSelect = (p) =>
+      `<select data-admin-merge="${esc(p.id)}" aria-label="${esc(p.name)} 합치기"><option value="">합치기</option>${projects
+        .filter((x) => x.id !== p.id)
+        .map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`)
+        .join('')}</select>`,
+    row = (p) =>
+      `<li class="admin-project" data-project="${esc(p.id)}"><input data-admin-field="name" data-id="${esc(p.id)}" value="${esc(p.name)}" maxlength="120" aria-label="${esc(p.name)} 이름"><input data-admin-field="goal" data-id="${esc(p.id)}" value="${esc(p.goal || '')}" maxlength="200" placeholder="목표" aria-label="${esc(p.name)} 목표">${kindSelect(p)}${mergeSelect(p)}${p.state === 'closed' ? '<span class="admin-closed">완료</span>' : ''}</li>`;
+  return `<section class="admin-view" aria-labelledby="admin-heading"><div class="admin-top"><button class="admin-back" data-action="admin-close">${icon('back', 14)} 돌아가기</button><h2 id="admin-heading" tabindex="-1">프로젝트 관리</h2><span class="demo-mark" role="status">${esc(saveStatus)}</span></div><form class="admin-add" id="admin-add"><strong>본부 프로젝트 추가</strong><input name="name" maxlength="120" placeholder="이름" aria-label="새 본부 프로젝트 이름" required><input name="goal" maxlength="200" placeholder="목표" aria-label="새 본부 프로젝트 목표"><button type="submit">추가</button></form>${KINDS.map(([kind, label]) => {
+    const list = all.filter((p) => projectKind(p) === kind);
+    return `<section class="admin-group" data-kind="${kind}"><h3>${label} <span>${list.length}</span></h3>${list.length ? `<ul>${list.map(row).join('')}</ul>` : '<p class="kind-empty">없음</p>'}</section>`;
+  }).join('')}</section>`;
+}
+async function saveProjectField(input) {
+  const field = input.dataset.adminField,
+    value = input.value.trim();
+  if (value === (input.defaultValue ?? '').trim() && input.tagName !== 'SELECT') return;
+  if (field === 'name' && !value) {
+    input.value = input.defaultValue;
+    return;
+  }
+  await sendCorrection('project', 'update', input.dataset.id, { [field]: value || null });
+}
+async function mergeProject(select) {
+  const from = anyProject().find((p) => p.id === select.dataset.adminMerge),
+    into = projects.find((p) => p.id === select.value);
+  if (!from || !into) return;
+  if (!window.confirm(`${from.name} → ${into.name}`)) {
+    select.value = '';
+    return;
+  }
+  await sendCorrection('project', 'merge', from.id, { into: into.id });
 }
 function closedSection() {
   if (!closedProjects.length) return '';
@@ -1399,15 +1488,17 @@ function resourceData() {
   );
 }
 function layoutProjects(rail = false) {
-  const list = M.sortProjects(projects.filter((p) => p.kind !== 'ops')).sort(
-    (a, b) => Number(state.pins.has(b.id)) - Number(state.pins.has(a.id)),
+  const list = M.sortProjects(projects.filter((p) => projectKind(p) !== 'ops')).sort(
+    (a, b) =>
+      Number(state.pins.has(b.id)) - Number(state.pins.has(a.id)) ||
+      M.kindRank(projectKind(a)) - M.kindRank(projectKind(b)),
   );
   const people = resourceData();
   return (
     '<section class="' +
     (rail ? 'status-rail' : 'status-dashboard') +
     '"><h2>' +
-    (rail ? '프로젝트 현황' : '핵심 프로젝트 현황판') +
+    (rail ? '프로젝트 현황' : '프로젝트 현황판') +
     '</h2><div class="status-cards">' +
     list
       .map((p) => {
@@ -1926,7 +2017,7 @@ function taskDrawer() {
     .map((id) => p.files.find((f) => f.id === id))
     .filter((f) => Boolean(f));
   const property = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
-  return `<div class="task-drawer-backdrop" data-action="drawer-close"></div><section class="task-drawer" id="task-drawer" role="dialog" aria-modal="false" aria-labelledby="task-drawer-title"><header><div class="task-drawer-toolbar"><small>${[p.name, t.stage].filter(Boolean).map(esc).join(' / ')}</small><button class="icon-button" data-action="drawer-close" aria-label="태스크 닫기">${icon('x', 18)}</button></div><h2 id="task-drawer-title" tabindex="-1">${esc(cleanWbs(t.title))}</h2>${t.description ? `<p class="task-description">${esc(t.description)}</p>` : ''}</header><div class="task-drawer-body">${drawerChecks(t, p)}${editButton('수정', 'task', 'update', t.id, p.id)}${editButton('삭제', 'task', 'remove', t.id, p.id)}${correctionEditor ? correctionForm() : ''}${editable() ? '<p class="correction-status">' + esc(saveStatus) + '</p>' : ''}<dl class="task-properties">${property('상태', planStatus(t))}${property('업무 유형', esc(t.topic || '분류 기록 없음'))}${t.wbsCode ? property('WBS 번호', esc(t.wbsCode)) : ''}${t.wbsGroups?.length ? property('계획 문서 묶음', esc(t.wbsGroups.map(cleanWbs).join(' / '))) : ''}${property('담당', esc(taskDetailOwners(t).join(', ') || '작성자 확인 필요'))}${property('계획 기간', esc(plannedLabel(t)))}${property('실제 기간', esc(actualLabel(t)))}${property('종료 예정', esc(expectedLabel(t)))}${etaBasisLabel(t, p) && effectiveTask(t).status !== 'completed' ? property('예정 근거', esc(etaBasisLabel(t, p))) : ''}${t.completionBasis ? property('완료 근거', esc(t.completionBasis)) : ''}${property('산출물', esc([...new Set([t.summary, t.detail].map((v) => v?.replace(/^산출물:\s*/, '').trim()).filter(Boolean))].join('\n') || '등록된 산출물이 없습니다.'))}</dl>${status === 'needs_check' ? '<p class="drawer-notice">' + (M.deadline(effectiveTask(t), AX_DATA.demoAsOf) === 'needs_check' ? '종료일이 지났지만 작업 기록·완료 근거를 찾지 못했습니다' : '배정 후 7일 동안 작업 근거가 없습니다') + '</p>' : ''}${taskChecks(t).length ? '' : taskReviewForm(t, p)}<section class="drawer-history" id="drawer-history">${editButton('작업 추가', 'worklog', 'create', '', p.id, t.id)}<h3>작업 내역 <small>${entries.length}건</small></h3>${
+  return `<div class="task-drawer-backdrop" data-action="drawer-close"></div><section class="task-drawer" id="task-drawer" role="dialog" aria-modal="false" aria-labelledby="task-drawer-title"><header><div class="task-drawer-toolbar"><small>${[p.name, t.stage].filter(Boolean).map(esc).join(' / ')}</small><button class="icon-button" data-action="drawer-close" aria-label="태스크 닫기">${icon('x', 18)}</button></div><h2 id="task-drawer-title" tabindex="-1">${esc(cleanWbs(t.title))}</h2>${t.description ? `<p class="task-description">${esc(t.description)}</p>` : ''}</header><div class="task-drawer-body">${drawerChecks(t, p)}${editButton('수정', 'task', 'update', t.id, p.id)}${editButton('삭제', 'task', 'remove', t.id, p.id)}${correctionEditor ? correctionForm() : ''}${editable() ? '<p class="correction-status">' + esc(saveStatus) + '</p>' : ''}<dl class="task-properties">${property('상태', planStatus(t))}${property('업무 유형', esc(t.topic || '분류 기록 없음'))}${t.wbsCode ? property('WBS 번호', esc(t.wbsCode)) : ''}${t.wbsGroups?.length ? property('계획 문서 묶음', esc(t.wbsGroups.map(cleanWbs).join(' / '))) : ''}${property('담당', esc(taskDetailOwners(t).join(', ') || '작성자 확인 필요'))}${drawerDates(t).map(([label, value]) => property(label, value)).join('')}${etaBasisLabel(t, p) && effectiveTask(t).status !== 'completed' ? property('예정 근거', esc(etaBasisLabel(t, p))) : ''}${t.completionBasis ? property('완료 근거', esc(t.completionBasis)) : ''}${property('산출물', esc([...new Set([t.summary, t.detail].map((v) => v?.replace(/^산출물:\s*/, '').trim()).filter(Boolean))].join('\n') || '등록된 산출물이 없습니다.'))}</dl>${taskChecks(t).length ? '' : taskReviewForm(t, p)}<section class="drawer-history" id="drawer-history">${editButton('작업 추가', 'worklog', 'create', '', p.id, t.id)}<h3>작업 내역 <small>${entries.length}건</small></h3>${
     days
       .map(
         (day) =>
@@ -1981,7 +2072,7 @@ function render(focusKey = '') {
   document.body.dataset.palette = state.theme !== 'linear' ? 'notion' : '';
   document.getElementById('app').innerHTML =
     (window.parent === window ? '<nav class="standalone-home"><a href="/ax-manager">← AX팀 프로젝트 관리장</a></nav>' : '') +
-    `<main id="main"><div class="page-heading"><div><div class="eyebrow">AX팀 업무 기록</div><h1>${state.theme === 'layout-2' ? '프로젝트 현황' : '팀의 일, 한눈에.'}</h1>${newLayout() ? '' : '<p>누가 어떤 일을 했는지, 프로젝트에서 작업 내역까지.</p>'}</div><div class="heading-right">${workActions()}${activityPeople()}<span class="page-date">${icon('calendar', 14)} ${fullDate(AX_DATA.demoAsOf)} 기준</span></div></div>${newLayout() ? layoutHome() : weekly() + weeklyReportSection() + '<section class="projects-section">' + projectArea() + '</section>'}<footer class="page-footer"><span>AX 프로젝트 관리장</span><small>${esc(AX_DATA.demoNotice)}</small></footer></main>` +
+    `<main id="main"><div class="page-heading"><div><div class="eyebrow">AX팀 업무 기록</div><h1>${state.theme === 'layout-2' ? '프로젝트 현황' : '팀의 일, 한눈에.'}</h1>${newLayout() ? '' : '<p>누가 어떤 일을 했는지, 프로젝트에서 작업 내역까지.</p>'}</div><div class="heading-right">${workActions()}${activityPeople()}<span class="page-date">${icon('calendar', 14)} ${fullDate(AX_DATA.demoAsOf)} 기준</span></div></div>${state.admin && isAdmin() ? adminView() : newLayout() ? layoutHome() : weekly() + weeklyReportSection() + '<section class="projects-section">' + projectArea() + '</section>'}<footer class="page-footer"><span>AX 프로젝트 관리장</span><small>${esc(AX_DATA.demoNotice)}</small></footer></main>` +
     themePicker() +
     reviewDrawer() +
     taskDrawer() +
@@ -2115,6 +2206,14 @@ function action(el) {
     state.reviews = false;
     history.pushState(null, '', '#home');
     render();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    return;
+  }
+  if (a === 'admin' || a === 'admin-close') {
+    state.admin = a === 'admin' && isAdmin();
+    state.drawerTask = '';
+    correctionEditor = null;
+    render(state.admin ? '#admin-heading' : '[data-action="admin"]');
     window.scrollTo({ top: 0, behavior: 'instant' });
     return;
   }
@@ -2407,7 +2506,14 @@ function init() {
   document.addEventListener('click', (event) => {
     const target = event.target;
     // Editing a date in the weekly report must not open the task drawer of its row.
-    if (target.closest('.report-edit')) return;
+    if (target.closest('.report-edit, .date-edit, .admin-view input, .admin-view select')) {
+      if (target.matches('.date-pick')) {
+        try {
+          target.showPicker();
+        } catch {}
+      }
+      return;
+    }
     const button = target.closest('[data-action]');
     if (
       state.drawerTask &&
@@ -2442,6 +2548,14 @@ function init() {
     }
     if (e.dataset?.inlineOwner && e.dataset.task) {
       if (e.value) void sendCorrection('task', 'update', e.dataset.task, { owner: e.value });
+      return;
+    }
+    if (e.dataset?.adminField && e.dataset.id) {
+      void saveProjectField(e);
+      return;
+    }
+    if (e.dataset?.adminMerge && e.value) {
+      void mergeProject(e);
       return;
     }
     if (e.dataset?.inline && e.dataset.task) {
@@ -2764,6 +2878,15 @@ document.addEventListener('submit', async (event) => {
     } finally {
       saving = false;
     }
+    return;
+  }
+  if (event.target.id === 'admin-add') {
+    event.preventDefault();
+    const form = event.target,
+      name = form.elements.name.value.trim(),
+      goal = form.elements.goal.value.trim();
+    if (!name) return form.elements.name.focus();
+    await sendCorrection('project', 'create', '', { name, kind: 'hq', ...(goal ? { goal } : {}) });
     return;
   }
   if (event.target.id === 'correction-form') {

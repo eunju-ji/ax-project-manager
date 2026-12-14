@@ -378,16 +378,32 @@ describe('weekly report on the synthetic ledger', () => {
     const now = report.thisWeek.continuing.find((r: { taskId: string }) => r.taskId === 'T-search-eval');
     expect(now).toMatchObject({ actualEnd: '2026-12-14' });
   });
-  it('marks only open tasks whose plan or expected end a person still has to write', () => {
+  it('schedule is not a review item: rows carry open but no plan/expected needs', () => {
     const all = [
       ...report.lastWeek.completed, ...report.lastWeek.progressed, ...report.thisWeek.completed,
       ...report.thisWeek.continuing, ...report.thisWeek.starting, ...report.stalled,
     ];
     const by = (id: string) => all.find((r: { taskId: string }) => r.taskId === id);
-    expect(by('T-mgr-sheet')).toMatchObject({ open: true, needs: { plan: true, expected: 'none' } });
-    expect(by('T-mgr-ai')).toMatchObject({ needs: { plan: false, expected: 'past' } });
-    expect(by('T-search-eval')).toMatchObject({ needs: { plan: false, expected: '' } });
-    expect(by('T-drive-13')).toMatchObject({ open: false, needs: { plan: false, expected: '' } });
+    expect(by('T-mgr-sheet')).toMatchObject({ open: true });
+    expect(by('T-drive-13')).toMatchObject({ open: false });
+    for (const r of all) expect(r).not.toHaveProperty('needs');
+  });
+  it("gantt work span: all work, or one person's days only", () => {
+    const t = {
+      subtasks: [
+        { performedAt: '2026-12-08T01:00:00Z', ownerId: 'p-a' },
+        { performedAt: '2026-12-10T01:00:00Z', ownerId: 'p-b' },
+        { performedAt: '2026-12-10T05:00:00Z', ownerId: 'p-a' },
+        { performedAt: '2026-12-12T01:00:00Z', ownerId: 'p-b' },
+        { performedAt: '', performedAtPrecision: 'unknown', ownerId: 'p-a' },
+      ],
+    };
+    expect(model.workSpan(t)).toEqual({ start: '2026-12-08', end: '2026-12-12', days: ['2026-12-08', '2026-12-10', '2026-12-12'] });
+    expect(model.workSpan(t, 'p-a')).toEqual({ start: '2026-12-08', end: '2026-12-10', days: ['2026-12-08', '2026-12-10'] });
+    expect(model.workSpan(t, 'p-c')).toEqual({ start: '', end: '', days: [] });
+  });
+  it('project groups order 본부 프로젝트, 프로젝트, AX운영', () => {
+    expect(['ops', '', 'hq', 'core'].sort((a, b) => model.kindRank(a) - model.kindRank(b))).toEqual(['hq', '', 'core', 'ops']);
   });
   it('a person can correct eta within range and effort is no longer accepted', () => {
     const base = {

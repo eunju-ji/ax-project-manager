@@ -111,6 +111,14 @@
 - 사용자가 관리장 화면에서 결과 파일을 올린다. 서버는 올린 사람만 읽을 수 있는 대기 테이블에 보관하고, 판별 후 지운다. 원장에는 판별 결과(제목, 160자 이하 요약, 날짜)만 남는다.
 - AI 대화는 올린 사람의 작업 근거다. 계획만 논의한 대화는 계획, 업무와 무관한 대화는 private로 제외한다.
 
+### 8. 프로젝트 구분·관리 화면·담당자·일정 (후속 결정)
+
+- 구분은 본부 프로젝트(hq) · 프로젝트(core) · AX운영(ops) 세 가지다. 본부 프로젝트는 본부장이 정하고 관리자(workspace 역할 admin)가 오른쪽 위 `관리` 화면에서 만들고, 이름·목표·구분을 바꾸고, 다른 프로젝트를 합친다. AI는 본부 프로젝트를 만들거나 합쳐 없애거나 종료하지 않고, 목표가 맞는 태스크만 붙인다. 개발 중인 AX팀 프로젝트 관리장은 프로젝트다.
+- 관리자가 고친 값은 사람 기록(history)으로 남아 자동 판별이 덮지 않는다. 서버는 `entity: project`(create·update·merge) 수정을 admin만 허용한다(403 `admin_required`).
+- 담당자: 배정 → 작성자 → 자료에 적힌 담당 → 연결 팀원이 직접 만들거나 고친 자료 → 작업 내역을 가장 많이 한 사람. 이슈 배정이 있으면 배정이 우선한다. 모두 없을 때만 비우고 확인 태그를 단다.
+- 일정은 검토 대상이 아니다. 계획·종료 예정 확인 태그와 건수를 없앴다. 태스크 상세는 계획 기간·실제 기간·종료 예정을 항상 보이고(없으면 –), 고칠 수 있는 날짜 옆에 달력 입력을 둔다. 실제 기간은 작업 기록에서 계산한다.
+- 간트: 진한 막대는 실제 작업 기간(첫 기록~마지막 기록), 점선 상자는 계획, 점은 작업일이다. 담당자 필터를 켜면 그 사람의 태스크·작업일·기간만 그린다. 프로젝트 줄도 같은 기준이다.
+
 ## 구현 결과 (2026-12-14)
 
 | 영역 | 위치 |
@@ -121,6 +129,7 @@
 | 공유 드라이브만, 하루 단위 자료, `location` | `autoSources.ts`, `gwsSources.ts` |
 | AI 대화 수집기·업로드·대기 테이블·워커 | `scripts/ax-manager-ai-chats.mjs`, `api/ax-manager/ai-chats/route.ts`, `aiChats.ts`, 마이그레이션 0158, `AiChatImport.tsx` |
 | 주간 보고 계산·화면·시트, `eta`·`effort_plan` 수정 | `public/ax-manager/model.js`, `manager.js`, `upstream/src/adapter.js`, `upstream/server/core/correction.cjs`, `autoSheetProjection.ts` |
+| 관리 화면·프로젝트 수정(admin), 구분 hq | `manager.js`, `correction.cjs`, `work.ts`, `adapter.js`, `consolidate.ts`, 저장소 루트 `scripts/manager-preview.cjs`(`--role member`) |
 | 예시 데이터 | 저장소 루트 `scripts/fixtures/manager-weekly-sample.json` (미리보기 `npm.cmd run preview:local`) |
 
 경로는 `os-integration/local/source/` 기준이다.

@@ -419,7 +419,7 @@
         (a, b) =>
           Number(!!day(b.task.dueDate) && day(b.task.dueDate) < day(asOf)) -
             Number(!!day(a.task.dueDate) && day(a.task.dueDate) < day(asOf)) ||
-          Number(a.project.kind === 'ops') - Number(b.project.kind === 'ops') ||
+          kindRank(a.project.kind) - kindRank(b.project.kind) ||
           (day(a.task.dueDate) || '9999').localeCompare(day(b.task.dueDate) || '9999'),
       );
   const nextTask = (p) => {
@@ -589,12 +589,19 @@
       ...taskActual(task, until),
     };
   };
-  // What a person still has to write: no plan dates, or an open task whose expected end is
-  // missing or already past. Everything else comes from evidence.
-  const reportNeeds = (row, asOf, open) => ({
-    plan: open && !row.planStart && !row.planEnd,
-    expected: !open ? '' : !row.expectedEnd ? 'none' : row.expectedEnd < asOf ? 'past' : '',
-  });
+  // Section order on every screen: 본부 프로젝트, 프로젝트, AX운영.
+  const kindRank = (kind) => ({ hq: 0, core: 1, ops: 2 })[kind || 'core'] ?? 1;
+  // Gantt basis: one person's (or everyone's) dated work on a task. Solid bar = first..last day.
+  const workSpan = (t, owner) => {
+    const days = [
+      ...new Set(
+        knownLogs(t)
+          .filter((s) => !owner || (s.ownerId || s.owner) === owner)
+          .map((s) => day(s.performedAt)),
+      ),
+    ].sort();
+    return { start: days[0] || '', end: days.at(-1) || '', days };
+  };
   const weeklyReport = (view, asOf) => {
     const d = day(asOf),
       thisWeek = weekRange(d, 0),
@@ -619,7 +626,7 @@
         closed = project.state === 'closed',
         row = (range, until) => {
           const r = reportRow(project, t, range, until);
-          return { ...r, open: open && !closed, needs: reportNeeds(r, d, open && !closed) };
+          return { ...r, open: open && !closed };
         };
       if (t.status === 'completed' && inRange(day(t.completedAt), lastWeek))
         out.lastWeek.completed.push(row(lastWeek, lastWeek.end));
@@ -646,7 +653,7 @@
         out.stalled.push(row(null, d));
     }
     const order = (a, b) =>
-      Number(a.projectKind === 'ops') - Number(b.projectKind === 'ops') ||
+      kindRank(a.projectKind) - kindRank(b.projectKind) ||
       a.project.localeCompare(b.project, 'ko') ||
       (a.expectedEnd || '9999').localeCompare(b.expectedEnd || '9999') ||
       a.taskId.localeCompare(b.taskId);
@@ -709,6 +716,8 @@
     weeklyReportText,
     reportGroups,
     taskActual,
+    workSpan,
+    kindRank,
     periodText: span,
     countable,
     stalledTasks,

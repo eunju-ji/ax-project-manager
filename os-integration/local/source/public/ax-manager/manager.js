@@ -816,9 +816,6 @@ function progressCounts(value) {
 function progressCaption(value) {
   return progressCounts(value);
 }
-function progressFill(value) {
-  return '<i class="summary-fill" style="width:' + value.executionPercent + '%"></i>';
-}
 // Three segments: done (dark), active (light), planned (empty track).
 function progressMetric(value) {
   const share = (n) => (value.total ? (n / value.total) * 100 : 0);
@@ -914,6 +911,14 @@ function timeline(list, inside = false, unified = false) {
 function projectOpen(p) {
   return state.project === p.id || state.openProjects.has(p.id);
 }
+// Only dates a person or plan set (start/due) count as the plan, not activity.
+function projectPlan(p) {
+  const dates = ownerTasks(p.tasks, state.owner)
+    .flatMap((t) => [M.day(t.startDate || ''), M.day(t.dueDate || '')])
+    .filter(Boolean)
+    .sort();
+  return dates.length ? { start: dates[0], end: dates.at(-1) } : null;
+}
 function planSpan(range, month) {
   const off = (d) => (Date.parse(d) - Date.parse(month.start)) / 86400000;
   const left = (Math.max(0, off(range.start)) / month.days) * 100,
@@ -986,7 +991,7 @@ function wbsTimeline(list) {
     list
       .map((p, i) => {
         const open = projectOpen(p),
-          plan = plannedRange(p),
+          plan = projectPlan(p),
           range = projectWork(p),
           progress = M.executionProgress({ ...p, tasks: p.tasks.map(effectiveTask) }, AX_DATA.demoAsOf);
         const left = range
@@ -1065,7 +1070,7 @@ function wbsTimeline(list) {
               left +
               '%;width:' +
               (right - left) +
-              '%">' + progressFill(progress) + '</button>'
+              '%"></button>'
             : plan && planSpan(plan, month)
               ? ''
               : '<span class="timeline-outside">이 달의 작업 없음</span>') +

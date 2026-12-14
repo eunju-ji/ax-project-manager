@@ -8787,3 +8787,14 @@ body[data-layout='layout-3'] .board-and-rail {
   color: var(--muted);
   font-size: var(--t2);
 }
+.unified-timeline .timeline-lane .timeline-summary.gantt-actual {
+  top: 50%;
+  height: 8px;
+  transform: translateY(-50%);
+  background: #3a6db5;
+  border-radius: 3px;
+}
+.unified-timeline .timeline-lane .timeline-summary.gantt-actual:before,
+.unified-timeline .timeline-lane .timeline-summary.gantt-actual:after {
+  display: none;
+}

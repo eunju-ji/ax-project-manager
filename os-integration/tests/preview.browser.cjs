@@ -254,7 +254,8 @@ async function editInPlace(browser, output) {
       document.querySelector('.task-drawer .date-pick[data-inline="eta"]')?.defaultValue === "2026-12-24",
     );
     check((await drawerProperties(page))["종료 예정"].startsWith("12/24"), "상세에서 고친 종료 예정이 보이지 않습니다");
-    await drawer.screenshot({ path: path.join(evidence, "drawer.png") });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(evidence, "drawer.png") });
     await drawer.locator('.drawer-checks [data-inline-owner]').selectOption("p-kim");
     await drawer.locator('.drawer-checks li .check-tag', { hasText: "담당자" }).waitFor({ state: "detached" });
     await drawer.locator('.entry-checks [data-inline-worklog="performed_at"]').fill("2026-12-12");
@@ -262,7 +263,8 @@ async function editInPlace(browser, output) {
     await drawer.locator('.entry-checks [data-inline-worklog="performed_at"]').waitFor({ state: "detached" });
     await drawer.locator('.entry-checks [data-inline-worklog="owner"]').selectOption("p-kim");
     await drawer.locator(".drawer-checks").waitFor({ state: "detached" });
-    await drawer.screenshot({ path: path.join(output, "local-drawer-checks.png") });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(output, "local-drawer-checks.png") });
     await drawer.locator('[data-action="drawer-close"]').first().click();
     await drawer.waitFor({ state: "detached" });
     await report.locator('#report-this .summary-task-row[data-task="T-drive-2"] .summary-task-name').click();
@@ -275,7 +277,8 @@ async function editInPlace(browser, output) {
     await search.fill("2026-12-30");
     await search.dispatchEvent("change");
     await page.locator(".demo-mark", { hasText: "계획 시작일이 마감일보다 늦습니다." }).waitFor();
-    await report.screenshot({ path: path.join(output, "local-edit.png") });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(output, "local-edit.png") });
     // Gantt by person: only that person's tasks, days and span.
     await page.locator("#ownerFilter").selectOption("p-park");
     await page.locator('[data-action="project"][data-id="P-manager"]').first().click();
@@ -303,7 +306,8 @@ async function editInPlace(browser, output) {
       check(g.today, "간트에 오늘 선이 없습니다: " + g.id);
     }
     await page.locator("#project-P-manager").scrollIntoViewIfNeeded();
-    await page.locator(".unified-timeline").first().screenshot({ path: path.join(evidence, "gantt-person.png") });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(evidence, "gantt-person.png") });
     await page.locator("#ownerFilter").selectOption("전체");
     console.log("local 주간 보고·상세 날짜·간트 검증 통과");
     // Admin page (depends on the server's project corrections).

@@ -52,11 +52,38 @@ export function mergeTasks(
 ): Snapshot {
   const next = structuredClone(data);
   const ctx = { data: next, actor, now, reason: '태스크 합치기' };
-  if (!find(next, 'tasks', into)) return next;
+  const target = find(next, 'tasks', into);
+  if (!target) return next;
+  const merged = new Set<unknown>();
   for (const id of from) {
     const t = find(next, 'tasks', id);
-    if (t && id !== into) apply(ctx, 'tasks', t, { merged_into: into });
+    if (!t || id === into) continue;
+    apply(ctx, 'tasks', t, { merged_into: into });
+    merged.add(id);
   }
+  if (!merged.size) return next;
+  // Work and evidence follow the surviving task so its status and dates stay whole.
+  for (const w of next.worklogs)
+    if (merged.has(w.task_id)) apply(ctx, 'worklogs', w, { task_id: into });
+  const linked = new Set(
+    next.links
+      .filter((l) => l.target_type === 'task' && l.target_id === into)
+      .map((l) => str(l.evidence_key)),
+  );
+  for (const l of next.links)
+    if (l.target_type === 'task' && merged.has(l.target_id) && !linked.has(str(l.evidence_key))) {
+      apply(ctx, 'links', l, { target_id: into });
+      linked.add(str(l.evidence_key));
+    }
+  const sources = next.tasks.filter((t) => merged.has(t.task_id));
+  const dates = (field: string) =>
+    [target, ...sources].map((t) => str(t[field])).filter(Boolean).sort();
+  const fields: Row = {};
+  if (!target.start_date && dates('start_date').length) fields.start_date = dates('start_date')[0];
+  if (!target.due_date && dates('due_date').length) fields.due_date = dates('due_date').at(-1);
+  if (target.status === 'planned' && next.worklogs.some((w) => w.task_id === into))
+    fields.status = 'in_progress';
+  apply(ctx, 'tasks', target, fields);
   return next;
 }
 

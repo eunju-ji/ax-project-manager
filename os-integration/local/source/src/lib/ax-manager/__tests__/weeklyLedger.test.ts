@@ -1,0 +1,230 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Evidence } from '../autoSources';
+import {
+  judgeTeam,
+  projectHint,
+  similarTask,
+  titleSimilarity,
+  type Snapshot,
+} from '../autoJudgment';
+import type { TaskDecision, TeamDecision } from '../autoJudgmentModel';
+import { mergeTasks } from '../projectOps';
+import { kind } from '../judgmentChecks';
+
+type Ledger = Snapshot & { autoEvidence: Record<string, unknown>[] };
+const day = '2026-12-09T02:00:00Z';
+const record = (over: Partial<Evidence> = {}): Evidence => ({
+  key: 'drive:file-1:activity:2026-12-09',
+  revision: '1',
+  title: '이관 대응표',
+  text: '3팀 권한 대응표를 작성했다.',
+  url: 'https://drive.google.com/open?id=file-1',
+  date: day,
+  service: 'Google Drive',
+  actor: '김하늘',
+  location: 'drive:shared-1/folder-mig',
+  ...over,
+});
+const proof = { ref: 0, quote: '3팀 권한 대응표를 작성했다' };
+const decision = (over: Partial<TaskDecision> = {}): TaskDecision => ({
+  proofs: [proof],
+  confidence: 0.9,
+  title: '1·3팀 공유 드라이브 이관 완료',
+  summary: '남은 팀의 이관을 진행함',
+  category: '운영·지원',
+  work: [{ title: '권한 대응표 작성', summary: '3팀 권한을 정리함', proof }],
+  ...over,
+});
+const ledger = (): Snapshot =>
+  ({
+    projects: [
+      {
+        project_id: 'mig',
+        name: '공유 드라이브 이관',
+        kind: 'ops',
+        locations: ['drive:shared-1/folder-mig'],
+      },
+      { project_id: 'lab', name: '사내 문서 검색 실험', kind: 'core', locations: [] },
+    ],
+    tasks: [
+      {
+        task_id: 'T-mig-13',
+        project_id: 'mig',
+        title: '1·3팀 공유 드라이브 이관 완료',
+        status: 'in_progress',
+        due_date: '2026-12-04',
+      },
+      { task_id: 'T-mig-2', project_id: 'mig', title: '2팀 공유 드라이브 이관 완료', status: 'completed' },
+    ],
+    persons: [],
+    worklogs: [],
+    sources: [],
+    sourceEvents: [],
+    runs: [],
+    reviews: [],
+    links: [],
+    history: [],
+    suppressions: [],
+  }) as unknown as Snapshot;
+
+const send = vi.fn();
+const reply = (value: TeamDecision) =>
+  send.mockResolvedValueOnce(
+    Response.json({ done: true, message: { content: JSON.stringify(value) } }),
+  );
+const input = (call: number) =>
+  JSON.parse(JSON.parse(send.mock.calls[call][1].body).messages[1].content);
+
+beforeEach(() => {
+  vi.stubEnv('AX_MANAGER_AI_PROVIDER', 'ollama');
+  vi.stubEnv('AX_MANAGER_AI_MODEL', 'synthetic-test');
+  vi.stubEnv('AX_MANAGER_OLLAMA_URL', 'http://localhost:11434');
+  vi.stubGlobal('fetch', send.mockReset());
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe('task identity', () => {
+  it('keeps numbered rounds and teams apart and matches reworded titles', () => {
+    expect(titleSimilarity('2차 기획 리뷰', '3차 기획 리뷰')).toBe(0);
+    expect(titleSimilarity('1·3팀 공유 드라이브 이관 완료', '2팀 공유 드라이브 이관 완료')).toBe(0);
+    expect(titleSimilarity('관리장 화면 설계', '관리장 화면 설계 정리')).toBeGreaterThanOrEqual(0.6);
+    expect(titleSimilarity('관리장 화면 설계', 'PDF 실험 환경 구축')).toBe(0);
+    // Pilot ledger pair: two tools, two deliverables.
+    expect(titleSimilarity('Browser Use 실사용·E2E 점검', 'Computer Use 실사용·E2E 점검')).toBe(0);
+  });
+
+  it('returns one clear match, nothing, or ambiguous', () => {
+    const data = ledger();
+    expect(similarTask(data, 'mig', '1·3팀 공유 드라이브 이관 완료 처리')).toMatchObject({
+      task_id: 'T-mig-13',
+    });
+    expect(similarTask(data, 'mig', '권한 설계 검토')).toBeUndefined();
+    data.tasks.push({ task_id: 'T-x', project_id: 'mig', title: '이관 결과 검수 정리', status: 'in_progress' });
+    data.tasks.push({ task_id: 'T-y', project_id: 'mig', title: '이관 결과 검수 보고서', status: 'in_progress' });
+    expect(similarTask(data, 'mig', '이관 결과 검수 보고')).toBe('ambiguous');
+  });
+
+  it('attaches a reworded title to the existing task instead of creating one', async () => {
+    reply({
+      tasks: [decision({ projectId: 'mig', title: '1·3팀 공유 드라이브 이관 완료 작업' })],
+      ignored: [],
+    });
+    const data = (await judgeTeam(ledger(), [record()])) as Ledger;
+    expect(data.tasks).toHaveLength(2);
+    expect(data.worklogs).toHaveLength(1);
+    expect(data.worklogs[0].task_id).toBe('T-mig-13');
+  });
+});
+
+describe('project location', () => {
+  it('hints only a location that one project uses', () => {
+    const data = ledger();
+    expect(projectHint(data, 'drive:shared-1/folder-mig')).toBe('mig');
+    expect(projectHint(data, 'drive:shared-1/other')).toBeUndefined();
+    data.projects[1].locations = ['drive:shared-1/folder-mig'];
+    expect(projectHint(data, 'drive:shared-1/folder-mig')).toBeUndefined();
+  });
+
+  it('sends the hint to the model and uses it when the model names no project', async () => {
+    reply({ tasks: [decision()], ignored: [] });
+    const data = (await judgeTeam(ledger(), [record()])) as Ledger;
+    expect(input(0).records[0]).toMatchObject({
+      location: 'drive:shared-1/folder-mig',
+      projectHint: 'mig',
+    });
+    expect(data.worklogs[0].task_id).toBe('T-mig-13');
+  });
+
+  it('learns a new location from confirmed work', async () => {
+    reply({ tasks: [decision({ projectId: 'mig' })], ignored: [] });
+    const data = (await judgeTeam(ledger(), [
+      record({ location: 'github:team/drive-migration' }),
+    ])) as Ledger;
+    expect(data.projects.find((p) => p.project_id === 'mig')!.locations).toEqual([
+      'drive:shared-1/folder-mig',
+      'github:team/drive-migration',
+    ]);
+  });
+});
+
+describe('model context budget', () => {
+  it('keeps every existing task title when evidence is large', async () => {
+    const data = ledger();
+    for (let i = 0; i < 80; i++)
+      data.tasks.push({
+        task_id: 'T-' + i,
+        project_id: 'lab',
+        title: '실험 결과 ' + i,
+        summary: '요약 '.repeat(40),
+        status: 'in_progress',
+      });
+    const big = Array.from({ length: 8 }, (_, i) =>
+      record({ key: 'drive:big-' + i, text: '긴 본문 '.repeat(600) + i, location: undefined }),
+    );
+    reply({ tasks: [], ignored: big.map((_, ref) => ({ ref, reason: 'notice' as const })) });
+    await judgeTeam(data, big);
+    const sent = input(0);
+    expect(sent.records).toHaveLength(8);
+    expect(sent.tasks.length).toBe(82);
+    expect(sent.tasks.every((t: { title: string }) => t.title)).toBe(true);
+  });
+});
+
+describe('expected end', () => {
+  it('stores a stated new finish date as eta and keeps the planned due date', async () => {
+    const moved = record({ text: '이관 완료 예정일을 2026-12-18로 변경했다.' });
+    const changed = { ref: 0, quote: '이관 완료 예정일을 2026-12-18로 변경했다' };
+    reply({
+      tasks: [
+        decision({
+          projectId: 'mig',
+          proofs: [changed],
+          plan: { eta: '2026-12-18', proof: changed },
+          work: [],
+        }),
+      ],
+      ignored: [],
+    });
+    const data = (await judgeTeam(ledger(), [moved])) as Ledger;
+    const task = data.tasks.find((t) => t.task_id === 'T-mig-13')!;
+    expect(task).toMatchObject({ due_date: '2026-12-04', eta: '2026-12-18' });
+    expect(task.eta_basis).toBeTruthy();
+  });
+});
+
+describe('merge', () => {
+  it('moves work and evidence to the surviving task and starts it', () => {
+    const data = ledger();
+    data.tasks.push({
+      task_id: 'T-plan',
+      project_id: 'mig',
+      title: '이관 계획',
+      status: 'planned',
+      start_date: '2026-11-24',
+    });
+    data.tasks[0].status = 'planned';
+    data.worklogs.push({ worklog_id: 'W-1', task_id: 'T-plan', performed_at: '2026-11-25' });
+    data.links.push(
+      { link_id: 'L-1', target_type: 'task', target_id: 'T-plan', evidence_key: 'drive:a' },
+      { link_id: 'L-2', target_type: 'task', target_id: 'T-plan', evidence_key: 'drive:b' },
+      { link_id: 'L-3', target_type: 'task', target_id: 'T-mig-13', evidence_key: 'drive:b' },
+    );
+    const out = mergeTasks(data, ['T-plan'], 'T-mig-13', 'person-1', day);
+    expect(out.worklogs[0].task_id).toBe('T-mig-13');
+    expect(out.links.find((l) => l.link_id === 'L-1')!.target_id).toBe('T-mig-13');
+    expect(out.links.find((l) => l.link_id === 'L-2')!.target_id).toBe('T-plan');
+    const target = out.tasks.find((t) => t.task_id === 'T-mig-13')!;
+    expect(target).toMatchObject({ status: 'in_progress', start_date: '2026-11-24' });
+    expect(out.tasks.find((t) => t.task_id === 'T-plan')!.merged_into).toBe('T-mig-13');
+  });
+});
+
+describe('record kinds', () => {
+  it('recognizes day-bucket commits and AI chats', () => {
+    expect(kind(record({ key: 'github:commits:team/repo:2026-12-09' }))).toBe('commit');
+    expect(kind(record({ key: 'ai:claude_code:s1:2026-12-09' }))).toBe('ai_chat');
+  });
+});

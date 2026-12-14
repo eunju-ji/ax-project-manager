@@ -8386,3 +8386,64 @@ body[data-layout='layout-3'] .board-and-rail {
 .choice-picker[hidden], .other-answer[hidden], .choice-picker label[hidden] { display: none; }
 .review-evidence { margin: 8px 0 0; padding-left: 18px; font-size: .9em; color: #423e38; }
 .review-evidence li + li { margin-top: 2px; }
+
+/* Weekly report (ADR 2026-12-14 §4): reuses .layout-todo tables and .stalled-work. */
+.weekly-report-section {
+  margin-block: 24px;
+}
+.report-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.weekly-report-section .report-head h2 {
+  margin: 0 auto 0 0;
+}
+.report-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  font-size: var(--t3);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.report-week h3 {
+  font-size: var(--t5);
+  font-weight: 700;
+  margin: 16px 0 0;
+}
+.report-week h3 small {
+  color: var(--muted);
+  font-size: var(--t2);
+  font-weight: 400;
+  margin-left: 6px;
+}
+.weekly-report-section table {
+  font-size: var(--t3);
+}
+.weekly-report-section .report-group th {
+  background: var(--surface2);
+  font-weight: 700;
+}
+.weekly-report-section .report-group span {
+  color: var(--muted);
+  font-weight: 400;
+}
+.weekly-report-section .summary-task-name {
+  padding-left: 0;
+  white-space: normal;
+}
+.report-logs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: var(--t2);
+}

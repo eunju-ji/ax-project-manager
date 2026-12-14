@@ -140,7 +140,8 @@ test("both preview variants serve synthetic data and reject writes", async (t) =
         200,
       );
       const data = await (await fetch(origin + "/api/ax-manager/work")).json();
-      assert.equal(data.projects[0].name, "예시 프로젝트");
+      assert.equal(data.projects[0].name, "공유 드라이브 이관");
+      assert.equal(data.demoAsOf, "2026-12-14");
       assert.equal(
         (await fetch(origin + "/api/ax-manager/work", { method: "POST" }))
           .status,

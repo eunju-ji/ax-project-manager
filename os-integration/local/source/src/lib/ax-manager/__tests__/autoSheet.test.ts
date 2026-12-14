@@ -230,3 +230,51 @@ describe('native team sheet publisher', () => {
     expect(projectSheet(data)['작업 기록']).toEqual([]);
   });
 });
+
+// ADR 2026-12-14 §4: the sheet's weekly tab and the screen's 주간 보고 use the same rules.
+describe('weekly tab matches the screen report', () => {
+  const fixture = require('../../../../../../../scripts/fixtures/manager-weekly-sample.json');
+  const model = require('../../../../public/ax-manager/model.js');
+  const { makeView } = require('../upstream/server/core/view.cjs');
+  const expected = {
+    '지난주 완료': ['T-drive-13', 'T-search-index'],
+    '지난주 진행': ['T-drive-2', 'T-mgr-weekly', 'T-search-eval'],
+    '이번 주 계속': ['T-drive-2', 'T-drive-guide', 'T-mgr-weekly', 'T-search-eval'],
+    '이번 주 시작': ['T-mgr-sheet', 'T-search-report'],
+    멈춤: ['T-mgr-ai'],
+  };
+  it('produces the same task ids per group on the sample ledger', () => {
+    const sheet: Record<string, string[]> = {};
+    for (const row of projectSheet(fixture)['이번 주·다음 주']) {
+      const [group, id] = JSON.parse(row.key) as [string, string];
+      expect(row.cells[0]).toBe(group);
+      (sheet[group] ??= []).push(id);
+    }
+    const view = makeView(fixture);
+    const r = model.weeklyReport(view, view.demoAsOf);
+    const ids = (rows: { taskId: string }[]) => rows.map((x) => x.taskId).sort();
+    const screen = {
+      '지난주 완료': ids(r.lastWeek.completed),
+      '지난주 진행': ids(r.lastWeek.progressed),
+      '이번 주 완료': ids(r.thisWeek.completed),
+      '이번 주 계속': ids(r.thisWeek.continuing),
+      '이번 주 시작': ids(r.thisWeek.starting),
+      멈춤: ids(r.stalled),
+    };
+    expect(screen).toEqual({ ...expected, '이번 주 완료': [] });
+    expect(Object.fromEntries(Object.entries(sheet).map(([k, v]) => [k, v.sort()]))).toEqual(expected);
+  });
+  it('완료 / 전체 counts only countable tasks', () => {
+    const data = {
+      ...fixture,
+      tasks: [
+        ...fixture.tasks,
+        { task_id: 'X-cancel', project_id: 'P-drive', title: '취소된 일', status: 'cancelled', run_id: 'run-sample-1' },
+        { task_id: 'X-ref', project_id: 'P-drive', title: '참고 행', status: 'in_progress', plan_source: 'reference', run_id: 'run-sample-1' },
+        { task_id: 'X-merged', project_id: 'P-drive', title: '합쳐진 일', status: 'completed', merged_into: 'T-drive-2', run_id: 'run-sample-1' },
+      ],
+    };
+    const row = projectSheet(data)['프로젝트 현황'].find((r) => r.key === 'P-drive')!;
+    expect(row.cells[4]).toBe('1 / 3');
+  });
+});

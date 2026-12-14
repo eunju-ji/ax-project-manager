@@ -534,7 +534,172 @@
       };
     });
   };
+  // Weekly report (ADR 2026-12-14 §2–4). Plan = start/due only; actual = worklog days.
+  const knownLogs = (t) =>
+    (t.subtasks || []).filter((s) => s.performedAtPrecision !== 'unknown' && day(s.performedAt));
+  const taskActual = (t) => {
+    const logs = knownLogs(t),
+      days = logs.map((s) => day(s.performedAt)).sort(),
+      completed = t.status === 'completed' ? day(t.completedAt) : '';
+    return {
+      actualStart: t.actualStart || days[0] || '',
+      actualEnd: t.actualEnd || completed || days.at(-1) || '',
+      workDays: Number.isInteger(t.workDays)
+        ? t.workDays
+        : new Set(logs.map((s) => (s.ownerId || s.owner || '') + '|' + day(s.performedAt))).size,
+      expectedEnd:
+        t.expectedEnd !== undefined
+          ? day(t.expectedEnd || '')
+          : day(t.completedAt) || day(t.eta) || day(t.dueDate) || '',
+    };
+  };
+  const inRange = (d, r) => !!d && d >= r.start && d <= r.end;
+  const completedBy = (t, date) =>
+    t.status === 'completed' &&
+    (!day(t.completedAt) || day(t.completedAt) <= date);
+  const reportRow = (project, task, range, limit = 3) => {
+    const logs = knownLogs(task)
+        .filter((s) => !range || inRange(day(s.performedAt), range))
+        .sort((a, b) => timestamp(a.performedAt) - timestamp(b.performedAt)),
+      titles = [...new Set((range ? logs : logs.slice().reverse()).map((s) => s.title).filter(Boolean))];
+    return {
+      projectId: project.id,
+      project: project.name,
+      projectKind: project.kind || 'core',
+      taskId: task.id,
+      title: task.title,
+      owners: [
+        ...new Set(
+          [
+            task.ownerId || task.owner,
+            ...(task.assignedPersonIds || []),
+            ...logs.map((s) => s.ownerId || s.owner),
+          ].filter(Boolean),
+        ),
+      ],
+      worklogs: titles.slice(0, limit),
+      moreWorklogs: Math.max(0, titles.length - limit),
+      planStart: day(task.startDate),
+      planEnd: day(task.dueDate),
+      ...taskActual(task),
+      effortPlan: typeof task.effortPlan === 'number' ? task.effortPlan : null,
+    };
+  };
+  const weeklyReport = (view, asOf) => {
+    const d = day(asOf),
+      thisWeek = weekRange(d, 0),
+      lastWeek = weekRange(d, -1),
+      recent = { start: addDays(d, -13), end: d },
+      sofar = { start: thisWeek.start, end: d },
+      out = {
+        asOf: d,
+        lastWeek: { range: lastWeek, completed: [], progressed: [] },
+        thisWeek: { range: thisWeek, completed: [], continuing: [], starting: [] },
+        stalled: [],
+      };
+    const rows = (view.projects || []).flatMap((project) =>
+      (project.tasks || [])
+        .filter((t) => eligible(t) && t.status !== 'cancelled')
+        .map((task) => ({ project, task })),
+    );
+    for (const { project, task: t } of rows) {
+      const logs = knownLogs(t).map((s) => day(s.performedAt)),
+        has = (r) => logs.some((x) => inRange(x, r)),
+        open = !completedBy(t, d),
+        closed = project.state === 'closed';
+      if (t.status === 'completed' && inRange(day(t.completedAt), lastWeek))
+        out.lastWeek.completed.push(reportRow(project, t, lastWeek));
+      if (has(lastWeek) && !completedBy(t, lastWeek.end))
+        out.lastWeek.progressed.push(reportRow(project, t, lastWeek));
+      if (t.status === 'completed' && inRange(day(t.completedAt), sofar))
+        out.thisWeek.completed.push(reportRow(project, t, sofar));
+      if (!open || closed) continue;
+      const start = day(t.startDate),
+        due = day(t.dueDate),
+        assigned = !!(t.owner || (t.assignedPersonIds || []).length || t.assignedAt),
+        before = logs.some((x) => x < thisWeek.start);
+      if (
+        !before &&
+        (inRange(start, thisWeek) || (t.status === 'planned' && !start && assigned))
+      )
+        out.thisWeek.starting.push(reportRow(project, t, sofar));
+      else if (
+        has({ start: lastWeek.start, end: d }) ||
+        overlaps({ startDate: start, dueDate: due }, thisWeek)
+      )
+        out.thisWeek.continuing.push(reportRow(project, t, sofar));
+      else if (!has(recent) && !((due || start) >= thisWeek.start))
+        out.stalled.push(reportRow(project, t, null));
+    }
+    const order = (a, b) =>
+      Number(a.projectKind === 'ops') - Number(b.projectKind === 'ops') ||
+      a.project.localeCompare(b.project, 'ko') ||
+      (a.expectedEnd || '9999').localeCompare(b.expectedEnd || '9999') ||
+      a.taskId.localeCompare(b.taskId);
+    for (const list of [
+      out.lastWeek.completed,
+      out.lastWeek.progressed,
+      out.thisWeek.completed,
+      out.thisWeek.continuing,
+      out.thisWeek.starting,
+      out.stalled,
+    ])
+      list.sort(order);
+    return out;
+  };
+  const reportGroups = [
+    ['lastWeek', 'completed', '지난주 완료'],
+    ['lastWeek', 'progressed', '지난주 진행'],
+    ['thisWeek', 'completed', '이번 주 완료'],
+    ['thisWeek', 'continuing', '이번 주 계속'],
+    ['thisWeek', 'starting', '이번 주 시작'],
+  ];
+  const span = (a, b) => (!a && !b ? '' : a === b || !b ? md(a) : !a ? '~' + md(b) : md(a) + '~' + md(b));
+  // Plain text: grouped by project, one line per task, worklog titles indented.
+  const weeklyReportText = (report, name = (id) => id) => {
+    const range = (r) => md(r.start) + '~' + md(r.end);
+    const groups = [...reportGroups, [null, 'stalled', '멈춤']];
+    return groups
+      .map(([week, key, label]) => {
+        const list = week ? report[week][key] : report[key];
+        if (!list.length) return '';
+        const head =
+          '■ ' + label + (week ? ' (' + range(report[week].range) + ')' : '') + ' ' + list.length;
+        const projectsInOrder = [...new Set(list.map((r) => r.project))];
+        return [
+          head,
+          ...projectsInOrder.flatMap((p) => [
+            '[' + p + ']',
+            ...list
+              .filter((r) => r.project === p)
+              .flatMap((r) => [
+                '- ' +
+                  r.title +
+                  ' (' +
+                  (r.owners.map(name).join(', ') || '담당 미정') +
+                  ') · ' +
+                  (span(r.actualStart, r.actualEnd) || '작업 없음') +
+                  ' · 종료 예정 ' +
+                  (md(r.expectedEnd) || '미정') +
+                  ' · 투입 ' +
+                  r.workDays +
+                  '일',
+                ...r.worklogs.map((w) => '    · ' + w),
+                ...(r.moreWorklogs ? ['    · 외 ' + r.moreWorklogs + '건'] : []),
+              ]),
+          ]),
+        ].join('\n');
+      })
+      .filter(Boolean)
+      .join('\n\n');
+  };
   const api = {
+    weeklyReport,
+    weeklyReportText,
+    reportGroups,
+    taskActual,
+    periodText: span,
+    countable,
     stalledTasks,
     nextWeekTasks,
     normalizeTheme,

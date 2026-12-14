@@ -45,10 +45,11 @@ export type Snapshot = Record<
 };
 const id = (prefix: string, ...parts: string[]) =>
   prefix + '-auto-' + digest(JSON.stringify(parts));
-const rulesVersion = 'ax-team-v6';
+const rulesVersion = 'ax-team-v7';
 type Credit = { key: string; revision: string; role: 'author' | 'assignee' };
 function authoredWork(record: Item, title: string) {
-  if (/^github:commit:|^drive:[\w-]+:activity:create$/.test(record.key)) return true;
+  if (/^(github:commits?:|ai:)/.test(record.key)) return true;
+  if (/^drive:[\w-]+:activity:/.test(record.key) && record.creator) return true;
   if (!/^(github:(doc|readme):|drive:[^:]+$)/.test(record.key)) return false;
   return (
     !/회의록|회의 기록|체크리스트|업무일지|업무보고|minutes/i.test(record.title) &&
@@ -81,7 +82,7 @@ export const columns = {
 function sourceFor(data: Snapshot, r: Item) {
   return (
     data.sources.find((s) => s.source_key === r.key) ??
-    (/^(drive:[^:]+$|github:(issue|pr|commit):)/.test(r.key) && r.url
+    (/^(drive:[^:]+$|github:(issue|pr|commits?):)/.test(r.key) && r.url
       ? data.sources.find((s) => s.uri === r.url)
       : undefined)
   );
@@ -177,7 +178,8 @@ function modelContext(data: Snapshot, batch: Item[], team?: TeamIdentity) {
   const tasks = data.tasks
     .filter((t) => activeTask(data, t))
     .sort(rank)
-    .slice(0, 48);
+    .slice(0, 200);
+  const hints = batch.map((r) => projectHint(data, r.location));
   const projects = data.projects
     .filter((p) => !data.excluded?.projects?.includes(str(p.project_id)))
     .sort(
@@ -212,17 +214,18 @@ function modelContext(data: Snapshot, batch: Item[], team?: TeamIdentity) {
     ]
       .slice(0, 100)
       .map((name) => ({ name })),
-    tasks: tasks.map((t) => ({
+    tasks: tasks.map((t): Row => ({
       id: t.task_id,
       project: t.project_id,
       title: str(t.title).slice(0, 120),
-      summary: str(t.summary).slice(0, 160),
+      summary: str(t.summary).slice(0, 160) || undefined,
       status: t.status,
       plan: t.plan_source,
       owner: data.persons.find((p) => p.person_id === t.assignee_id)?.display_name,
       stage: t.stage,
       start: t.start_date,
       due: t.due_date,
+      eta: t.eta || undefined,
       completedAt: t.completed_at,
       sourceMatch: linked.has(t.task_id),
       logs: data.worklogs
@@ -250,17 +253,86 @@ function modelContext(data: Snapshot, batch: Item[], team?: TeamIdentity) {
       creator: r.creator?.name,
       actor: r.actor,
       assignees: r.assignees,
+      location: r.location,
+      projectHint: hints[ref],
     })),
   };
-  // Keep the highest-ranking existing entities and all evidence in the local model's context.
-  while (JSON.stringify(context).length > 18_000) {
-    if (context.tasks.length > 1) context.tasks.pop();
-    else if (context.candidateProjects.length) context.candidateProjects.shift();
+  // Evidence is always sent whole. Existing entities share their own budget so that large
+  // records never push existing tasks out (a missing task is recreated under a new title).
+  // Detail goes first: recent logs, then summaries, then the lowest-ranked tasks.
+  const entitySize = () => JSON.stringify({ ...context, records: undefined }).length;
+  const strip = (field: 'logs' | 'summary') => {
+    for (let i = context.tasks.length - 1; i >= 0; i--)
+      if (context.tasks[i][field] !== undefined) {
+        delete context.tasks[i][field];
+        return true;
+      }
+    return false;
+  };
+  while (entitySize() > ENTITY_BUDGET) {
+    if (strip('logs') || strip('summary')) continue;
+    if (context.candidateProjects.length) context.candidateProjects.shift();
+    else if (context.tasks.length > 1) context.tasks.pop();
     else if (context.persons.length) context.persons.pop();
     else if (context.projects.length > 1) context.projects.pop();
     else break;
   }
   return context;
+}
+
+const ENTITY_BUDGET = 16_000;
+
+// A location (shared-drive folder, repository, chat space, AI workspace) that confirmed work
+// has tied to exactly one project. Shared locations give no hint.
+export function projectHint(data: Snapshot, location: string | undefined) {
+  if (!location) return undefined;
+  const owners = data.projects.filter(
+    (p) =>
+      !p.merged_into &&
+      Array.isArray(p.locations) &&
+      p.locations.includes(location) &&
+      !data.excluded?.projects?.includes(str(p.project_id)),
+  );
+  return owners.length === 1 ? str(owners[0].project_id) : undefined;
+}
+
+const titleTokens = (s: unknown) =>
+  new Set(norm(s).match(/[\p{L}\d]+/gu)?.filter((w) => w.length >= 2 || /\d/.test(w)) ?? []);
+
+// Token overlap between two task titles (0..1). Numbered words (1차, 2팀, v2) must agree,
+// so rounds and teams of the same kind of work stay separate deliverables.
+export function titleSimilarity(a: unknown, b: unknown) {
+  const x = titleTokens(a),
+    y = titleTokens(b);
+  if (!x.size || !y.size) return 0;
+  const numbered = (s: Set<string>) => [...s].filter((w) => /\d/.test(w)).sort().join(' ');
+  if (numbered(x) !== numbered(y)) return 0;
+  // Different product or tool names (Browser Use / Computer Use) name different deliverables.
+  const ownNames = (a: Set<string>, b: Set<string>) =>
+    [...a].some((w) => /^[a-z]/.test(w) && !b.has(w));
+  if (ownNames(x, y) && ownNames(y, x)) return 0;
+  let shared = 0;
+  for (const w of x) if (y.has(w)) shared++;
+  return shared / (x.size + y.size - shared);
+}
+
+export const SIMILAR_TITLE = 0.6;
+
+// The single active task in a project whose title clearly matches. Several close
+// candidates return 'ambiguous' so a person picks the target.
+export function similarTask(
+  data: Snapshot,
+  projectId: string,
+  title: string,
+): Row | 'ambiguous' | undefined {
+  const scored = data.tasks
+    .filter((t) => t.project_id === projectId && activeTask(data, t))
+    .map((t) => ({ t, s: titleSimilarity(t.title, title) }))
+    .filter((c) => c.s >= SIMILAR_TITLE)
+    .sort((a, b) => b.s - a.s);
+  if (!scored.length) return undefined;
+  if (scored.length > 1 && scored[0].s - scored[1].s < 0.15) return 'ambiguous';
+  return scored[0].t;
 }
 
 function suppressions(data: Snapshot) {
@@ -518,6 +590,18 @@ class Merge {
     const basis = [...new Set(records.map((r) => r.key))];
     for (const r of records) this.link('task', target, r, basis, 1);
     return { outcome: 'linked' };
+  }
+
+  // Confirmed work teaches which locations a project uses (projectHint reads them back).
+  learnLocations(projectKey: string, records: Item[], basis: string[], confidence: number) {
+    const project = this.data.projects.find((p) => p.project_id === projectKey);
+    if (!project) return;
+    const known = Array.isArray(project.locations) ? project.locations.map(str) : [];
+    const added = [...new Set(records.map((r) => str(r.location)).filter(Boolean))].filter(
+      (l) => !known.includes(l),
+    );
+    if (added.length)
+      this.save('projects', projectKey, { locations: [...known, ...added].slice(-60) }, basis, confidence);
   }
 
   save(table: Table, key: string, fields: Row, basis: string[], confidence: number) {
@@ -842,7 +926,8 @@ class Merge {
 
   creator(r: Item, confidence: number) {
     const name =
-      r.creator?.name ?? (/^drive:[\w-]+:activity:create$/.test(r.key) ? r.actor : undefined);
+      r.creator?.name ??
+      (/^drive:[\w-]+:activity:create$/.test(r.key) ? r.actor : undefined);
     if (!name) return undefined;
     const source = r.creator
       ? {
@@ -942,12 +1027,12 @@ class Merge {
         throw invalid();
     }
     if (action.plan) {
-      const { start, due, assignedAt, proof } = action.plan,
+      const { start, due, eta, assignedAt, proof } = action.plan,
         r = verify(proof);
       if (
-        (!start && !due && !action.plan.wbsCode && !assignedAt && !action.plan.assignee) ||
+        (!start && !due && !eta && !action.plan.wbsCode && !assignedAt && !action.plan.assignee) ||
         (start && due && start > due) ||
-        [start, due, assignedAt].some((d) => d && !allowsDate(d, proof, r))
+        [start, due, eta, assignedAt].some((d) => d && !allowsDate(d, proof, r))
       )
         throw invalid();
       for (const field of [action.plan.wbsCode, ...(action.plan.groups ?? [])]) {
@@ -1001,7 +1086,12 @@ class Merge {
       task = this.data.tasks.find((t) => humanTargets.has(t.task_id) && activeTask(this.data, t));
       if (!task || (action.projectId && action.projectId !== task.project_id)) return attached;
     }
-    let projectKey = str(task?.project_id) || action.projectId;
+    // Records from one location that only one project uses belong to that project
+    // when the model named none.
+    const hinted = [...new Set(records.map((r) => projectHint(this.data, r.location)))];
+    const locationProject =
+      !task && !action.projectId && !action.project && hinted.length === 1 ? hinted[0] : undefined;
+    let projectKey = str(task?.project_id) || action.projectId || locationProject;
     if (
       action.projectId &&
       (!context.projects.some((p) => p.id === action.projectId) || action.projectId !== projectKey)
@@ -1009,7 +1099,8 @@ class Merge {
       throw invalid();
     // Moderate evidence can attach to a known task, or establish a deliverable
     // in a known project when the source proves a plan or work actually done.
-    const groundedInProject = !!action.projectId && (!!action.plan || action.work.length > 0);
+    const groundedInProject =
+      !!(action.projectId || locationProject) && (!!action.plan || action.work.length > 0);
     const directMatch = !action.completion && (task || groundedInProject);
     if (confidence < (directMatch ? 0.7 : 0.8)) {
       if (task && action.completion && !guarded(this.data, task, 'tasks', 'status')) {
@@ -1090,6 +1181,11 @@ class Merge {
       if (matches.some((t) => !activeTask(this.data, t)))
         return ask('attribution', undefined, projectKey);
       task = matches[0];
+      if (!task) {
+        const similar = similarTask(this.data, projectKey, action.title);
+        if (similar === 'ambiguous') return ask('attribution', undefined, projectKey);
+        task = similar;
+      }
       if (task && task.project_id !== projectKey) {
         projectKey = str(task.project_id);
         if (this.data.excluded?.projects?.includes(projectKey))
@@ -1212,6 +1308,13 @@ class Merge {
         weekly_summary: action.plan.weekly,
         auto_plan_date: verify(action.plan.proof).date,
       });
+      // A stated new finish date is the expected end. The planned due date stays as planned.
+      if (action.plan.eta && !(task && guarded(this.data, task, 'tasks', 'eta')))
+        Object.assign(fields, {
+          eta: action.plan.eta,
+          eta_basis: str(sourceFor(this.data, verify(action.plan.proof))?.source_key) ||
+            verify(action.plan.proof).key,
+        });
       if (action.plan.assignedAt || action.plan.assignee) {
         const r = verify(action.plan.proof);
         Object.assign(fields, {
@@ -1250,6 +1353,7 @@ class Merge {
     }
     this.save('tasks', taskKey, fields, basis, confidence);
     records.forEach((r) => this.link('task', taskKey, r, basis, confidence));
+    this.learnLocations(projectKey, records, basis, confidence);
     for (const review of this.data.reviews) {
       if (
         review.kind === 'classification' &&
@@ -1296,7 +1400,10 @@ class Merge {
         action.work.filter((other) => other.proof.ref === w.proof.ref).length === 1;
       if (
         w.worklogId &&
-        !context.tasks.find((t) => t.id === taskKey)?.logs.some((l) => l.id === w.worklogId)
+        !(
+          (context.tasks.find((t) => t.id === taskKey)?.logs as { id: string }[] | undefined) ??
+          []
+        ).some((l) => l.id === w.worklogId)
       )
         throw invalid();
       const known = this.data.worklogs.find(

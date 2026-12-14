@@ -1,6 +1,14 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { evidence, type Evidence, type collectSourcePage } from './autoSources';
+import {
+  chatDayRecords,
+  evidence,
+  kstDay,
+  mailDayRecords,
+  type Evidence,
+  type MailLine,
+  type collectSourcePage,
+} from './autoSources';
 import { callGwsTool, GwsError } from './gwsTransport';
 import { sheetId } from './sheetLocation';
 
@@ -9,7 +17,8 @@ const spaceName = z.string().regex(/^spaces\/[A-Za-z0-9_-]+$/);
 const instant = z.string().datetime({ offset: true });
 const text = z.string().nullish();
 const paging = { token: z.string().min(1).max(2048).optional() };
-const fileRef = { file: id, title: z.string().max(180), date: instant };
+// `drive` is the shared drive the file was found in; it becomes the record location.
+const fileRef = { file: id, title: z.string().max(180), date: instant, drive: id.optional() };
 const grid = {
   ...fileRef,
   tab: z.number().int().nonnegative(),
@@ -23,7 +32,7 @@ const taskSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('drive'), ...paging }),
   z.object({ kind: z.literal('gmail'), ...paging }),
   z.object({ kind: z.literal('spaces'), ...paging }),
-  z.object({ kind: z.literal('activity'), file: id, ...paging }),
+  z.object({ kind: z.literal('activity'), file: id, drive: id.optional(), ...paging }),
   z.object({ kind: z.literal('drives'), ...paging }),
   z.object({ kind: z.literal('folderActivity'), folder: id, ...paging }),
   z.object({ kind: z.literal('fileText'), ...fileRef, mime: z.string() }),
@@ -76,15 +85,6 @@ const mail = z.object({
   labelIds: z.array(z.string()).nullable(),
   body: z.object({ state: z.string(), plainText: text, previewText: text }),
 });
-const file = z.object({
-  fileId: id,
-  name: z.string(),
-  mimeType: z.string(),
-  modifiedAt: instant.nullable(),
-  description: text,
-  trashed: z.union([z.boolean(), z.literal('unknown')]),
-  capabilities: z.object({ canDownload: z.boolean().optional() }),
-});
 const activity = z.object({
   at: instant.nullable(),
   action: z.string(),
@@ -115,71 +115,124 @@ const driveUrl = (fileId: string) => 'https://drive.google.com/open?id=' + fileI
 const googleMime = 'application/vnd.google-apps.';
 const plainFiles = ['text/plain', 'text/markdown', 'text/csv'];
 const googleText = [googleMime + 'document', googleMime + 'presentation'];
-const base = (fileId: string, title: string, date: string, body = '') => ({
+const base = (fileId: string, title: string, date: string, body = '', drive?: string) => ({
   key: 'drive:' + fileId,
   service: 'Google Drive',
   title,
   text: body,
   date,
   url: driveUrl(fileId),
+  ...(drive ? { location: 'drive:' + drive } : {}),
 });
 
-function mailRecords(m: z.infer<typeof mail>, since?: string) {
+function mailLine(m: z.infer<typeof mail>, since?: string): MailLine[] {
   if (
     !newer(m.receivedAt, since) ||
     m.labelIds?.some((x) => ['DRAFT', 'SPAM', 'TRASH'].includes(x))
   )
     return [];
   const msgId = m.rfcMessageId?.trim();
-  return evidence(
+  return [
     {
-      key: 'gmail:' + (msgId ? sha(msgId) : m.messageId),
-      service: 'Gmail',
-      title: m.subject || '(제목 없는 메일)',
-      text: m.body.plainText || m.body.previewText || m.snippet,
+      id: msgId ? sha(msgId) : m.messageId,
+      rfcDigest: msgId ? sha(msgId) : undefined,
+      threadId: m.threadId,
+      subject: m.subject || '(제목 없는 메일)',
+      body: m.body.plainText || m.body.previewText || m.snippet,
       date: m.receivedAt!,
-      url: 'https://mail.google.com/mail/u/0/#all/' + m.threadId,
-      actor: m.from[0]?.displayName || undefined,
-      actorPrincipal: m.labelIds?.includes('SENT') ? 'self' : undefined,
+      from: m.from[0]?.displayName || undefined,
+      sent: !!m.labelIds?.includes('SENT'),
     },
-    m.receivedAt!,
-  );
+  ];
 }
 
-function activityRecords(
+type DriveEvent = {
+  file: string;
+  title: string;
+  date: string;
+  action: 'create' | 'edit' | 'comment';
+  actors: z.infer<typeof activity>['actors'];
+  mimeType?: string | null;
+};
+const actionName = { create: '작성', edit: '수정', comment: '댓글' } as const;
+
+function driveEvents(
   item: z.infer<typeof activity>,
-  fileId: string,
+  files: Iterable<string>,
   since: string | undefined,
-  identity?: Identity,
-) {
-  if (!newer(item.at, since) || !['create', 'edit', 'comment'].includes(item.action)) return [];
-  const actors = item.actors.filter((a) => a.kind === 'user');
-  const author = item.actors.length === 1 ? actors[0] : undefined;
-  const people = actors
-    .map((a) => a.personName || '')
-    .sort()
-    .join(',');
-  const date = item.at!;
-  const action = { create: '작성', edit: '수정', comment: '댓글' }[item.action];
-  return item.targets
-    .filter((t) => t.fileId === fileId && t.title)
-    .flatMap((t) =>
-      evidence(
-        {
-          ...base(fileId, t.title!, date, `Drive 활동 · ${action}`),
-          key: 'drive:' + fileId + ':activity:' + sha(JSON.stringify([date, item.action, people])),
-          actorPrincipal:
-            author?.isCurrentUser === true ||
-            (identity?.sub && author?.personName === 'people/' + identity.sub)
-              ? 'self'
-              : undefined,
-        },
-        date,
-      ),
-    );
+): DriveEvent[] {
+  const action = item.action;
+  if (!newer(item.at, since) || !(action === 'create' || action === 'edit' || action === 'comment'))
+    return [];
+  return [...files].flatMap((file) => {
+    const target = item.targets.find((t) => t.fileId === file && t.title);
+    return target
+      ? [{ file, title: target.title!, date: item.at!, action, actors: item.actors, mimeType: target.mimeType }]
+      : [];
+  });
 }
 
-function chatRecords(m: z.infer<typeof chat>, space: string, identity?: Identity) {
+/** One record per file and Korean day, listing that day's actions and people. */
+function activityDayRecords(events: DriveEvent[], identity?: Identity, drive?: string) {
+  const isSelf = (a: DriveEvent['actors'][number]) =>
+    a.isCurrentUser === true || (!!identity?.sub && a.personName === 'people/' + identity.sub);
+  const days = new Map<string, DriveEvent[]>();
+  for (const e of [...events].sort((a, b) => Date.parse(a.date) - Date.parse(b.date))) {
+    const key = 'drive:' + e.file + ':activity:' + kstDay(e.date);
+    days.set(key, [...(days.get(key) ?? []), e]);
+  }
+  return [...days].flatMap(([key, day]) => {
+    const last = day[day.length - 1];
+    const counts = (['create', 'edit', 'comment'] as const)
+      .map((k) => [k, day.filter((e) => e.action === k).length] as const)
+      .filter(([, n]) => n)
+      .map(([k, n]) => actionName[k] + ' ' + n + '회');
+    const people = [
+      ...new Set(
+        day.flatMap((e) =>
+          e.actors
+            .filter((a) => a.kind === 'user')
+            .map((a) => (isSelf(a) ? '나' : a.personName || '알 수 없음')),
+        ),
+      ),
+    ];
+    const created = day.find((e) => e.action === 'create');
+    const maker = created?.actors.length === 1 ? created.actors[0] : undefined;
+    const makerName = maker && (maker.personName || (isSelf(maker) ? '나' : undefined));
+    return evidence(
+      {
+        ...base(
+          last.file,
+          last.title,
+          last.date,
+          ['Drive 활동 · ' + kstDay(last.date), counts.join(', '), people.length ? '참여: ' + people.join(', ') : '']
+            .filter(Boolean)
+            .join(' · '),
+          drive,
+        ),
+        key,
+        createdAt: created?.date,
+        actorPrincipal: day.every(
+          (e) => e.actors.length === 1 && e.actors[0].kind === 'user' && isSelf(e.actors[0]),
+        )
+          ? 'self'
+          : undefined,
+        ...(maker?.kind === 'user' && makerName
+          ? {
+              creator: {
+                name: makerName,
+                principal: maker.personName || undefined,
+                self: isSelf(maker),
+              },
+            }
+          : {}),
+      },
+      'drive day',
+    );
+  });
+}
+
+function chatLine(m: z.infer<typeof chat>, space: string, identity?: Identity) {
   const resource = /^spaces\/([\w-]+)\/messages\/([\w-][\w.-]*)$/.exec(m.name);
   const date = m.updateTime || m.createTime;
   if (
@@ -193,24 +246,19 @@ function chatRecords(m: z.infer<typeof chat>, space: string, identity?: Identity
     m.deletionState === 'deleted'
   )
     return [];
-  const [thread, message = thread] = resource[2].split('.');
-  return evidence(
+  const self =
+    m.sender.isSelf === true ||
+    (!!identity?.sub && m.sender.resourceName === 'users/' + identity.sub);
+  return [
     {
-      key: 'chat:' + m.name,
-      service: 'Google Chat',
-      title: m.text.split('\n')[0].slice(0, 180),
-      date,
+      name: m.name,
       text: m.text,
-      actor: m.sender.displayName || undefined,
-      actorPrincipal:
-        m.sender.isSelf === true ||
-        (identity?.sub && m.sender.resourceName === 'users/' + identity.sub)
-          ? 'self'
-          : undefined,
-      url: 'https://chat.google.com/room/' + resource[1] + '/' + thread + '/' + message,
+      date,
+      speaker: m.sender.displayName || undefined,
+      principal: self ? 'self' : undefined,
+      self,
     },
-    date,
-  );
+  ];
 }
 
 function column(index: number) {
@@ -388,6 +436,7 @@ async function sheetRecords(
                 : visible(headers),
               ...lines,
             ].join('\n'),
+            task.drive,
           ),
           key: 'drive:' + task.file + ':tab:' + task.tab + ':' + start,
           url:
@@ -419,16 +468,20 @@ export async function collectGwsSourcePage(
     ? cursorSchema.parse(JSON.parse(cursor))
     : {
         version: 'gws-work/1',
-        tasks: [{ kind: 'drive' }, { kind: 'gmail' }, { kind: 'spaces' }],
+        tasks: [{ kind: 'drives' }, { kind: 'gmail' }, { kind: 'spaces' }],
         since: since ? new Date(Date.parse(since) - 60_000).toISOString() : undefined,
       };
-  // Comments need not update a file's modifiedTime. Read activity itself after a checkpoint.
-  if (!cursor && state.since)
-    state.tasks.push({ kind: 'folderActivity', folder: 'root' }, { kind: 'drives' });
-  state.tasks = state.tasks.filter((t) => {
-    if (t.kind === 'spaces') return !!allowedSpaces?.size;
-    if (t.kind === 'messages') return t.spaceType === 'SPACE' && allowedSpaces?.has(t.space);
-    return true;
+  // Shared drives only. Drive is read through each shared drive's activity, which also covers
+  // comments that leave modifiedTime unchanged. Saved cursors may still hold the retired
+  // recent-files listing (which included My Drive) or the My Drive root activity.
+  state.tasks = state.tasks.flatMap((t): Task[] => {
+    if (t.kind === 'drive') return state.tasks.some((x) => x.kind === 'drives') ? [] : [{ kind: 'drives' }];
+    if (t.kind === 'folderActivity' && t.folder === 'root') return [];
+    // File pages queued without a shared drive came from that listing and may be personal files.
+    if ('file' in t && !t.drive) return [];
+    if (t.kind === 'spaces') return allowedSpaces?.size ? [t] : [];
+    if (t.kind === 'messages') return t.spaceType === 'SPACE' && allowedSpaces?.has(t.space) ? [t] : [];
+    return [t];
   });
   const task = state.tasks.shift();
   if (!task) return { records: [], next: null };
@@ -486,36 +539,7 @@ export async function collectGwsSourcePage(
     if ('file' in task && !safeId(task.file, excludedSheetId)) {
       // The configured destination may have changed since this page was queued.
     } else if (task.kind === 'drive') {
-      const page = await list(
-        'drive.files.list',
-        { entry: 'recent', orderBy: 'modifiedTime desc', limit: 8 },
-        file,
-      );
-      if (!page.items.some((f) => f.modifiedAt && !newer(f.modifiedAt, state.since)))
-        more(page.nextCursor);
-      const children: Task[] = [];
-      for (const f of page.items) {
-        if (
-          !safeId(f.fileId, excludedSheetId) ||
-          f.trashed === true ||
-          !newer(f.modifiedAt, state.since) ||
-          [googleMime + 'folder', googleMime + 'shortcut'].includes(f.mimeType)
-        )
-          continue;
-        const [record] = evidence(
-          base(f.fileId, f.name, f.modifiedAt!, f.description || ''),
-          f.modifiedAt!,
-        );
-        if (!record) continue;
-        records.push(record);
-        const ref = { file: f.fileId, title: record.title, date: record.date };
-        children.push({ kind: 'activity', file: f.fileId });
-        if (f.capabilities.canDownload === false) continue;
-        if (f.mimeType === googleMime + 'spreadsheet') children.push({ kind: 'tabs', ...ref });
-        if (plainFiles.includes(f.mimeType) || googleText.includes(f.mimeType))
-          children.push({ kind: 'fileText', ...ref, mime: f.mimeType });
-      }
-      state.tasks.unshift(...children);
+      // Retired with the recent-files listing; the cursor filter above replaces it with 'drives'.
     } else if (task.kind === 'fileText') {
       const exportFile = googleText.includes(task.mime);
       const handle = await value(
@@ -535,7 +559,7 @@ export async function collectGwsSourcePage(
           records.push(
             ...evidence(
               {
-                ...base(task.file, task.title, task.date, body),
+                ...base(task.file, task.title, task.date, body, task.drive),
                 key: 'drive:' + task.file + ':text',
               },
               task.date,
@@ -552,8 +576,10 @@ export async function collectGwsSourcePage(
       const target = task.kind === 'activity' ? { fileId: task.file } : { folderId: task.folder };
       const page = await list('drive.activity.query', { ...target, limit: 30 }, activity);
       if (!page.items.some((a) => a.at && !newer(a.at, state.since))) more(page.nextCursor);
-      for (const a of page.items) {
-        const files =
+      const drive = task.kind === 'activity' ? task.drive : task.folder;
+      const events = page.items.flatMap((a) =>
+        driveEvents(
+          a,
           task.kind === 'activity'
             ? [task.file]
             : new Set(
@@ -565,8 +591,29 @@ export async function collectGwsSourcePage(
                     ? [t.fileId]
                     : [],
                 ),
-              );
-        for (const f of files) records.push(...activityRecords(a, f, state.since, identity));
+              ),
+          state.since,
+        ),
+      );
+      const day = activityDayRecords(events, identity, drive);
+      records.push(...day);
+      if (task.kind === 'folderActivity') {
+        // Read the contents of shared-drive files created or edited in this window.
+        const queued = new Set(state.tasks.flatMap((t) => ('file' in t ? [t.kind + ':' + t.file] : [])));
+        for (const e of events.filter((x) => x.action !== 'comment').reverse()) {
+          const record = day.find((r) => r.key.startsWith('drive:' + e.file + ':activity:'));
+          const mime = e.mimeType ?? '';
+          const kind =
+            mime === googleMime + 'spreadsheet'
+              ? ('tabs' as const)
+              : plainFiles.includes(mime) || googleText.includes(mime)
+                ? ('fileText' as const)
+                : undefined;
+          if (!record || !kind || queued.has(kind + ':' + e.file)) continue;
+          queued.add(kind + ':' + e.file);
+          const ref = { file: e.file, title: record.title, date: record.date, drive: task.folder };
+          state.tasks.unshift(kind === 'tabs' ? { kind, ...ref } : { kind, ...ref, mime });
+        }
       }
     } else if (task.kind === 'gmail') {
       const mailbox = state.since
@@ -606,7 +653,7 @@ export async function collectGwsSourcePage(
         (thread.messageCount !== null && thread.messageCount > thread.messages.length)
       )
         warn('gmail.threads.get');
-      for (const m of thread.messages) records.push(...mailRecords(m, state.since));
+      records.push(...mailDayRecords(thread.messages.flatMap((m) => mailLine(m, state.since))));
     } else if (task.kind === 'spaces') {
       const page = await list(
         'chat.spaces.list',
@@ -629,9 +676,14 @@ export async function collectGwsSourcePage(
       // GWS filters 'since' on creation time. Page the room to include edits to older messages.
       const page = await list('chat.messages.list', { spaceName: task.space, limit: 30 }, chat);
       more(page.nextCursor);
-      for (const m of page.items)
-        if (newer(m.updateTime || m.createTime, task.since))
-          records.push(...chatRecords(m, task.space, identity));
+      records.push(
+        ...chatDayRecords(
+          task.space,
+          page.items
+            .filter((m) => newer(m.updateTime || m.createTime, task.since))
+            .flatMap((m) => chatLine(m, task.space, identity)),
+        ),
+      );
     } else if (task.kind === 'tabs' || task.kind === 'rows') {
       const result = await sheetRecords(task, value);
       if (result.partial) warn('sheets');

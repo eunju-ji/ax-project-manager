@@ -30,6 +30,19 @@ npm.cmd run preview:standalone
 
 8771과 8772는 같은 합성 데이터를 화면에 전달한다. 파일을 저장하면 새로고침해서 확인할 수 있다. 이 미리보기는 프로젝트 본문 화면 검증용이다. Google·GitHub 연결, 실제 DB, 공유 시트, Codex를 호출하지 않으며 쓰기 요청은 405로 거부한다. 업무 계정 연결 등 React 화면과 실제 API 동작은 아래 OS 연동 절차에서 검증한다. 독립 앱의 기존 개발 서버 실행 방식은 `app/README.md`를 따른다.
 
+## AI 대화 가져오기
+
+본인 PC에서 수집기를 실행해 결과 파일을 만든 뒤, 관리장 화면의 `AI 대화 가져오기`로 올린다.
+
+```powershell
+node os-integration/local/source/scripts/ax-manager-ai-chats.mjs --since 2026-12-01 --out ai-chats.json
+# 내보내기 파일 포함: --claude-export <conversations.json> --chatgpt-export <conversations.json>
+# 특정 작업 폴더만: --project-filter data_lab,ax-project-manager
+# 내용 없이 건수만 확인: --summary
+```
+
+세션 × 한국 날짜마다 요청·마지막 정리·수정 파일만 남기고 비밀값 형태는 가린다. 서버는 올린 사람만 읽는 대기 테이블(마이그레이션 0158)에 두고 판별 후 지운다. 팀 원장에는 판별 결과만 남는다.
+
 ## 개발과 반영 순서
 
 1. `app/` 또는 `os-integration/local/source/`의 대상 형식을 선택한다. 이관한 OS 관리장 기능은 후자를 원본으로 사용한다.

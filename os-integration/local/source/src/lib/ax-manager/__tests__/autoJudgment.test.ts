@@ -573,7 +573,7 @@ describe('team evidence judgment', () => {
     const result = await judgeTeam(prior, [evidence]);
     expect(makeView(result).projects[0].tasks).toHaveLength(1);
     expect(result).toMatchObject({
-      autoEvidence: [{ outcome: 'linked', rulesVersion: 'ax-team-v6' }],
+      autoEvidence: [{ outcome: 'linked', rulesVersion: 'ax-team-v7' }],
     });
     expect(await judgeTeam(result, [evidence])).toBe(result);
   });
@@ -904,7 +904,7 @@ describe('v6 judgment apply', () => {
     });
     const asked = (await judgeTeam(snap(), [evidence])) as unknown as Ledger;
     const receipt = asked.autoEvidence[0];
-    expect(receipt).toMatchObject({ outcome: 'question', rulesVersion: 'ax-team-v6' });
+    expect(receipt).toMatchObject({ outcome: 'question', rulesVersion: 'ax-team-v7' });
     const review = asked.reviews.find((r) => r.review_id === receipt.reviewId);
     expect(review).toMatchObject({
       kind: 'classification',

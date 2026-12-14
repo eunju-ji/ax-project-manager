@@ -10,14 +10,15 @@ function correct(dataset,input,actor,id,now,partialWorklog=false){
  if(op==='create'&&input.id!==undefined)fail('invalid_create_id');
  if(entity!=='review'&&'task_version'in input)fail('invalid_field');
  if(entity==='review'?!['decide','reopen'].includes(op):!['update','create','remove'].includes(op))fail('invalid_operation');
- const allowed=entity==='task'?['title','project_id','stage','owner','status','completed_at','start_date','due_date','description']:entity==='worklog'?['title','task_id','performed_at','owner']:['decision'];
+ const allowed=entity==='task'?['title','project_id','stage','owner','status','completed_at','start_date','due_date','description','eta','effort_plan']:entity==='worklog'?['title','task_id','performed_at','owner']:['decision'];
  if(Object.keys(fields).some(k=>!allowed.includes(k)))fail('invalid_field');
  if(['remove','reopen'].includes(op)&&Object.keys(fields).length)fail('invalid_field');
  for(const [k,v] of Object.entries(fields)){
-  if(v===null&&['stage','start_date','due_date','completed_at','description'].includes(k))continue;
+  if(v===null&&['stage','start_date','due_date','completed_at','description','eta','effort_plan'].includes(k))continue;
+  if(k==='effort_plan'){const n=typeof v==='number'?v:typeof v==='string'&&/^\d+(\.\d+)?$/.test(v.trim())?Number(v):NaN;if(!Number.isFinite(n)||n<0||n>365)fail('invalid_value');continue;}
   if(typeof v!=='string')fail('invalid_value');
   if(k==='title'&&(!v.trim()||[...v].length>120)||k==='description'&&[...v].length>200)fail('length_limit');
-  if(['start_date','due_date','completed_at','performed_at'].includes(k)&&!date(v))fail('invalid_date');
+  if(['start_date','due_date','completed_at','performed_at','eta'].includes(k)&&!date(v))fail('invalid_date');
   if(k==='stage'&&!stages.includes(v)||k==='status'&&!['진행 중','완료'].includes(v))fail('invalid_enum');
   if(k==='owner'&&!(dataset.persons||[]).some(p=>p.person_id===v))fail('owner_missing',404);
   if(k==='project_id'&&!(dataset.projects||[]).some(p=>p.project_id===v))fail('project_missing',404);
@@ -35,6 +36,9 @@ function correct(dataset,input,actor,id,now,partialWorklog=false){
  if('owner'in values){values[entity==='task'?'assignee_id':'performer_id']=values.owner;delete values.owner;}
  if(entity==='task'&&'status'in values)values.status=values.status==='완료'?'completed':'in_progress';
  if(entity==='task'&&values.status==='in_progress')values.completed_at=null;
+ if('effort_plan'in values&&values.effort_plan!==null)values.effort_plan=Number(values.effort_plan);
+ // A person's ETA replaces any collected basis (ADR 2026-12-14 §2).
+ if('eta'in values&&values.eta!==(before?.eta??null))values.eta_basis=values.eta===null?null:'직접 입력';
  Object.assign(after,values);
  if(op!=='create')after.version=(before.version||1)+1;
  if(entity==='task'&&op!=='remove'){

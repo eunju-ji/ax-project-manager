@@ -513,7 +513,7 @@ export async function consolidate(
     collected_at: now,
     consolidation: model,
     model_provider: process.env.AX_MANAGER_AI_PROVIDER || 'ollama',
-    rules_version: 'ax-team-v6',
+    rules_version: 'ax-team-v7',
   });
   return next;
 }

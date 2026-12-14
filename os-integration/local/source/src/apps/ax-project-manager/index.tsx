@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { House, ChevronRight, Settings, Sheet } from 'lucide-react';
 import Accounts from './Accounts';
+import AiChatImport from './AiChatImport';
 import { useOsStore } from '@/core/store/osStore';
 import ManagerSheetControls from './ManagerSheetControls';
 import { useManagerAccounts } from './useManagerAccounts';
@@ -192,6 +193,7 @@ export default function AxProjectManagerApp() {
                 onRefreshMembership={() => setAttempt((a) => a + 1)}
               />
             </div>
+            {teamSpace && canOpen && <AiChatImport key={'ai-' + selected} workspaceId={selected} />}
             {accountError && <p role="alert">{accountError}</p>}
             {canSetUpTeam && !workspaces.some((w) => !w.isExample) && (
               <section className={styles.accounts}>

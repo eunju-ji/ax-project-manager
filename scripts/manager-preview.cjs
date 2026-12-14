@@ -4,61 +4,27 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { safePath } = require("./ontology-handoff.cjs");
 
+const fixturePath = path.join(__dirname, "fixtures", "manager-weekly-sample.json");
+const { makeView } = require(
+  "../os-integration/local/source/src/lib/ax-manager/upstream/server/core/view.cjs",
+);
+
+// Synthetic ledger -> the same makeView the OS API uses (ADR 2026-12-14).
 function sampleView() {
-  const day = "2026-12-14";
-  const person = { id: "preview-member", name: "예시 팀원" };
-  const task = {
-    id: "preview-task",
-    title: "화면 구성 검증",
-    topic: "기획·설계",
-    status: "in_progress",
-    owner: person.id,
-    ownerId: person.id,
-    assignedPersonIds: [person.id],
-    planSource: "activity",
-    start: day,
-    end: "2026-12-18",
-    detail: "예시 프로젝트의 화면을 확인합니다.",
-    subtasks: [
-      {
-        id: "preview-work",
-        title: "화면 확인",
-        owner: person.id,
-        ownerId: person.id,
-        performedAt: day + "T01:00:00Z",
-        summary: "프로젝트와 태스크 화면을 확인했습니다.",
-      },
-    ],
-  };
+  const ledger = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
+  const view = makeView(ledger);
   return {
+    ...view,
     role: "viewer",
-    isExample: true,
+    isExample: false,
     viewerConnected: false,
     correctionReady: false,
     version: "synthetic-preview",
-    demoAsOf: day,
-    demoNotice: "예시 데이터",
-    connectedPersonIds: [person.id],
-    projects: [
-      {
-        id: "preview-project",
-        name: "예시 프로젝트",
-        kind: "core",
-        desc: "관리장 화면 검증",
-        owner: person.id,
-        ownerId: person.id,
-        tasks: [task],
-        files: [],
-        topics: ["기획·설계"],
-      },
-    ],
-    reviews: [],
+    demoAsOf: ledger.demoAsOf || "2026-12-14",
+    demoNotice: ledger.demoNotice || "합성 데이터",
+    connectedPersonIds: ledger.persons.map((p) => p.person_id),
     classificationReviews: [],
-    folders: {},
     worklogReviewIds: {},
-    correctionData: { persons: [person], tasks: [], worklogs: [], reviews: [] },
-    decisions: [],
-    taskStates: [],
   };
 }
 

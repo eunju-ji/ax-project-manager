@@ -60,7 +60,8 @@ export function kind(r: Item) {
   if (/^(chat|gmail):|^github:(branch|review):/.test(r.key)) return 'message';
   if (r.key.startsWith('github:pr:')) return 'pull_request';
   if (r.key.startsWith('github:issue:')) return 'issue';
-  if (r.key.startsWith('github:commit:')) return 'commit';
+  if (/^github:commits?:/.test(r.key)) return 'commit';
+  if (r.key.startsWith('ai:')) return 'ai_chat';
   return 'file';
 }
 
@@ -117,6 +118,7 @@ export function canonicalRecord(record: Item): Item {
     assigneePrincipals: record.assigneePrincipals,
     member: record.member,
     assignees: record.assignees?.slice(0, 12).map((s) => s.slice(0, 120)),
+    location: record.location?.slice(0, 200),
   };
 }
 

@@ -23,6 +23,8 @@ export interface Evidence {
   assignees?: string[];
   createdAt?: string;
   completedAt?: string;
+  // Where the work happened: drive:<driveId>/<folderId>, github:<owner/repo>, chat:spaces/<id>.
+  location?: string;
 }
 
 type Provider = 'google' | 'github';
@@ -67,9 +69,15 @@ interface Cursor {
   since?: string;
   historyStart?: string;
   tasks: Task[];
+  // Commits seen during this scan, per repository day, so branch pages only ever grow a day record.
+  commitDays?: Record<string, CommitLine[]>;
 }
+type CommitLine = { sha: string; line: string; date: string; author?: string; principal?: string };
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+/** Korean calendar day (Asia/Seoul, no DST) of an instant. */
+export const kstDay = (iso: string) =>
+  new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(0, 10);
 const googleId = /^[A-Za-z0-9_-]+$/;
 const repoName = /^[a-z\d-]+\/[\w.-]+$/i;
 const secretFile =
@@ -93,8 +101,9 @@ const contextChars = 3200;
 const actionLine =
   /배포|완료|검토|담당|마감|기한|일정|계획|결정|요청|진행|승인|액션|체크|단계|목표|시작|결과|납기|\b(?:wbs|todo|owner|deliverable|deadline|due|milestone|action|review|complete|approved|decision|blocked|next steps)\b|\d{4}[-./]\d{1,2}|\[[ xX]\]/i;
 
-function workExcerpt(value: string) {
-  if (value.length <= contextChars) return concise(value, contextChars);
+function workExcerpt(value: string, limit = contextChars) {
+  if (value.length <= limit) return concise(value, limit);
+  const share = (n: number) => Math.floor((n * limit) / contextChars);
   const lines = value
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -102,9 +111,12 @@ function workExcerpt(value: string) {
   const actions = lines.filter((line) => actionLine.test(line)).map((line) => line.slice(0, 350));
   // Retain openings, decision/task lines, and the end of long documents and mail.
   const middle = actions.length
-    ? actions.join('\n').slice(0, 1350)
-    : value.slice(Math.floor(value.length / 2), Math.floor(value.length / 2) + 1350);
-  return concise([value.slice(0, 850), middle, value.slice(-900)].join(' … '), contextChars);
+    ? actions.join('\n').slice(0, share(1350))
+    : value.slice(Math.floor(value.length / 2), Math.floor(value.length / 2) + share(1350));
+  return concise(
+    [value.slice(0, share(850)), middle, value.slice(-share(900))].join(' … '),
+    limit,
+  );
 }
 
 export function evidence(row: Omit<Evidence, 'revision'>, version: string): Evidence[] {
@@ -128,8 +140,108 @@ export function evidence(row: Omit<Evidence, 'revision'>, version: string): Evid
   const comparable =
     row.service === 'Gmail' || version === 'sheet rows'
       ? [row.key, result.title, result.text, result.actor]
-      : [version, { ...result, actorPrincipal: undefined, assigneePrincipals: undefined }];
+      : [
+          version,
+          { ...result, actorPrincipal: undefined, assigneePrincipals: undefined, location: undefined },
+        ];
   return [{ ...result, revision: digest(JSON.stringify(comparable)) }];
+}
+
+function byDay<T extends { date: string }>(items: T[], group: (item: T) => string) {
+  const days = new Map<string, T[]>();
+  for (const item of [...items].sort((a, b) => Date.parse(a.date) - Date.parse(b.date))) {
+    const key = group(item) + ':' + kstDay(item.date);
+    days.set(key, [...(days.get(key) ?? []), item]);
+  }
+  return days;
+}
+const latest = <T extends { date: string }>(items: T[]) => items[items.length - 1].date;
+// Excerpt each entry so a busy day still fits the judgment context limit.
+const linesWithin = (lines: string[]) => {
+  const each = Math.max(300, Math.floor((contextChars - 40) / lines.length) - 1);
+  return lines.map((line) => '· ' + workExcerpt(line, each)).join('\n');
+};
+
+export interface ChatLine {
+  name: string;
+  text: string;
+  date: string;
+  speaker?: string;
+  principal?: string;
+  self?: boolean;
+}
+
+/** One record per Chat space and Korean day. `space` is the full `spaces/<id>` name. */
+export function chatDayRecords(space: string, messages: ChatLine[]): Evidence[] {
+  const unique = new Map<string, ChatLine>();
+  for (const m of messages)
+    if (m.text.trim() && !hasCredential(m.text) && Number.isFinite(Date.parse(m.date)))
+      unique.set(m.name, m);
+  return [...byDay([...unique.values()], () => 'chat:' + space)].flatMap(([key, day]) => {
+    const speakers = new Set(day.map((m) => m.principal ?? m.speaker ?? '?'));
+    const single = speakers.size === 1 ? day[0] : undefined;
+    const allSelf = day.every((m) => m.self);
+    return evidence(
+      {
+        key,
+        service: 'Google Chat',
+        title: day[0].text.split('\n')[0].slice(0, 180),
+        text: linesWithin(day.map((m) => (m.speaker || '알 수 없음') + ': ' + m.text)),
+        date: latest(day),
+        actor: single?.speaker,
+        actorPrincipal: allSelf ? 'self' : single?.principal,
+        url: 'https://chat.google.com/room/' + space.slice(7),
+        location: 'chat:' + space,
+      },
+      'chat day',
+    );
+  });
+}
+
+export interface MailLine {
+  id: string;
+  threadId: string;
+  subject: string;
+  body: string;
+  date: string;
+  from?: string;
+  sent: boolean;
+  // SHA-256 of the RFC Message-ID header, identical in every mailbox that received the mail.
+  rfcDigest?: string;
+}
+
+/**
+ * One record per Gmail thread and Korean day. Thread IDs differ per mailbox, so the key uses the
+ * earliest message's RFC Message-ID digest (threadId only when it has none) to match across accounts.
+ */
+export function mailDayRecords(messages: MailLine[]): Evidence[] {
+  const unique = new Map<string, MailLine>();
+  for (const m of messages)
+    if (
+      Number.isFinite(Date.parse(m.date)) &&
+      !secretFile.test(m.subject) &&
+      !hasCredential(m.subject + '\n' + m.body)
+    )
+      unique.set(m.id, m);
+  return [...byDay([...unique.values()], (m) => m.threadId)].flatMap(([bucket, day]) => {
+    const key = 'gmail:' + (day[0].rfcDigest ?? day[0].threadId) + ':' + bucket.slice(-10);
+    const senders = new Set(day.map((m) => (m.sent ? 'self' : m.from ?? '?')));
+    return evidence(
+      {
+        key,
+        service: 'Gmail',
+        title: day[0].subject || '(제목 없는 메일)',
+        text: linesWithin(
+          day.map((m) => (m.from || (m.sent ? '나' : '알 수 없음')) + ': ' + m.body),
+        ),
+        date: latest(day),
+        url: 'https://mail.google.com/mail/u/0/#all/' + day[0].threadId,
+        actor: senders.size === 1 ? day[0].from || undefined : undefined,
+        actorPrincipal: day.every((m) => m.sent) ? 'self' : undefined,
+      },
+      'mail day',
+    );
+  });
 }
 
 class SourceError extends Error {
@@ -221,8 +333,14 @@ interface DriveFile {
   modifiedTime: string;
   description?: string;
   createdTime?: string;
+  parents?: string[];
   lastModifyingUser?: { displayName?: string; me?: boolean; permissionId?: string };
   capabilities?: { canDownload?: boolean };
+}
+/** Shared-drive folder of a file: `drive:<driveId>/<parentFolderId>`, or `drive:<driveId>` at the root. */
+export function driveLocation(driveId: string, parents?: string[] | null) {
+  const parent = parents?.find((p) => googleId.test(p) && p !== driveId);
+  return 'drive:' + driveId + (parent ? '/' + parent : '');
 }
 const driveExports: Record<string, string> = {
   'application/vnd.google-apps.document': 'text/plain',
@@ -271,6 +389,7 @@ export async function driveFile(file: DriveFile, access: string, excluded?: stri
       actor: file.lastModifyingUser?.displayName,
       createdAt: file.createdTime,
       actorPrincipal: file.lastModifyingUser?.me ? 'self' : file.lastModifyingUser?.permissionId,
+      location: driveLocation(file.driveId, file.parents),
     },
     file.modifiedTime,
   );
@@ -288,12 +407,17 @@ export async function driveFile(file: DriveFile, access: string, excluded?: stri
   const creator = first?.lastModifyingUser;
   if (!creator?.displayName || Date.parse(first.modifiedTime) !== Date.parse(file.createdTime)) return records;
   records[0].creator = {name:creator.displayName, principal:creator.permissionId, self:creator.me};
-  return [...records, ...evidence({
-    key: 'drive:' + file.id + ':activity:create', service: 'Google Drive',
-    title: file.name, text: '파일 생성 · ' + file.name, date: file.createdTime,
+  // One activity record per file and Korean day. This API only exposes the creation event.
+  const day = kstDay(file.createdTime);
+  const activity = evidence({
+    key: 'drive:' + file.id + ':activity:' + day, service: 'Google Drive',
+    title: file.name, text: 'Drive 활동 · ' + day + ' · 작성: ' + creator.displayName,
+    date: file.createdTime, createdAt: file.createdTime,
     actor: creator.displayName, actorPrincipal: creator.me ? 'self' : creator.permissionId,
-    url: records[0].url,
-  }, file.createdTime)];
+    url: records[0].url, location: records[0].location,
+  }, 'drive day');
+  if (activity[0]) activity[0].creator = records[0].creator;
+  return [...records, ...activity];
 }
 
 interface Mail {
@@ -399,7 +523,7 @@ async function plainMail(id: string, access: string, fallback: string) {
   return texts.join('\n').trim() || snippet;
 }
 
-async function mailRecord(id: string, access: string) {
+async function mailMessage(id: string, access: string): Promise<MailLine[]> {
   if (!googleId.test(id)) return [];
   let message: Mail;
   try {
@@ -430,19 +554,18 @@ async function mailRecord(id: string, access: string) {
     throw e;
   }
   const from = header('from').split('<')[0].trim().replace(/^"|"$/g, '');
-  return evidence(
+  return [
     {
-      key: 'gmail:' + (mailId ? digest(mailId) : id),
-      service: 'Gmail',
-      title: subject,
-      text: body,
+      id: mailId ? digest(mailId) : id,
+      rfcDigest: mailId ? digest(mailId) : undefined,
+      threadId: message.threadId,
+      subject,
+      body,
       date: new Date(stamp).toISOString(),
-      url: 'https://mail.google.com/mail/u/0/#all/' + message.threadId,
-      actor: from && !from.includes('@') ? from : undefined,
-      actorPrincipal: message.labelIds?.includes('SENT') ? 'self' : undefined,
+      from: from && !from.includes('@') ? from : undefined,
+      sent: !!message.labelIds?.includes('SENT'),
     },
-    message.internalDate,
-  );
+  ];
 }
 
 type GoogleTask = Extract<
@@ -468,10 +591,10 @@ function columnName(index: number) {
 async function sheetPage(task: SheetTask, state: Cursor, access: string, excluded?: string) {
   if (task.file === sheetId || task.file === excluded || !googleId.test(task.file)) return [];
   // Saved cursors may contain personal files queued before the shared-drive policy.
-  const file: { driveId?: string; trashed?: boolean } = await (
+  const file: { driveId?: string; trashed?: boolean; parents?: string[] } = await (
     await get('drive', 'files/' + task.file, access, {
       supportsAllDrives: 'true',
-      fields: 'driveId,trashed',
+      fields: 'driveId,trashed,parents',
     })
   ).json();
   if (!file.driveId || file.trashed) return [];
@@ -578,6 +701,7 @@ async function sheetPage(task: SheetTask, state: Cursor, access: string, exclude
             task.gid +
             '&range=' +
             range,
+          location: driveLocation(file.driveId, file.parents),
         },
         'sheet rows',
       ),
@@ -630,7 +754,7 @@ async function googlePage(
       supportsAllDrives: 'true',
       includeItemsFromAllDrives: 'true',
       fields:
-          'nextPageToken,incompleteSearch,files(id,driveId,name,mimeType,size,createdTime,modifiedTime,description,lastModifyingUser(displayName,me,permissionId),capabilities(canDownload))',
+          'nextPageToken,incompleteSearch,files(id,driveId,parents,name,mimeType,size,createdTime,modifiedTime,description,lastModifyingUser(displayName,me,permissionId),capabilities(canDownload))',
     });
     const data: { files?: DriveFile[]; nextPageToken?: string; incompleteSearch?: boolean } =
       await res.json();
@@ -668,7 +792,9 @@ async function googlePage(
     });
     const data: { messages?: { id: string }[]; nextPageToken?: string } = await res.json();
     next(data.nextPageToken);
-    return (await Promise.all((data.messages ?? []).map((m) => mailRecord(m.id, access)))).flat();
+    return mailDayRecords(
+      (await Promise.all((data.messages ?? []).map((m) => mailMessage(m.id, access)))).flat(),
+    );
   }
   if (task.kind === 'spaces') {
     const res = await get('chat', 'spaces', access, {
@@ -752,29 +878,27 @@ async function googlePage(
     next(data.nextPageToken);
     messages = data.messages ?? [];
   }
-  return messages.flatMap((m) => {
-    const id = m.name.split('/')[3];
-    if (
-      !m.name.startsWith('spaces/' + task.space + '/messages/') ||
-      !/^[\w.-]+$/.test(id) ||
-      !m.text?.trim()
-    )
-      return [];
-    const [threadId, messageId = threadId] = id.split('.');
-    return evidence(
-      {
-        key: 'chat:' + m.name,
-        service: 'Google Chat',
-        title: m.text.split('\n')[0].slice(0, 180),
-        text: m.text,
-        date: m.lastUpdateTime ?? m.createTime,
-        actor: m.sender?.displayName,
-        actorPrincipal: m.sender?.name,
-        url: 'https://chat.google.com/room/' + task.space + '/' + threadId + '/' + messageId,
-      },
-      m.lastUpdateTime ?? m.createTime,
-    );
-  });
+  return chatDayRecords(
+    spacePath,
+    messages.flatMap((m) => {
+      const id = m.name.split('/')[3];
+      if (
+        !m.name.startsWith('spaces/' + task.space + '/messages/') ||
+        !/^[\w.-]+$/.test(id) ||
+        !m.text?.trim()
+      )
+        return [];
+      return [
+        {
+          name: m.name,
+          text: m.text,
+          date: m.lastUpdateTime ?? m.createTime,
+          speaker: m.sender?.displayName,
+          principal: m.sender?.name,
+        },
+      ];
+    }),
+  );
 }
 
 type GithubTask = Exclude<Task, GoogleTask>;
@@ -1026,6 +1150,7 @@ async function githubPage(
             text: repo.description ?? '',
             date: repo.updated_at,
             url: 'https://github.com/' + repo.full_name,
+            location: 'github:' + repo.full_name,
           },
           repo.updated_at,
         ),
@@ -1199,24 +1324,56 @@ async function githubPage(
   const rows: Commit[] = await res.json();
   // A new push during a long backfill must not shift pagination beneath the worker.
   next(res, { ...task, head: task.head ?? rows[0]?.sha });
-  const records = rows.flatMap((row) => {
-    if (!/^[0-9a-f]{40,64}$/i.test(row.sha)) return [];
-    const message = row.commit.message.slice(0, 4096);
+  // One record per repository and Korean day. A commit reachable from several branches counts once.
+  const days = (state.commitDays ??= {});
+  const touched = new Set<string>();
+  for (const row of rows) {
+    const date = row.commit.committer.date;
+    if (!/^[0-9a-f]{40,64}$/i.test(row.sha) || !Number.isFinite(Date.parse(date))) continue;
+    const line = row.commit.message.split('\n')[0].slice(0, 300);
+    if (!line.trim() || hasCredential(line)) continue;
+    const key = 'github:commits:' + task.repo + ':' + kstDay(date);
+    const seen = (days[key] ??= []);
+    if (seen.some((c) => c.sha === row.sha) || seen.length >= 80) continue;
+    seen.push({
+      sha: row.sha,
+      line,
+      date,
+      author: row.author?.login ?? row.commit.author?.name,
+      principal: githubPrincipal(row.author),
+    });
+    touched.add(key);
+  }
+  const records = [...touched].flatMap((key) => {
+    const day = [...days[key]].sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
+    const last = day[day.length - 1];
+    const authors = [...new Set(day.map((c) => c.author ?? '알 수 없음'))];
+    const single = authors.length === 1 ? day[0] : undefined;
     const evidenceRows = evidence(
       {
-        key: 'github:commit:' + task.id + ':' + row.sha,
+        key,
         service: 'GitHub',
-        title: message.split('\n')[0],
-        text: task.repo + ' · ' + message,
-        url: url + '/commit/' + row.sha,
-        date: row.commit.committer.date,
-        actor: row.author?.login ?? row.commit.author?.name,
-        actorPrincipal: githubPrincipal(row.author),
+        title: last.line + (day.length > 1 ? ' 외 ' + (day.length - 1) + '건' : ''),
+        text: [
+          task.repo + ' · 커밋 ' + day.length + '건' + (single ? '' : ' · 작성자 ' + authors.join(', ')),
+          ...day.map(
+            (c) =>
+              '· ' +
+              c.sha.slice(0, 7) +
+              ' ' +
+              c.line +
+              (single ? '' : ' (' + (c.author ?? '알 수 없음') + ')'),
+          ),
+        ].join('\n'),
+        url: url + '/commit/' + last.sha,
+        date: last.date,
+        actor: single?.author,
+        actorPrincipal: single?.principal,
       },
-      row.sha,
+      'commit day',
     );
     if (evidenceRows[0] && task.repo.toLowerCase()==='eunju-ji/data_lab')
-      evidenceRows[0].demoSource = {repo:task.repo,ref:'commit/'+row.sha,head:row.sha,updated:row.commit.committer.date};
+      evidenceRows[0].demoSource = {repo:task.repo,ref:'commit/'+last.sha,head:last.sha,updated:last.date};
     return evidenceRows;
   });
   const tip = rows[0];
@@ -1315,6 +1472,7 @@ export async function collectSourcePage(
           allowedSpaces,
         )
       : await githubPage(task as GithubTask, state, access, collections, knownCollections);
+    if ('repo' in task) for (const r of records) r.location ??= 'github:' + task.repo;
   } catch (e) {
     if (task.kind === 'sheetRows' && e instanceof SourceError && e.status === 400) {
       // A tab can be renamed or resized during a multi-page scan. The next cycle reloads its grid.
@@ -1336,6 +1494,14 @@ export async function collectSourcePage(
     ) {
       throw e;
     }
+  }
+  if (state.commitDays) {
+    // Forget a repository's commit days once none of its pages remain in this scan.
+    const pending = new Set(state.tasks.flatMap((t) => ('repo' in t ? [t.repo] : [])));
+    for (const key of Object.keys(state.commitDays))
+      if (![...pending].some((repo) => key.startsWith('github:commits:' + repo + ':')))
+        delete state.commitDays[key];
+    if (!Object.keys(state.commitDays).length) delete state.commitDays;
   }
   return {
     records,

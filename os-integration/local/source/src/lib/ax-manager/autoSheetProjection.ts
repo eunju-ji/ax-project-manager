@@ -116,6 +116,12 @@ type Project = {
   }[];
 };
 type Pair = { project: Project; task: Task };
+type ReportRow = { projectId: string; taskId: string };
+type WeeklyReport = {
+  lastWeek: { completed: ReportRow[]; progressed: ReportRow[] };
+  thisWeek: { completed: ReportRow[]; continuing: ReportRow[]; starting: ReportRow[] };
+  stalled: ReportRow[];
+};
 const { makeView } = require('./upstream/server/core/view.cjs') as {
   makeView(d: object): {
     projects: Project[];
@@ -127,8 +133,8 @@ const { makeView } = require('./upstream/server/core/view.cjs') as {
 const model = require('../../../public/ax-manager/model.js') as {
   day(v?: string): string;
   weekRange(asOf: string): { start: string; end: string };
-  weekTasks(projects: Project[], range: { start: string; end: string }, asOf: string): Pair[];
-  nextWeekTasks(projects: Project[], asOf: string, datedOnly: boolean): Pair[];
+  weeklyReport(view: { projects: Project[] }, asOf: string): WeeklyReport;
+  progress(project: Project, asOf: string): { done: number; total: number };
   nextTask(project: Project): Task | undefined;
   stageStates(project: Project, asOf: string): { stage: string; status: string }[];
   weekRecords(
@@ -164,6 +170,8 @@ const historyFields: Record<string, string> = {
   weekly_summary: '이번 주 변화',
   summary: '요약',
   completion_basis: '완료 근거',
+  eta: '종료 예정',
+  effort_plan: '계획 투입',
 };
 export function projectSheet(dataset: object) {
   const raw = dataset as Raw;
@@ -209,8 +217,13 @@ export function projectSheet(dataset: object) {
   const logs = new Map<string, { project: Project; task: Task; log: Log }>();
   const projects = new Map(view.projects.map((p) => [p.id, p]));
   const week = model.weekRange(view.demoAsOf);
-  const thisWeek = model.weekTasks(view.projects, week, view.demoAsOf);
-  const nextWeek = model.nextWeekTasks(view.projects, view.demoAsOf, true);
+  // The weekly tab and the screen's 주간 보고 share model.weeklyReport (ADR 2026-12-14 §4).
+  const report = model.weeklyReport(view, view.demoAsOf);
+  const pair = (r: ReportRow): Pair => {
+    const project = view.projects.find((p) => p.id === r.projectId)!;
+    return { project, task: project.tasks.find((t) => t.id === r.taskId)! };
+  };
+  const thisWeek = [...report.thisWeek.continuing, ...report.thisWeek.starting].map(pair);
   for (const p of view.projects) {
     const stages = model
       .stageStates(p, view.demoAsOf)
@@ -223,6 +236,7 @@ export function projectSheet(dataset: object) {
     for (const { project, task } of thisWeek)
       if (project.id === p.id && task.weeklySummary) deltas.push(task.weeklySummary);
     const next = model.nextTask(p);
+    const ratio = model.progress(p, view.demoAsOf);
     add(
       '프로젝트 현황',
       p.id,
@@ -230,7 +244,7 @@ export function projectSheet(dataset: object) {
       p.kind === 'ops' ? 'AX팀 운영' : '핵심 프로젝트',
       p.owner,
       stages.join(', '),
-      p.tasks.filter((t) => t.status === 'completed').length + ' / ' + p.tasks.length,
+      ratio.done + ' / ' + ratio.total,
       [...new Set(deltas)].join('\n'),
       [next?.title, next?.weeklySummary].filter(Boolean).join('\n'),
       null,
@@ -282,8 +296,12 @@ export function projectSheet(dataset: object) {
     }
   }
   const periods: [string, Pair[]][] = [
-    ['이번 주', thisWeek],
-    ['다음 주', nextWeek],
+    ['지난주 완료', report.lastWeek.completed.map(pair)],
+    ['지난주 진행', report.lastWeek.progressed.map(pair)],
+    ['이번 주 완료', report.thisWeek.completed.map(pair)],
+    ['이번 주 계속', report.thisWeek.continuing.map(pair)],
+    ['이번 주 시작', report.thisWeek.starting.map(pair)],
+    ['멈춤', report.stalled.map(pair)],
   ];
   for (const [period, items] of periods)
     for (const { project: p, task: t } of items) {

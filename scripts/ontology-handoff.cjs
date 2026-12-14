@@ -24,6 +24,7 @@ function managedPath(relative) {
     "infra/ax-manager/demo-recorder/",
   ];
   const scripts = [
+    "ax-manager-ai-chats.mjs",
     "ax-manager-judgment-worker.ts",
     "check-ax-manager-codex.ts",
     "import-ax-manager-local-ledger.ts",
@@ -42,6 +43,8 @@ function sourceEntries(location, captured) {
   const entries = new Map(captured.map((entry) => [entry.path, entry]));
   function visit(directory) {
     for (const file of fs.readdirSync(directory, { withFileTypes: true })) {
+      // The local test link to Ontology's dependencies is git-ignored and never handed off.
+      if (directory === location && file.name === "node_modules") continue;
       const full = path.join(directory, file.name);
       const relative = path.relative(location, full).split(path.sep).join("/");
       safePath(location, relative);

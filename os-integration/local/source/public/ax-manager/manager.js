@@ -55,7 +55,8 @@ let closedProjects = [];
 const historyProjects = () => projects.concat(closedProjects.map(M.beforeClose));
 const anyProject = () => projects.concat(closedProjects);
 let viewerConnected = true;
-const ownerName = (id) => rosterNames.get(id) ?? id;
+const ownerName = (id) =>
+  rosterNames.get(id) ?? correctionData.persons.find((p) => p.id === id)?.name ?? id;
 const teamOwners = () => (exampleWorkspace ? M.owners(projects) : connectedPersonIds);
 const taskPeople = (task) => [...new Set([task.owner, ...(task.assignedPersonIds || []), ...task.subtasks.map(log => log.owner)].filter(Boolean))];
 const taskPeopleLabel = (task) => [...new Set(taskPeople(task).map(ownerName))].join(', ');
@@ -111,6 +112,8 @@ function correctionForm() {
         field('completed_at', '완료일', fresh ? '' : M.day(t?.completedAt || ''), 'date') +
         field('start_date', '시작일', fresh ? '' : t?.startDate, 'date') +
         field('due_date', '마감일', fresh ? '' : t?.dueDate, 'date') +
+        field('eta', '종료 예정', fresh ? '' : t?.eta, 'date') +
+        `<label>계획 투입(일)<input name="effort_plan" type="number" min="0" max="365" step="0.5" value="${esc(fresh || typeof t?.effortPlan !== 'number' ? '' : t.effortPlan)}"></label>` +
         field('description', '설명', fresh ? '' : t?.description, 'text', 200)
       : select(
           'task_id',
@@ -283,6 +286,8 @@ const state = {
   topic: '전체',
   owner: '전체',
   week: 0,
+  reportWeek: 0,
+  reportCopied: false,
   summaryUnit: 'week',
   project: '',
   openProjects: new Set(),
@@ -405,39 +410,25 @@ function projectFilterTasks() {
 function statusFilters(tasks, value, actionName) {
   return `<div class="status-filters" aria-label="${actionName === 'summary-status' ? '기간 태스크 상태' : '프로젝트 태스크 상태'}">${statusOptions.map(([key, label]) => `<button data-action="${actionName}" data-value="${key}" aria-pressed="${value === key}">${label} <span>${tasks.filter((t) => matchesStatus(t, key)).length}</span></button>`).join('')}</div>`;
 }
-function recordedWorkDays(task) {
-  return task.subtasks
-    .filter(record => record.performedAtPrecision !== 'unknown')
-    .map(record => M.day(record.performedAt))
-    .filter(Boolean)
-    .sort();
-}
-function formatWorkRange(start, end) {
-  return start === end ? planDate(start) : `${planDate(start)} ~ ${planDate(end)}`;
-}
+// 계획 기간 = start/due only; 실제 기간 is a separate cell (ADR 2026-12-14 §2).
 function plannedLabel(task) {
-  if (effectiveTask(task).status === 'completed') {
-    const days = recordedWorkDays(task);
-    if (days.length) return formatWorkRange(days[0], days.at(-1));
-    return task.completedAt ? `${planDate(task.completedAt)} (완료일만 기록)` : '작업 기간 기록 없음';
-  }
   return task.startDate || task.dueDate
     ? `${task.startDate ? planDate(task.startDate) : '시작일 미기록'} ~ ${task.dueDate ? planDate(task.dueDate) : '종료일 미기록'}`
     : '일정 미정';
 }
-function startLabel(task) {
-  const day = recordedWorkDays(task)[0];
-  if (day) return fullDate(day);
-  if (task.startDate) return fullDate(task.startDate) + ' (계획)';
-  return effectiveTask(task).status === 'completed' && task.completedAt
-    ? fullDate(task.completedAt) + ' (완료일만 기록)'
-    : '시작 기록 없음';
+function actualLabel(task) {
+  const a = M.taskActual(effectiveTask(task));
+  return M.periodText(a.actualStart, a.actualEnd) || '작업 없음';
 }
-function completedLabel(task) {
-  if (effectiveTask(task).status !== 'completed') return '미완료';
-  if (task.completedAt) return fullDate(task.completedAt);
-  const last = recordedWorkDays(task).at(-1);
-  return last ? fullDate(last) + ' (마지막 작업일)' : '완료일 기록 없음';
+function expectedLabel(task) {
+  const end = M.taskActual(effectiveTask(task)).expectedEnd;
+  return end ? planDate(end) : '미정';
+}
+// eta_basis is a source key from collection or '직접 입력' from a correction.
+function etaBasisLabel(t, p) {
+  if (!t.etaBasis) return '';
+  const file = p.files.find((f) => f.id === t.etaBasis);
+  return file ? file.name : /^[a-z_-]+:/i.test(t.etaBasis) ? '' : t.etaBasis;
 }
 function taskDetailOwners(task) {
   return [...new Set(taskPeople(task).map(ownerName).filter(name => name && !['unknown','미정','담당자 미정'].includes(name)))];
@@ -457,7 +448,7 @@ function summaryTasks() {
           'summary-status',
         )
       : ''
-  }</div><div id="summary-tasks-panel" ${state.summaryOpen ? '' : 'hidden'}><div class="summary-table-scroll" tabindex="0" role="region" aria-label="기간 태스크 상세"><table><thead><tr>${['프로젝트 › 태스크', '담당', '업무 유형', '상태', '계획 기간', '시작일', '완료일', '작업 내역'].map((label) => `<th scope="col">${label}</th>`).join('')}</tr></thead><tbody>${
+  }</div><div id="summary-tasks-panel" ${state.summaryOpen ? '' : 'hidden'}><div class="summary-table-scroll" tabindex="0" role="region" aria-label="기간 태스크 상세"><table><thead><tr>${['프로젝트 › 태스크', '담당', '업무 유형', '상태', '계획 기간', '실제 기간', '종료 예정', '작업 내역'].map((label) => `<th scope="col">${label}</th>`).join('')}</tr></thead><tbody>${
     rows
       .map(({ project, task: t }) => {
         const group =
@@ -467,7 +458,7 @@ function summaryTasks() {
         previous = project.id;
         return (
           group +
-          `<tr class="summary-task-row" role="button" tabindex="0" data-action="summary-task" data-task="${esc(t.id)}" aria-haspopup="dialog" aria-label="${esc(t.title)} 열기"><td><span class="summary-task-name">${esc(cleanWbs(t.title))}</span><span class="row-open">열기</span></td><td>${esc(taskDetailOwners(t).join(', ') || '작성자 확인 필요')}</td><td>${esc(t.topic || '분류 기록 없음')}</td><td>${planStatus(t, true)}</td><td>${esc(plannedLabel(t))}</td><td>${esc(startLabel(t))}</td><td>${esc(completedLabel(t))}</td><td>${t.subtasks.filter((s) => s.performedAtPrecision !== 'unknown' && M.day(s.performedAt) >= week().start && M.day(s.performedAt) <= week().end && (state.weekOwner === '전체' || s.owner === state.weekOwner)).length}</td></tr>`
+          `<tr class="summary-task-row" role="button" tabindex="0" data-action="summary-task" data-task="${esc(t.id)}" aria-haspopup="dialog" aria-label="${esc(t.title)} 열기"><td><span class="summary-task-name">${esc(cleanWbs(t.title))}</span><span class="row-open">열기</span></td><td>${esc(taskDetailOwners(t).join(', ') || '작성자 확인 필요')}</td><td>${esc(t.topic || '분류 기록 없음')}</td><td>${planStatus(t, true)}</td><td>${esc(plannedLabel(t))}</td><td>${esc(actualLabel(t))}</td><td>${esc(expectedLabel(t))}</td><td>${t.subtasks.filter((s) => s.performedAtPrecision !== 'unknown' && M.day(s.performedAt) >= week().start && M.day(s.performedAt) <= week().end && (state.weekOwner === '전체' || s.owner === state.weekOwner)).length}</td></tr>`
         );
       })
       .join('') || '<tr><td colspan="8">태스크 없음</td></tr>'
@@ -483,6 +474,96 @@ function summaryLabel(range) {
     : state.summaryUnit === 'month'
       ? range.start.slice(0, 7).replace('-', '년 ') + '월'
       : weekLabel(range);
+}
+// Weekly report (ADR 2026-12-14 §4): same model.weeklyReport as the sheet's weekly tab.
+function reportAsOf() {
+  return state.reportWeek === 0
+    ? M.day(AX_DATA.demoAsOf)
+    : M.weekRange(AX_DATA.demoAsOf, state.reportWeek).end;
+}
+function currentWeeklyReport() {
+  return M.weeklyReport(
+    { projects: historyProjects().map((p) => ({ ...p, tasks: p.tasks.map(effectiveTask) })) },
+    reportAsOf(),
+  );
+}
+function weeklyReportPlainText() {
+  return M.weeklyReportText(currentWeeklyReport(), ownerName);
+}
+function reportRows(list) {
+  let previous = '';
+  return list
+    .map((r) => {
+      const group =
+        previous !== r.projectId
+          ? `<tr class="summary-project"><th scope="rowgroup" colspan="7">${esc(r.project)}</th></tr>`
+          : '';
+      previous = r.projectId;
+      return (
+        group +
+        `<tr class="summary-task-row" role="button" tabindex="0" data-action="summary-task" data-task="${esc(r.taskId)}" aria-haspopup="dialog" aria-label="${esc(r.title)} 열기"><td><span class="summary-task-name">${esc(cleanWbs(r.title))}</span></td><td class="layout-person">${esc([...new Set(r.owners.map(ownerName))].join(', ') || '미정')}</td><td><ul class="report-logs">${r.worklogs.map((w) => `<li>${esc(w)}</li>`).join('')}${r.moreWorklogs ? `<li>외 ${r.moreWorklogs}건</li>` : ''}</ul></td><td>${esc(r.planStart || r.planEnd ? `${r.planStart ? planDate(r.planStart) : ''} ~ ${r.planEnd ? planDate(r.planEnd) : ''}` : '미정')}</td><td>${esc(M.periodText(r.actualStart, r.actualEnd) || '—')}</td><td>${esc(r.expectedEnd ? planDate(r.expectedEnd) : '미정')}</td><td>${r.workDays}일${r.effortPlan !== null ? ` / ${r.effortPlan}일` : ''}</td></tr>`
+      );
+    })
+    .join('');
+}
+function reportTable(label, groups) {
+  const head =
+    '<thead><tr>' +
+    ['태스크', '담당', '작업 내역', '계획 기간', '실제 기간', '종료 예정', '투입']
+      .map((t) => `<th scope="col">${t}</th>`)
+      .join('') +
+    '</tr></thead>';
+  return `<div class="summary-table-scroll" tabindex="0" role="region" aria-label="${esc(label)}"><table>${head}<tbody>${groups
+    .map(
+      ([name, list]) =>
+        `<tr class="report-group" data-group="${esc(name)}"><th colspan="7" scope="rowgroup">${esc(name)} <span>${list.length}</span></th></tr>` +
+        (reportRows(list) || '<tr><td colspan="7">—</td></tr>'),
+    )
+    .join('')}</tbody></table></div>`;
+}
+function weeklyReportSection() {
+  const report = currentWeeklyReport(),
+    range = (r) => `${planDate(r.start)}–${planDate(r.end)}`,
+    open = state.stalledOpen.has('report'),
+    offsets = [...new Set([state.reportWeek, ...Array.from({ length: 26 }, (_, i) => -i)])].sort(
+      (a, b) => b - a,
+    );
+  return `<section class="layout-todo weekly-report-section" aria-labelledby="report-heading"><div class="report-head"><h2 id="report-heading">주간 보고</h2><div class="week-control"><button class="icon-button" data-action="report-week" data-step="-1" aria-label="이전 주">${icon('back', 15)}</button><label class="week-select"><span class="sr-only">보고 주 선택</span><select id="reportWeekSelect">${offsets
+    .map(
+      (offset) =>
+        `<option value="${offset}" ${state.reportWeek === offset ? 'selected' : ''}>${weekLabel(M.weekRange(AX_DATA.demoAsOf, offset))}</option>`,
+    )
+    .join('')}</select></label><button class="icon-button" data-action="report-week" data-step="1" aria-label="다음 주" ${state.reportWeek === 0 ? 'disabled' : ''}>${icon('arrow', 15)}</button></div><button class="report-copy" data-action="report-copy">${icon('file', 15)} ${state.reportCopied ? '복사됨' : '텍스트 복사'}</button></div><div class="report-week"><h3>지난주 <small>${range(report.lastWeek.range)}</small></h3>${reportTable('지난주', [
+    ['지난주 완료', report.lastWeek.completed],
+    ['지난주 진행', report.lastWeek.progressed],
+  ])}</div><div class="report-week"><h3>이번 주 <small>${range(report.thisWeek.range)}</small></h3>${reportTable('이번 주', [
+    ['이번 주 완료', report.thisWeek.completed],
+    ['이번 주 계속', report.thisWeek.continuing],
+    ['이번 주 시작', report.thisWeek.starting],
+  ])}</div>${
+    report.stalled.length
+      ? `<section class="stalled-work"><button data-action="layout-stalled" data-value="report" aria-expanded="${open}" aria-controls="report-stalled">${open ? '⌄' : '›'} 멈춤 ${report.stalled.length}</button><div id="report-stalled" ${open ? '' : 'hidden'}>${reportTable('멈춤', [['멈춤', report.stalled]])}</div></section>`
+      : ''
+  }</section>`;
+}
+async function copyWeeklyReport() {
+  const text = weeklyReportPlainText();
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  }
+  state.reportCopied = true;
+  render('[data-action="report-copy"]');
+  window.setTimeout(() => {
+    state.reportCopied = false;
+    if (document.querySelector('[data-action="report-copy"]')) render();
+  }, 1500);
 }
 function weekly() {
   const rows = records(),
@@ -865,7 +946,7 @@ function ganttSources(p) {
           '">' +
           esc(f.name) +
           '</strong><small>' +
-          esc(f.source) +
+          esc(sourceLabel(f)) +
           ' · ' +
           date(f.createdAt) +
           '</small></span></button>',
@@ -1056,14 +1137,19 @@ function taskPanel(p) {
       : executionEpisodes(p, tasks)
   }</div></section>`;
 }
+// AI chat sources (ADR 2026-12-14 §7) read as 'AI 대화', not as a document.
+const sourceLabel = (f) => (f.kind === 'ai_chat' || f.source === 'AI' ? 'AI 대화' : f.source);
+const sourceKind = (f) =>
+  f.source === 'GitHub' ? '저장소' : f.kind === 'ai_chat' || f.source === 'AI' ? 'AI 대화' : '문서';
 function sources(p) {
   const files = M.sortedSources(p.files),
-    repos = p.files.filter((f) => f.source === 'GitHub').length;
-  return `<aside class="source-rail"><section class="sources"><div class="source-heading"><h3>관련 자료</h3><span>${p.files.length - repos}개 문서${repos ? ` · ${repos}개 저장소` : ''}</span></div><p class="source-caption">작업 내역의 관련 자료 포함 · 주제별 최신순</p><div class="source-scroll" data-project="${esc(p.id)}" tabindex="0" role="region" aria-label="관련 자료 목록">${M.categories
+    repos = p.files.filter((f) => sourceKind(f) === '저장소').length,
+    chats = p.files.filter((f) => sourceKind(f) === 'AI 대화').length;
+  return `<aside class="source-rail"><section class="sources"><div class="source-heading"><h3>관련 자료</h3><span>${p.files.length - repos - chats}개 문서${repos ? ` · ${repos}개 저장소` : ''}${chats ? ` · AI 대화 ${chats}개` : ''}</span></div><p class="source-caption">작업 내역의 관련 자료 포함 · 주제별 최신순</p><div class="source-scroll" data-project="${esc(p.id)}" tabindex="0" role="region" aria-label="관련 자료 목록">${M.categories
     .map((c) => {
       const fs = files.filter((f) => f.topic === c);
       return fs.length
-        ? `<div class="source-group"><h4>${c}</h4>${fs.map((f) => `<button class="source-row" data-action="file" data-id="${esc(p.id)}" data-file="${esc(f.id)}" aria-label="${esc(f.name)} 미리보기"><span class="source-kind ${f.source === 'GitHub' ? 'repository' : ''}">${f.source === 'GitHub' ? '저장소' : '문서'}</span><span class="source-info"><strong>${esc(f.name)}</strong><small>${esc(f.source)} · ${f.subtaskId ? '작업 내역 자료' : '프로젝트 자료'} · ${date(f.createdAt)}</small></span>${icon('external', 16)}</button>`).join('')}</div>`
+        ? `<div class="source-group"><h4>${c}</h4>${fs.map((f) => `<button class="source-row" data-action="file" data-id="${esc(p.id)}" data-file="${esc(f.id)}" aria-label="${esc(f.name)} 미리보기"><span class="source-kind ${f.source === 'GitHub' ? 'repository' : ''}">${sourceKind(f)}</span><span class="source-info"><strong>${esc(f.name)}</strong><small>${esc(sourceLabel(f))} · ${f.subtaskId ? '작업 내역 자료' : '프로젝트 자료'} · ${date(f.createdAt)}</small></span>${icon('external', 16)}</button>`).join('')}</div>`
         : '';
     })
     .join(
@@ -1703,7 +1789,7 @@ function taskDrawer() {
     .map((id) => p.files.find((f) => f.id === id))
     .filter((f) => Boolean(f));
   const property = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
-  return `<div class="task-drawer-backdrop" data-action="drawer-close"></div><section class="task-drawer" id="task-drawer" role="dialog" aria-modal="true" aria-labelledby="task-drawer-title"><header><div class="task-drawer-toolbar"><small>${[p.name, t.stage].filter(Boolean).map(esc).join(' / ')}</small><nav aria-label="태스크 이동"><button class="icon-button" data-action="drawer-step" data-step="-1" aria-label="이전 태스크" ${index === 0 ? 'disabled' : ''}>↑</button><button class="icon-button" data-action="drawer-step" data-step="1" aria-label="다음 태스크" ${index === tasks.length - 1 ? 'disabled' : ''}>↓</button><button class="icon-button" data-action="drawer-close" aria-label="태스크 닫기">${icon('x', 18)}</button></nav></div><h2 id="task-drawer-title" tabindex="-1">${esc(cleanWbs(t.title))}</h2>${t.description ? `<p class="task-description">${esc(t.description)}</p>` : ''}</header><div class="task-drawer-body">${editButton('수정', 'task', 'update', t.id, p.id)}${editButton('삭제', 'task', 'remove', t.id, p.id)}${correctionEditor ? correctionForm() : ''}${editable() ? '<p class="correction-status">' + esc(saveStatus) + '</p>' : ''}<dl class="task-properties">${property('상태', planStatus(t))}${property('업무 유형', esc(t.topic || '분류 기록 없음'))}${t.wbsCode ? property('WBS 번호', esc(t.wbsCode)) : ''}${t.wbsGroups?.length ? property('계획 문서 묶음', esc(t.wbsGroups.map(cleanWbs).join(' / '))) : ''}${property('담당', esc(taskDetailOwners(t).join(', ') || '작성자 확인 필요'))}${property('계획 기간', esc(plannedLabel(t)))}${property('시작일', esc(startLabel(t)))}${property('완료일', esc(completedLabel(t)))}${t.completionBasis ? property('완료 근거', esc(t.completionBasis)) : ''}${property('산출물', esc([...new Set([t.summary, t.detail].map((v) => v?.replace(/^산출물:\s*/, '').trim()).filter(Boolean))].join('\n') || '등록된 산출물이 없습니다.'))}</dl>${status === 'needs_check' ? '<p class="drawer-notice">' + (M.deadline(effectiveTask(t), AX_DATA.demoAsOf) === 'needs_check' ? '종료일이 지났지만 작업 기록·완료 근거를 찾지 못했습니다' : '배정 후 7일 동안 작업 근거가 없습니다') + '</p>' : ''}${taskReviewForm(t, p)}<section class="drawer-history">${editButton('작업 추가', 'worklog', 'create', '', p.id, t.id)}<h3>작업 내역 <small>${entries.length}건</small></h3>${
+  return `<div class="task-drawer-backdrop" data-action="drawer-close"></div><section class="task-drawer" id="task-drawer" role="dialog" aria-modal="true" aria-labelledby="task-drawer-title"><header><div class="task-drawer-toolbar"><small>${[p.name, t.stage].filter(Boolean).map(esc).join(' / ')}</small><nav aria-label="태스크 이동"><button class="icon-button" data-action="drawer-step" data-step="-1" aria-label="이전 태스크" ${index === 0 ? 'disabled' : ''}>↑</button><button class="icon-button" data-action="drawer-step" data-step="1" aria-label="다음 태스크" ${index === tasks.length - 1 ? 'disabled' : ''}>↓</button><button class="icon-button" data-action="drawer-close" aria-label="태스크 닫기">${icon('x', 18)}</button></nav></div><h2 id="task-drawer-title" tabindex="-1">${esc(cleanWbs(t.title))}</h2>${t.description ? `<p class="task-description">${esc(t.description)}</p>` : ''}</header><div class="task-drawer-body">${editButton('수정', 'task', 'update', t.id, p.id)}${editButton('삭제', 'task', 'remove', t.id, p.id)}${correctionEditor ? correctionForm() : ''}${editable() ? '<p class="correction-status">' + esc(saveStatus) + '</p>' : ''}<dl class="task-properties">${property('상태', planStatus(t))}${property('업무 유형', esc(t.topic || '분류 기록 없음'))}${t.wbsCode ? property('WBS 번호', esc(t.wbsCode)) : ''}${t.wbsGroups?.length ? property('계획 문서 묶음', esc(t.wbsGroups.map(cleanWbs).join(' / '))) : ''}${property('담당', esc(taskDetailOwners(t).join(', ') || '작성자 확인 필요'))}${property('계획 기간', esc(plannedLabel(t)))}${property('실제 기간', esc(actualLabel(t)))}${property('종료 예정', esc(expectedLabel(t)))}${etaBasisLabel(t, p) && effectiveTask(t).status !== 'completed' ? property('예정 근거', esc(etaBasisLabel(t, p))) : ''}${property('투입 일수', M.taskActual(effectiveTask(t)).workDays + '일')}${property('계획 투입', typeof t.effortPlan === 'number' ? t.effortPlan + '일' : '—')}${t.completionBasis ? property('완료 근거', esc(t.completionBasis)) : ''}${property('산출물', esc([...new Set([t.summary, t.detail].map((v) => v?.replace(/^산출물:\s*/, '').trim()).filter(Boolean))].join('\n') || '등록된 산출물이 없습니다.'))}</dl>${status === 'needs_check' ? '<p class="drawer-notice">' + (M.deadline(effectiveTask(t), AX_DATA.demoAsOf) === 'needs_check' ? '종료일이 지났지만 작업 기록·완료 근거를 찾지 못했습니다' : '배정 후 7일 동안 작업 근거가 없습니다') + '</p>' : ''}${taskReviewForm(t, p)}<section class="drawer-history">${editButton('작업 추가', 'worklog', 'create', '', p.id, t.id)}<h3>작업 내역 <small>${entries.length}건</small></h3>${
     days
       .map(
         (day) =>
@@ -1758,7 +1844,7 @@ function render(focusKey = '') {
   document.body.dataset.palette = state.theme !== 'linear' ? 'notion' : '';
   document.getElementById('app').innerHTML =
     (window.parent === window ? '<nav class="standalone-home"><a href="/ax-manager">← AX팀 프로젝트 관리장</a></nav>' : '') +
-    `<main id="main"><div class="page-heading"><div><div class="eyebrow">AX팀 업무 기록</div><h1>${state.theme === 'layout-2' ? '프로젝트 현황' : '팀의 일, 한눈에.'}</h1>${newLayout() ? '' : '<p>누가 어떤 일을 했는지, 프로젝트에서 작업 내역까지.</p>'}</div><div class="heading-right">${workActions()}${activityPeople()}<span class="page-date">${icon('calendar', 14)} ${fullDate(AX_DATA.demoAsOf)} 기준</span></div></div>${newLayout() ? layoutHome() : weekly() + '<section class="projects-section">' + projectArea() + '</section>'}<footer class="page-footer"><span>AX 프로젝트 관리장</span><small>${esc(AX_DATA.demoNotice)}</small></footer></main>` +
+    `<main id="main"><div class="page-heading"><div><div class="eyebrow">AX팀 업무 기록</div><h1>${state.theme === 'layout-2' ? '프로젝트 현황' : '팀의 일, 한눈에.'}</h1>${newLayout() ? '' : '<p>누가 어떤 일을 했는지, 프로젝트에서 작업 내역까지.</p>'}</div><div class="heading-right">${workActions()}${activityPeople()}<span class="page-date">${icon('calendar', 14)} ${fullDate(AX_DATA.demoAsOf)} 기준</span></div></div>${newLayout() ? layoutHome() : weeklyReportSection() + weekly() + '<section class="projects-section">' + projectArea() + '</section>'}<footer class="page-footer"><span>AX 프로젝트 관리장</span><small>${esc(AX_DATA.demoNotice)}</small></footer></main>` +
     themePicker() +
     reviewDrawer() +
     taskDrawer() +
@@ -1834,6 +1920,15 @@ function action(el) {
     const set = state.stalledOpen;
     set.has(v) ? set.delete(v) : set.add(v);
     render('[data-action="' + a + '"][data-value="' + v + '"]');
+    return;
+  }
+  if (a === 'report-week') {
+    state.reportWeek = Math.min(0, state.reportWeek + Number(el.dataset.step));
+    render('[data-action="report-week"][data-step="' + el.dataset.step + '"]');
+    return;
+  }
+  if (a === 'report-copy') {
+    void copyWeeklyReport();
     return;
   }
   if (a === 'layout-owner') {
@@ -2194,6 +2289,11 @@ function init() {
   });
   document.addEventListener('change', (event) => {
     const e = event.target;
+    if (e.id === 'reportWeekSelect') {
+      state.reportWeek = Math.min(0, Number(e.value));
+      render('#reportWeekSelect');
+      return;
+    }
     if (e.id === 'weekSelect') {
       state.week = Math.min(0, Number(e.value));
       render('#weekSelect');

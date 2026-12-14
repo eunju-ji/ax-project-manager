@@ -24,6 +24,29 @@
       return '';
     }
   };
+  const kstDay = (v) =>
+    typeof v !== 'string' || !Number.isFinite(Date.parse(v))
+      ? ''
+      : /^\d{4}-\d{2}-\d{2}$/.test(v)
+        ? v
+        : new Intl.DateTimeFormat('sv-SE', {
+            timeZone: 'Asia/Seoul',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(new Date(v));
+  // Execution facts are computed from worklogs, never stored (ADR 2026-12-14 §2–3).
+  const execution = (t, taskLogs) => {
+    const dated = taskLogs.filter((w) => w.performed_at_precision !== 'unknown' && kstDay(w.performed_at));
+    const days = dated.map((w) => kstDay(w.performed_at)).sort();
+    const completed = t.status === 'completed' ? kstDay(t.completed_at) : '';
+    return {
+      actualStart: days[0] || null,
+      actualEnd: completed || days.at(-1) || null,
+      workDays: new Set(dated.map((w) => (w.performer_id || '') + '|' + kstDay(w.performed_at))).size,
+      expectedEnd: kstDay(t.completed_at) || kstDay(t.eta) || kstDay(t.due_date) || null,
+    };
+  };
   function adapt(data) {
     const runs = new Map((data.runs || []).map((r) => [r.run_id, r.state]));
     // Manual records may omit run_id; an explicit unknown/noncomplete Run fails closed.
@@ -163,6 +186,12 @@
             ...(t.plan_confirmed_at ? { planConfirmedAt: t.plan_confirmed_at } : {}),
             completedAt: t.completed_at || undefined,
             completionBasis: t.completion_basis || undefined,
+            ...(kstDay(t.eta) ? { eta: kstDay(t.eta) } : {}),
+            ...(typeof t.eta_basis === 'string' && t.eta_basis ? { etaBasis: t.eta_basis } : {}),
+            ...(typeof t.effort_plan === 'number' && Number.isFinite(t.effort_plan) && t.effort_plan >= 0
+              ? { effortPlan: t.effort_plan }
+              : {}),
+            ...execution(t, logs.filter((w) => w.task_id === t.task_id)),
             title: t.title,
             description: t.description || undefined,
             topic: t.category,

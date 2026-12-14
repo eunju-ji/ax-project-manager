@@ -23,56 +23,103 @@ const page = (items: unknown[], nextCursor: string | null = null) => ({
 const value = (v: unknown) => ({ ok: true, data: { value: v, meta } });
 const saved = (task: Record<string, unknown>) =>
   JSON.stringify({ version: 'gws-work/1', tasks: [task] });
-const file = (fileId: string, name = '보고서', mimeType = 'application/pdf') => ({
-  fileId,
-  name,
-  mimeType,
-  modifiedAt: date,
-  trashed: false,
-  capabilities: { canDownload: true },
-  description: '검토 완료',
-});
+const mailKey = (messageId: string) => createHash('sha256').update(messageId).digest('hex');
+const operations = () => call.mock.calls.map((args) => args[2].operation);
+const self = { kind: 'user', personName: 'people/123', isCurrentUser: true };
 beforeEach(() => call.mockReset());
 
-it('screens Drive before reading contents or activities, and retains the team file identity', async () => {
-  call.mockResolvedValueOnce(
-    page([file(sheetId), file('destination'), file('secret', '비밀번호'), file('one')]),
-  );
-  const p = await collectGwsSourcePage('access', null, null, 'destination');
-  expect(p.records.map((r) => r.key)).toEqual(['drive:one']);
-  expect(JSON.parse(p.next!).tasks).toContainEqual({ kind: 'activity', file: 'one' });
-  expect(p.next).not.toContain('비밀번호');
+it('reads Drive only through shared drives, never the recent-files list or My Drive root', async () => {
+  call.mockResolvedValueOnce(page([]));
+  const fresh = await collectGwsSourcePage('a', null, date);
+  // The first page lists shared drives; nothing queues the My Drive root or recent files.
+  expect(operations()).toEqual(['drive.drives.list']);
+  expect(JSON.parse(fresh.next!).tasks).toEqual([{ kind: 'gmail' }]);
+  call.mockReset();
+  // A cursor saved before this policy may hold personal pages from the retired listing.
+  const legacy = JSON.stringify({
+    version: 'gws-work/1',
+    tasks: [
+      { kind: 'drive', token: 'recent' },
+      { kind: 'folderActivity', folder: 'root' },
+      { kind: 'activity', file: 'personal' },
+      { kind: 'fileText', file: 'personal', title: '메모', date, mime: 'text/plain' },
+      { kind: 'tabs', file: 'personalSheet', title: '개인 시트', date },
+    ],
+  });
+  call.mockResolvedValueOnce(page([]));
+  const p = await collectGwsSourcePage('a', legacy);
+  expect(operations()).toEqual(['drive.drives.list']);
+  expect(p.records).toEqual([]);
+  expect(p.next).toBeNull();
+});
+
+it('records one activity per shared-drive file and Korean day, and reads changed contents', async () => {
+  call.mockResolvedValueOnce(page([{ driveId: 'team-drive' }]));
+  const folders = await collectGwsSourcePage('a', saved({ kind: 'drives' }));
+  expect(JSON.parse(folders.next!).tasks).toEqual([
+    { kind: 'folderActivity', folder: 'team-drive' },
+  ]);
+  const target = (fileId: string, title: string, mimeType = 'application/pdf') => ({
+    fileId,
+    title,
+    mimeType,
+  });
   call.mockResolvedValueOnce(
     page([
+      { at: '2025-01-02T09:00:00.000Z', action: 'edit', actors: [self], targets: [target('one', '보고서')] },
+      { at: date, action: 'edit', actors: [self], targets: [target('one', '보고서')] },
+      { at: '2025-01-02T01:00:00.000Z', action: 'create', actors: [self], targets: [target('one', '보고서')] },
+      // 16:00 UTC is the next day in Seoul.
+      { at: '2025-01-01T16:00:00.000Z', action: 'comment', actors: [self], targets: [target('one', '보고서')] },
       {
         at: date,
         action: 'edit',
-        actors: [{ kind: 'user', personName: 'people/123', isCurrentUser: true }],
+        actors: [{ kind: 'user', personName: 'people/9', isCurrentUser: false }],
         targets: [
-          { fileId: 'one', title: '보고서' },
-          { fileId: 'destination', title: '관리장' },
+          target('doc', '계획', 'application/vnd.google-apps.document'),
+          target('manager', '팀 관리장', 'application/vnd.google-apps.spreadsheet'),
+          target(sheetId, '출력 시트', 'application/vnd.google-apps.spreadsheet'),
         ],
       },
+      { at: date, action: 'move', actors: [self], targets: [target('moved', '이동')] },
     ]),
   );
-  expect(JSON.parse(p.next!).tasks[0].kind).toBe('gmail');
-  const a = await collectGwsSourcePage(
-    'access',
-    saved({ kind: 'activity', file: 'one' }),
-    null,
-    'destination',
-    undefined,
-    { sub: '123' },
-  );
-  expect(a.records).toHaveLength(1);
-  expect(a.records[0]).toMatchObject({
+  const p = await collectGwsSourcePage('a', folders.next, null, 'manager', undefined, { sub: '123' });
+  expect(call.mock.calls.at(-1)?.[2].input).toMatchObject({ folderId: 'team-drive' });
+  expect(p.records.map((r) => r.key).sort()).toEqual([
+    'drive:doc:activity:2025-01-02',
+    'drive:one:activity:2025-01-02',
+  ]);
+  const one = p.records.find((r) => r.key === 'drive:one:activity:2025-01-02')!;
+  expect(one).toMatchObject({
+    date: '2025-01-02T09:00:00.000Z',
+    createdAt: '2025-01-02T01:00:00.000Z',
     actorPrincipal: 'self',
-    date,
+    location: 'drive:team-drive',
+    creator: { name: 'people/123', principal: 'people/123', self: true },
     url: 'https://drive.google.com/open?id=one',
   });
+  expect(one.text).toContain('작성 1회');
+  expect(one.text).toContain('수정 2회');
+  expect(one.text).toContain('댓글 1회');
+  const doc = p.records.find((r) => r.key.startsWith('drive:doc:'))!;
+  expect(doc.actorPrincipal).toBeUndefined();
+  expect(doc.creator).toBeUndefined();
+  expect(doc.text).toContain('people/9');
+  // Contents are queued for the edited Google Doc only, tagged with its shared drive.
+  const tasks = JSON.parse(p.next!).tasks;
+  expect(tasks).toContainEqual({
+    kind: 'fileText',
+    file: 'doc',
+    title: '계획',
+    date,
+    drive: 'team-drive',
+    mime: 'application/vnd.google-apps.document',
+  });
+  expect(JSON.stringify(tasks)).not.toMatch(/manager|"one"/);
 });
 
-it('uses Gmail search checkpoints, then deduplicates the RFC message across team mailboxes', async () => {
+it('uses Gmail search checkpoints, then collects one record per thread and Korean day', async () => {
   const gmailCursor = JSON.stringify({
     version: 'gws-work/1',
     since: date,
@@ -107,48 +154,56 @@ it('uses Gmail search checkpoints, then deduplicates the RFC message across team
     value({
       threadId: 't1',
       messagesLoaded: true,
-      messageCount: 3,
+      messageCount: 4,
       messages: [
         m,
-        { ...m, messageId: 'm2', subject: 'API key = abc', labelIds: [] },
-        { ...m, messageId: 'm3', labelIds: ['DRAFT'] },
+        {
+          ...m,
+          messageId: 'm4',
+          rfcMessageId: '<next@invalid>',
+          receivedAt: '2025-01-02T05:00:00.000Z',
+          body: { state: 'loaded', plainText: '일정도 확정했습니다.' },
+        },
+        { ...m, messageId: 'm2', rfcMessageId: null, subject: 'API key = abc', labelIds: [] },
+        { ...m, messageId: 'm3', rfcMessageId: null, labelIds: ['DRAFT'] },
       ],
     }),
   );
   const a = await collectGwsSourcePage('access', p.next);
   expect(a.records).toHaveLength(1);
   expect(a.records[0]).toMatchObject({
-    key: 'gmail:' + createHash('sha256').update(m.rfcMessageId).digest('hex'),
+    key: 'gmail:' + mailKey(m.rfcMessageId) + ':2025-01-02',
     actorPrincipal: 'self',
-    text: m.body.plainText,
+    actor: '담당자',
+    date: '2025-01-02T05:00:00.000Z',
   });
+  expect(a.records[0].text).toContain(m.body.plainText);
+  expect(a.records[0].text).toContain('일정도 확정했습니다.');
+  expect(a.records[0].text).not.toContain('API key');
   expect(JSON.parse(a.next!).tasks).toEqual([{ kind: 'gmail', token: 'cursorB' }]);
-});
-
-it('collects incremental activity on unchanged files across My Drive and shared drives', async () => {
-  call.mockResolvedValueOnce(page([]));
-  const cycle = await collectGwsSourcePage('a', null, date);
-  expect(JSON.parse(cycle.next!).tasks).toEqual(
-    expect.arrayContaining([{ kind: 'folderActivity', folder: 'root' }, { kind: 'drives' }]),
-  );
-  call.mockResolvedValueOnce(page([{ driveId: 'team-drive' }]));
-  const folders = await collectGwsSourcePage('a', saved({ kind: 'drives' }));
+  // Another mailbox holds the same mail under its own thread ID and receipt time.
   call.mockResolvedValueOnce(
-    page([
-      {
-        at: date,
-        action: 'comment',
-        actors: [],
-        targets: [
-          { fileId: 'one', title: '검토 자료' },
-          { fileId: 'manager', title: '팀 관리장' },
-        ],
-      },
-    ]),
+    value({
+      threadId: 't9',
+      messagesLoaded: true,
+      messageCount: 1,
+      messages: [{ ...m, messageId: 'x1', threadId: 't9', receivedAt: '2025-01-02T03:04:09.000Z' }],
+    }),
   );
-  const notes = await collectGwsSourcePage('a', folders.next, null, 'manager');
-  expect(call.mock.calls.at(-1)?.[2].input).toMatchObject({ folderId: 'team-drive' });
-  expect(notes.records.map((r) => r.url)).toEqual(['https://drive.google.com/open?id=one']);
+  const other = await collectGwsSourcePage('access', saved({ kind: 'thread', thread: 't9' }));
+  expect(other.records[0].key).toBe(a.records[0].key);
+  expect(other.records[0].url).not.toBe(a.records[0].url);
+  // Without a Message-ID the account's thread ID is the only identity.
+  call.mockResolvedValueOnce(
+    value({
+      threadId: 't2',
+      messagesLoaded: true,
+      messageCount: 1,
+      messages: [{ ...m, messageId: 'y1', threadId: 't2', rfcMessageId: null }],
+    }),
+  );
+  const bare = await collectGwsSourcePage('access', saved({ kind: 'thread', thread: 't2' }));
+  expect(bare.records[0].key).toBe('gmail:t2:2025-01-02');
 });
 
 it('backfills only selected named spaces, follows empty pages, and matches the bound subject', async () => {
@@ -193,7 +248,11 @@ it('backfills only selected named spaces, follows empty pages, and matches the b
     sender: { resourceName: 'users/123', displayName: '팀원' },
   };
   call.mockResolvedValueOnce(
-    page([m, { ...m, name: 'spaces/private/messages/x.y', spaceName: 'spaces/private' }]),
+    page([
+      m,
+      { ...m, name: 'spaces/team/messages/x.z', text: '검토도 마쳤습니다.' },
+      { ...m, name: 'spaces/private/messages/x.y', spaceName: 'spaces/private' },
+    ]),
   );
   const a = await collectGwsSourcePage(
     'access',
@@ -201,25 +260,63 @@ it('backfills only selected named spaces, follows empty pages, and matches the b
     undefined,
     undefined,
     undefined,
-    {
-      sub: '123',
-    },
+    { sub: '123' },
     allowed,
   );
   expect(a.next).toBeNull();
   expect(a.records).toHaveLength(1);
   expect(a.records[0]).toMatchObject({
-    key: 'chat:' + m.name,
+    key: 'chat:spaces/team:2025-01-02',
+    actor: '팀원',
     actorPrincipal: 'self',
-    url: 'https://chat.google.com/room/team/x/y',
+    location: 'chat:spaces/team',
+    url: 'https://chat.google.com/room/team',
   });
+  expect(a.records[0].text).toBe('· 팀원: 결과를 공유했습니다. · 팀원: 검토도 마쳤습니다.');
+});
+
+it('leaves the actor unset when several people spoke in a space that day', async () => {
+  const m = {
+    name: 'spaces/team/messages/a',
+    spaceName: 'spaces/team',
+    text: '시안 올렸습니다',
+    createTime: date,
+    updateTime: null,
+    deleteTime: null,
+    deletionState: 'present',
+    sender: { resourceName: 'users/123', displayName: '나', isSelf: true },
+  };
+  call.mockResolvedValueOnce(
+    page([
+      m,
+      {
+        ...m,
+        name: 'spaces/team/messages/b',
+        text: '확인했습니다',
+        sender: { resourceName: 'users/9', displayName: '민선', isSelf: false },
+      },
+    ]),
+  );
+  const p = await collectGwsSourcePage(
+    'a',
+    saved({ kind: 'messages', space: 'spaces/team', spaceType: 'SPACE' }),
+    null,
+    undefined,
+    undefined,
+    undefined,
+    new Set(['spaces/team']),
+  );
+  expect(p.records).toHaveLength(1);
+  expect(p.records[0].actor).toBeUndefined();
+  expect(p.records[0].actorPrincipal).toBeUndefined();
+  expect(p.records[0].text).toContain('민선: 확인했습니다');
 });
 
 it('rejects changed accounts and malformed reads, warns on partials and restarts expired cursors', async () => {
-  const t = saved({ kind: 'drive', token: 'old' });
+  const t = saved({ kind: 'drives', token: 'old' });
   call.mockRejectedValueOnce(new GwsError('STALE_QUERY'));
   const replay = await collectGwsSourcePage('a', t);
-  expect(JSON.parse(replay.next!).tasks).toEqual([{ kind: 'drive' }]);
+  expect(JSON.parse(replay.next!).tasks).toEqual([{ kind: 'drives' }]);
   call.mockResolvedValueOnce(page([]));
   await expect(
     collectGwsSourcePage('a', t, null, undefined, undefined, { sub: 'other' }),
@@ -254,7 +351,9 @@ it('retains recent edits of older chat messages on an incremental scan', async (
     deletionState: 'present',
     sender: { displayName: '팀원', resourceName: 'users/77', isSelf: false },
   };
-  call.mockResolvedValueOnce(page([m, { ...m, name: 'spaces/team/messages/y', updateTime: null }]));
+  call.mockResolvedValueOnce(
+    page([m, { ...m, name: 'spaces/team/messages/y', text: '예전 글', updateTime: null }]),
+  );
   const p = await collectGwsSourcePage(
     'a',
     saved({ kind: 'messages', space: 'spaces/team', spaceType: 'SPACE', since: date }),
@@ -265,7 +364,8 @@ it('retains recent edits of older chat messages on an incremental scan', async (
     new Set(['spaces/team']),
   );
   expect(call.mock.calls[0][2].input).not.toHaveProperty('since');
-  expect(p.records.map((r) => r.key)).toEqual(['chat:spaces/team/messages/x']);
+  expect(p.records.map((r) => r.key)).toEqual(['chat:spaces/team:2025-01-02']);
+  expect(p.records[0].text).toBe('· 팀원: 최종안 승인');
 });
 
 it('reads original plain text via a server-bound handle', async () => {
@@ -282,17 +382,16 @@ it('reads original plain text via a server-bound handle', async () => {
       mime: 'application/vnd.google-apps.document',
       title: '계획',
       date,
+      drive: 'team-drive',
     }),
   );
-  expect(call.mock.calls.map((args) => args[2].operation)).toEqual([
-    'drive.files.export',
-    'content.read',
-  ]);
+  expect(operations()).toEqual(['drive.files.export', 'content.read']);
   expect(p.records[0].text).toBe('다음 주에 승인 예정');
+  expect(p.records[0].location).toBe('drive:team-drive');
 });
 
 it('screens secret columns and hidden rows, and skips a newly selected destination from an existing cursor', async () => {
-  const task = { kind: 'tabs', file: 'sheet1', title: '팀 계획', date };
+  const task = { kind: 'tabs', file: 'sheet1', title: '팀 계획', date, drive: 'team-drive' };
   const pin = { fileId: 'sheet1', stable: true, trashed: false },
     completeness = { state: 'complete' };
   call.mockResolvedValueOnce(
@@ -336,6 +435,7 @@ it('screens secret columns and hidden rows, and skips a newly selected destinati
   expect(result.records[0].text).toContain('최종 검토');
   expect(result.records[0].text).not.toMatch(/omit-this|hidden-row/);
   expect(result.records[0].key).toBe('drive:sheet1:tab:7:A1');
+  expect(result.records[0].location).toBe('drive:team-drive');
   expect((await collectGwsSourcePage('a', p.next, null, 'sheet1')).records).toEqual([]);
   expect(call).toHaveBeenCalledTimes(2);
 });
@@ -344,13 +444,21 @@ it('preserves other sources when content is unsupported, and fails closed on a s
   const cursor = JSON.stringify({
     version: 'gws-work/1',
     tasks: [
-      { kind: 'fileText', file: 'one', date, title: '보고서', mime: 'text/plain' },
+      {
+        kind: 'fileText',
+        file: 'one',
+        date,
+        title: '보고서',
+        mime: 'text/plain',
+        drive: 'team-drive',
+      },
       { kind: 'gmail' },
     ],
   });
   call.mockRejectedValueOnce(new GwsError('NOT_IMPLEMENTED'));
   const p = await collectGwsSourcePage('a', cursor);
   expect(p.warnings).toHaveLength(1);
+  expect(p.records).toEqual([]);
   expect(JSON.parse(p.next!).tasks).toEqual([{ kind: 'gmail' }]);
   call.mockResolvedValueOnce(
     value({
@@ -362,7 +470,7 @@ it('preserves other sources when content is unsupported, and fails closed on a s
   await expect(
     collectGwsSourcePage(
       'a',
-      saved({ kind: 'tabs', file: 'one', title: '검토', date }),
+      saved({ kind: 'tabs', file: 'one', title: '검토', date, drive: 'team-drive' }),
       null,
       undefined,
       undefined,

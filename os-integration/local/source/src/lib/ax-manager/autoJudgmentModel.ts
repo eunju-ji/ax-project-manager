@@ -39,6 +39,7 @@ const task = z
       .object({
         start: day.optional(),
         due: day.optional(),
+        eta: day.optional(),
         assignedAt: day.optional(),
         assignee: label.optional(),
         proof,

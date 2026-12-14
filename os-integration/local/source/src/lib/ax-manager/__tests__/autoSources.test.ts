@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collectSourcePage, type Evidence } from '../autoSources';
 import { sheetId } from '../sheetLocation';
@@ -52,6 +53,7 @@ async function run(
 }
 
 afterEach(() => vi.unstubAllGlobals());
+const mailKey = (messageId: string) => createHash('sha256').update(messageId).digest('hex');
 
 describe('automatic account sources', () => {
   it('checks saved spreadsheet cursors before requesting any sheet contents', async () => {
@@ -79,6 +81,7 @@ describe('automatic account sources', () => {
         const files = [sheetId, 'targetSheet', 'doc', 'secret', 'personal'].map((id) => ({
           id,
           driveId: id === 'personal' ? undefined : 'sharedDrive',
+          parents: ['folderA'],
           name: id === 'secret' ? '.env.local' : '기획안',
           modifiedTime: stamp,
           mimeType: 'application/vnd.google-apps.document',
@@ -159,7 +162,18 @@ describe('automatic account sources', () => {
     const first = await run('google', undefined, undefined, allowed);
     expect(first.records.map((r) => r.service)).toEqual(['Google Drive', 'Gmail', 'Google Chat']);
     expect(first.records.map((r) => r.actor)).toEqual(['민지', '지현', '민선']);
-    expect(first.records[1].text).toBe('내일 검토 예정');
+    expect(first.records[1].text).toBe('· 지현: 내일 검토 예정');
+    expect(first.records.map((r) => r.key)).toEqual([
+      'drive:doc',
+      'gmail:' + mailKey('<example@example.com>') + ':2024-08-13',
+      'chat:spaces/room123:2024-08-13',
+    ]);
+    expect(first.records.map((r) => r.location)).toEqual([
+      'drive:sharedDrive/folderA',
+      undefined,
+      'chat:spaces/room123',
+    ]);
+    expect(first.records.some((r) => r.key.includes('personal'))).toBe(false);
     expect(first.collections).toEqual(['chat:space:room123']);
     expect(urls.some((url) => url.pathname.includes('/spaces/private/'))).toBe(false);
     expect(JSON.stringify(first)).not.toContain('example.com');
@@ -172,7 +186,7 @@ describe('automatic account sources', () => {
       new Set(['chat:space:room123']),
       allowed,
     );
-    expect(delta.records.at(-1)?.text).toBe('검토 완료');
+    expect(delta.records.at(-1)?.text).toContain('검토 완료');
     expect(urls.some((u) => u.searchParams.get('q')?.includes('modifiedTime >='))).toBe(true);
     expect(urls.some((u) => u.searchParams.get('q')?.includes('after:'))).toBe(true);
     expect(urls.some((u) => u.searchParams.get('filter')?.includes('message.v1.updated'))).toBe(
@@ -255,8 +269,9 @@ describe('automatic account sources', () => {
       'github:readme:2',
       'github:issue:2:7',
       'github:pr:2:9',
-      'github:commit:2:' + sha,
+      'github:commits:team/tools:2024-08-13',
     ]);
+    expect(records.every((r) => r.location === 'github:team/tools')).toBe(true);
     expect(records[2]).toMatchObject({
       assignees: ['owner'],
       assigneePrincipals: ['71'],
@@ -337,7 +352,43 @@ describe('automatic account sources', () => {
     expect(urls.every((u) => u.pathname.startsWith('/user/installations'))).toBe(true);
   });
 
-  it('deduplicates the same delivered mail across different account thread IDs and receipt dates', async () => {
+  it('groups the messages of one thread on one Korean day into one mail record', async () => {
+    mockFetch((url) => {
+      if (url.pathname === '/drive/v3/files' || url.pathname === '/v1/spaces') return json({});
+      if (url.pathname.endsWith('/users/me/messages'))
+        return json({ messages: [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }] });
+      const id = url.pathname.split('/').pop()!;
+      // m3 arrives after midnight in Seoul (15:00 UTC), so it starts the next day's record.
+      const at = { m1: '2024-08-13T01:00:00Z', m2: '2024-08-13T02:00:00Z', m3: '2024-08-13T15:30:00Z' }[id]!;
+      return json({
+        id,
+        threadId: 'thread1',
+        internalDate: String(Date.parse(at)),
+        snippet: id === 'm1' ? '일정 조율 요청' : '일정 확정',
+        labelIds: ['SENT'],
+        payload: {
+          headers: [
+            { name: 'Message-ID', value: '<' + id + '@example.com>' },
+            { name: 'Subject', value: '일정 검토' },
+          ],
+        },
+      });
+    });
+    const { records } = await run('google');
+    expect(records.map((r) => r.key)).toEqual([
+      // Each day's key comes from that day's earliest message.
+      'gmail:' + mailKey('<m1@example.com>') + ':2024-08-13',
+      'gmail:' + mailKey('<m3@example.com>') + ':2024-08-14',
+    ]);
+    expect(records[0].text).toContain('일정 조율 요청');
+    expect(records[0].text).toContain('일정 확정');
+    expect(records[0]).toMatchObject({ actorPrincipal: 'self', date: '2024-08-13T02:00:00.000Z' });
+    expect(records[0].location).toBeUndefined();
+    // The revision is a content hash: the same day re-collected keeps it.
+    expect((await run('google')).records[0].revision).toBe(records[0].revision);
+  });
+
+  it('gives the same delivered mail the same key across accounts with different thread IDs and receipt times', async () => {
     let mailbox = 1;
     mockFetch((url) => {
       if (url.pathname === '/drive/v3/files' || url.pathname === '/v1/spaces') return json({});
@@ -361,8 +412,132 @@ describe('automatic account sources', () => {
     const copy = (await run('google')).records[0];
     expect(original.url).not.toBe(copy.url);
     expect(original.date).not.toBe(copy.date);
-    expect(original.key).toBe(copy.key);
-    expect(original.revision).toBe(copy.revision);
+    expect(original.key).toBe('gmail:' + mailKey('<shared@example.com>') + ':2024-08-13');
+    expect(copy.key).toBe(original.key);
+    expect(copy.revision).toBe(original.revision);
+  });
+
+  it('collects one Chat record per space and Korean day, naming each speaker', async () => {
+    mockFetch((url) => {
+      if (url.pathname === '/drive/v3/files') return json({});
+      if (url.pathname.endsWith('/users/me/messages')) return json({});
+      if (url.pathname === '/v1/spaces')
+        return json({ spaces: [{ name: 'spaces/room1', spaceType: 'SPACE' }] });
+      if (url.pathname === '/v1/spaces/room1/messages')
+        return json({
+          messages: [
+            {
+              name: 'spaces/room1/messages/b.b',
+              text: '시안 확인했습니다',
+              createTime: '2024-08-13T03:00:00Z',
+              sender: { displayName: '민선', name: 'users/2' },
+            },
+            {
+              name: 'spaces/room1/messages/a.a',
+              text: '시안 올렸습니다',
+              createTime: '2024-08-13T01:00:00Z',
+              sender: { displayName: '지현', name: 'users/1' },
+            },
+          ],
+        });
+      throw new Error(url.pathname);
+    });
+    const { records } = await run('google', undefined, undefined, new Set(['spaces/room1']));
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      key: 'chat:spaces/room1:2024-08-13',
+      text: '· 지현: 시안 올렸습니다 · 민선: 시안 확인했습니다',
+      location: 'chat:spaces/room1',
+      date: '2024-08-13T03:00:00.000Z',
+    });
+    expect(records[0].actor).toBeUndefined();
+    expect(records[0].actorPrincipal).toBeUndefined();
+  });
+
+  it('counts a commit reachable from two branches once in its repository day', async () => {
+    const shared = 'b'.repeat(40),
+      only = 'c'.repeat(40);
+    const commit = (sha: string, message: string, login: string) => ({
+      sha,
+      author: { login },
+      commit: { message: message + '\n\n본문', committer: { date: stamp } },
+    });
+    mockFetch((url) => {
+      const path = url.pathname;
+      if (path === '/user/installations') return json({ installations: [{ id: 4 }] });
+      if (path.endsWith('/repositories'))
+        return json({
+          repositories: [{ id: 3, full_name: 'team/web', default_branch: 'main', updated_at: stamp }],
+        });
+      if (path.endsWith('/readme')) return json({}, 404);
+      if (path.endsWith('/issues')) return json([]);
+      if (path.endsWith('/git/trees/' + shared)) return json({ tree: [] });
+      if (path.endsWith('/branches'))
+        return json([
+          { name: 'main', commit: { sha: shared } },
+          { name: 'feature/a', commit: { sha: only } },
+        ]);
+      if (path.endsWith('/commits'))
+        return json(
+          url.searchParams.get('sha') === only
+            ? [commit(only, '화면 정리', 'minji'), commit(shared, '초기 구성', 'writer')]
+            : [commit(shared, '초기 구성', 'writer')],
+        );
+      throw new Error(path);
+    });
+    const { records } = await run('github');
+    const days = records.filter((r) => r.key.startsWith('github:commits:'));
+    const last = days.at(-1)!;
+    expect(new Set(days.map((r) => r.key))).toEqual(new Set(['github:commits:team/web:2024-08-13']));
+    expect(last.text).toContain('커밋 2건');
+    expect(last.text.split(shared.slice(0, 7))).toHaveLength(2);
+    expect(last.text).toContain('작성자 writer, minji');
+    expect(last.actor).toBeUndefined();
+    expect(last.location).toBe('github:team/web');
+  });
+
+  it('keeps a shared-drive file creation as one dated activity record with its creator', async () => {
+    mockFetch((url) => {
+      if (url.pathname === '/drive/v3/files')
+        return json({
+          files: [
+            {
+              id: 'note',
+              driveId: 'sharedDrive',
+              name: '회의록',
+              mimeType: 'text/plain',
+              createdTime: '2024-08-12T16:00:00Z',
+              modifiedTime: stamp,
+              lastModifyingUser: { displayName: '민지' },
+            },
+            {
+              id: 'mine',
+              name: '개인 메모',
+              mimeType: 'text/plain',
+              modifiedTime: stamp,
+            },
+          ],
+        });
+      if (url.pathname === '/drive/v3/files/note') return new Response('회의 결정 사항');
+      if (url.pathname === '/drive/v3/files/note/revisions')
+        return json({
+          revisions: [
+            {
+              modifiedTime: '2024-08-12T16:00:00Z',
+              lastModifyingUser: { displayName: '지현', permissionId: 'p1' },
+            },
+          ],
+        });
+      if (url.pathname === '/drive/v3/files/mine') throw new Error('read a My Drive file');
+      return json({});
+    });
+    const { records } = await run('google');
+    expect(records.map((r) => r.key)).toEqual(['drive:note', 'drive:note:activity:2024-08-13']);
+    expect(records[1]).toMatchObject({
+      creator: { name: '지현', principal: 'p1' },
+      createdAt: '2024-08-12T16:00:00Z',
+      location: 'drive:sharedDrive',
+    });
   });
 
   it('keeps task decisions deep in Drive and inline mail, and never requests attachment data at an unsafe depth', async () => {
@@ -427,8 +602,10 @@ describe('automatic account sources', () => {
       });
     });
     const { records } = await run('google');
-    expect(records.map((r) => r.text.includes(late))).toEqual([true, true, false]);
-    expect(records[2].text).toBe('도입부');
+    // Both messages share a thread and day, so they form one mail record.
+    expect(records.map((r) => r.text.includes(late))).toEqual([true, true]);
+    expect(records[1].key).toBe('gmail:th:2024-08-13');
+    expect(records[1].text).toContain('도입부');
     expect(records.every((r) => r.text.length <= 3200)).toBe(true);
     expect(urls.every((u) => !u.pathname.includes('/attachments/'))).toBe(true);
   });
@@ -518,7 +695,12 @@ describe('automatic account sources', () => {
       first.records.some((r) => r.title === 'docs/기획.md' && r.text.includes('업무 확정')),
     ).toBe(true);
     expect(first.records.some((r) => r.title === 'WBS.csv')).toBe(true);
-    expect(first.records.some((r) => r.key === 'github:commit:12:' + feature)).toBe(true);
+    const commits = first.records.filter((r) => r.key.startsWith('github:commits:'));
+    // Each branch page re-emits the growing day record; the last one holds both commits.
+    expect(new Set(commits.map((r) => r.key))).toEqual(
+      new Set(['github:commits:team/app:2024-08-13']),
+    );
+    expect(commits.at(-1)!.text).toContain('커밋 2건');
     expect(
       first.records.some(
         (r) => r.key.startsWith('github:branch:') && r.title.includes('feature/wbs'),

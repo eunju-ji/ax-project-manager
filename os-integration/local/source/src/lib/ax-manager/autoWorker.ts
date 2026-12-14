@@ -18,6 +18,7 @@ import { registerManagerWake } from './syncWake';
 import { workerOnline } from './judgmentRelay';
 import { historyStart } from './historyWindow';
 import { consolidate, roundProjects } from './consolidate';
+import { drainAiChatInbox } from './aiChats';
 import type { Snapshot } from './autoJudgment';
 
 interface Job {
@@ -403,7 +404,9 @@ export function startManagerWorker() {
     requested = false;
     let wait = 5000;
     try {
-      if (await runNextSync()) wait = 100;
+      // Uploaded AI chats wait in their own inbox; one batch per tick, failures stay queued.
+      const drained = await drainAiChatInbox().catch(() => false);
+      if ((await runNextSync()) || drained) wait = 100;
     } catch {
       wait = 60000;
     } finally {

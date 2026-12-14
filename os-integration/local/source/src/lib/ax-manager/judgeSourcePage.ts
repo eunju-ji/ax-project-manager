@@ -2,6 +2,11 @@ import { createHash } from 'node:crypto';
 import { judgeTeam } from './autoJudgment';
 import type { Evidence } from './autoSources';
 import { JudgmentRejected } from './judgmentRejected';
+import { buildCards } from './workCards';
+
+// Work cards: two light-model workers shorten documents, then judgment reads one
+// project's plans, decisions and work together (ADR 2026-12-14). Off unless enabled.
+const workCards = () => process.env.AX_MANAGER_WORK_CARDS === 'on';
 
 // Provider cursors are JSON. The prefix distinguishes our progress marker from all
 // existing cursors, including a null cursor for the very first source page.
@@ -27,7 +32,14 @@ export async function judgeSourcePage(
 ) {
   if (!progress) {
     try {
-      const data = records.length ? await judgeTeam(dataset, records, team) : dataset;
+      const data = !records.length
+        ? dataset
+        : workCards()
+          ? await judgeTeam(dataset, (await buildCards(records)).records, team, false, {
+              order: 'role',
+              batchSize: 16,
+            })
+          : await judgeTeam(dataset, records, team);
       return { data, next, warning: '', outcome: '', madeProgress: true };
     } catch (error) {
       if (!(error instanceof JudgmentRejected)) throw error;

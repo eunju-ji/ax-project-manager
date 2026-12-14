@@ -11,6 +11,7 @@
 - 설정 문서: AGENTS.md·CLAUDE.md를 팀 고유 규칙만 남기고 줄였다.
 - 검증: ax-manager vitest 244 통과·25 실패(변경 전과 같은 인증·환경 의존 테스트 4개 파일), 타입 검사 144 파일 통과, 통합 도구 9/9, 브라우저 미리보기 local·production 통과, integration:verify 통과. 파일럿 원장(12/13)으로 주간 보고 계산이 원장 직접 집계와 일치(지난주 완료 0, 작업한 태스크 4).
 - Git: 로컬 브랜치 `feat/weekly-report-ledger`(기반 `chore/centralize-manager-development` 58648ea) 커밋 2591e0b·426734a. origin에 Push 완료(main 병합은 사용자). PR 비교: https://github.com/eunju-ji/ax-project-manager/compare/main...feat/weekly-report-ledger
+- 업무 카드 실험(설정 `AX_MANAGER_WORK_CARDS=on`, 기본 꺼짐): 카드 작업자 2개(gpt-6-luna)가 문서를 원문 인용 카드로 줄이고, 판별은 계획→회의→실행→메시지 순서·위치별로 16건씩 한다. 프로젝트는 이름이 아니라 목표·태스크·참여자로 대조(sameProject, 별칭 학습). 은주 계정 실데이터(공유 드라이브 AX_TF 70건 + AI 대화 30건, .cache/experiment) 비교: 지금 방식 19.7분·판별 호출 57·제외 47·프로젝트 3·태스크 7, 카드 방식 36.7분(카드 2.0분)·판별 호출 103·제외 9·프로젝트 6·태스크 26. 반영 범위는 넓어졌지만 묶음 거부 후 1건씩 재판별이 늘어 더 느렸다. 다음: 묶음 일부 실패 시 나머지 반영(원자적 거부 정책 변경, 사용자 결정 필요) 후 재측정.
 - 남은 일: 운영 원장으로 같은 비교, 마이그레이션 0158 실제 DB 적용 검증, 로그인한 OS에서 업로드·판별 종단 확인, 재판별 계획(백업 후 수집 시작일부터).
 
 ## 2026-12-14 공유 드라이브 범위 및 주간 판별 기준

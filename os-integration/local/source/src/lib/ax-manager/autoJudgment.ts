@@ -27,6 +27,7 @@ import {
 } from './judgmentOutcome';
 
 import { setProjectState } from './projectOps';
+import { roleRank } from './workCards';
 
 export { sourceGroup };
 
@@ -198,11 +199,8 @@ function modelContext(data: Snapshot, batch: Item[], team?: TeamIdentity) {
     candidateProjects: (data.autoProjectSignals ?? [])
       .slice(-80)
       .map((s) => ({ name: s.name, signal: s.type })),
-    projects: projects.map((p) => ({
-      id: p.project_id,
-      name: str(p.name).slice(0, 120),
-      aliases: p.aliases,
-    })),
+    // Profiles let judgment match a project by what it is, not by its exact name.
+    projects: projects.map((p) => projectProfile(data, p)),
     // Names only: connected person ids embed OS user ids and never leave the server.
     persons: [
       ...new Set(
@@ -281,6 +279,66 @@ function modelContext(data: Snapshot, batch: Item[], team?: TeamIdentity) {
 }
 
 const ENTITY_BUDGET = 16_000;
+
+export type JudgeOptions = { batchSize?: number; order?: 'role' };
+
+const GENERIC = new Set(
+  'ax 팀 프로젝트 업무 구축 개발 작업 정리 관리 운영 기획 검토 진행 2026 1차 2차 3차'.split(' '),
+);
+const profileTokens = (...values: unknown[]) =>
+  new Set(
+    values
+      .flatMap((v) => (Array.isArray(v) ? v : [v]))
+      .flatMap((v) => norm(v).match(/[\p{L}\d]+/gu) ?? [])
+      .filter((w) => w.length >= 2 && !GENERIC.has(w)),
+  );
+
+function projectTasks(data: Snapshot, projectId: unknown) {
+  return data.tasks.filter((t) => t.project_id === projectId && activeTask(data, t));
+}
+
+export function projectProfile(data: Snapshot, p: Row) {
+  const tasks = projectTasks(data, p.project_id);
+  const members = [
+    ...new Set(
+      tasks
+        .map((t) => data.persons.find((x) => x.person_id === t.assignee_id)?.display_name)
+        .filter(Boolean),
+    ),
+  ].slice(0, 5);
+  return {
+    id: p.project_id,
+    name: str(p.name).slice(0, 120),
+    aliases: p.aliases,
+    goal: str(p.purpose || p.goal).slice(0, 160) || undefined,
+    members: members.length ? members : undefined,
+    tasks: tasks.length ? tasks.slice(-6).map((t) => str(t.title).slice(0, 60)) : undefined,
+  };
+}
+
+// A proposed new project whose name is mostly made of words an existing project already
+// uses (name, aliases, goal, task titles) is that project under another name.
+export function sameProject(data: Snapshot, name: string): string | undefined {
+  const words = profileTokens(name);
+  if (words.size < 2) return undefined;
+  const scored = data.projects
+    .filter((p) => !p.merged_into && !data.excluded?.projects?.includes(str(p.project_id)))
+    .map((p) => {
+      const vocab = profileTokens(
+        p.name,
+        p.aliases,
+        p.purpose,
+        p.goal,
+        projectTasks(data, p.project_id).map((t) => t.title),
+      );
+      const shared = [...words].filter((w) => vocab.has(w)).length;
+      return { id: str(p.project_id), shared, score: shared / words.size };
+    })
+    .filter((c) => c.shared >= 2 && c.score >= 0.6)
+    .sort((a, b) => b.score - a.score || b.shared - a.shared);
+  if (!scored.length || (scored[1] && scored[1].score === scored[0].score)) return undefined;
+  return scored[0].id;
+}
 
 // A location (shared-drive folder, repository, chat space, AI workspace) that confirmed work
 // has tied to exactly one project. Shared locations give no hint.
@@ -590,6 +648,14 @@ class Merge {
     const basis = [...new Set(records.map((r) => r.key))];
     for (const r of records) this.link('task', target, r, basis, 1);
     return { outcome: 'linked' };
+  }
+
+  learnAlias(projectKey: string, name: string, basis: string[], confidence: number) {
+    const project = this.data.projects.find((p) => p.project_id === projectKey);
+    if (!project || norm(project.name) === norm(name)) return;
+    const aliases = Array.isArray(project.aliases) ? project.aliases.map(str) : [];
+    if (aliases.some((a) => norm(a) === norm(name))) return;
+    this.save('projects', projectKey, { aliases: [...aliases, name].slice(-20) }, basis, confidence);
   }
 
   // Confirmed work teaches which locations a project uses (projectHint reads them back).
@@ -1141,6 +1207,14 @@ class Merge {
       );
       if (matches.length > 1) return ask('attribution', undefined, undefined, p.name);
       projectKey = str(matches[0]?.project_id);
+      // Same goal under another name: attach to the existing project and remember the name.
+      if (!projectKey) {
+        const same = sameProject(this.data, p.name);
+        if (same) {
+          projectKey = same;
+          this.learnAlias(same, p.name, basis, confidence);
+        }
+      }
       if (!projectKey) {
         const previous = (this.data.autoProjectSignals ?? []).filter(
           (s) => norm(s.name) === norm(p.name) && !basis.includes(s.key),
@@ -1572,8 +1646,10 @@ export async function judgeTeam(
   records: Evidence[],
   team?: TeamIdentity,
   retryValidation = false,
+  options: JudgeOptions = {},
 ): Promise<object> {
   const data = structuredClone(dataset) as Snapshot;
+  const ranks = new Map(records.map((r) => [r.key, roleRank(r)]));
   for (const t of [
     'projects',
     'tasks',
@@ -1629,8 +1705,16 @@ export async function judgeTeam(
     if (!changed.length) mergeIdentity.recordFileActivity(r, receipt, blocked.targets);
   }
   if (!changed.length && data.history.length === beforeEnrichment) return dataset;
-  const items = [...changed].sort(
-    (a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key),
+  // Reading order (ADR 2026-12-14): plans and decisions before execution and messages, and
+  // records of one project together, so a batch sees one project's work at once.
+  const hintOf = (r: Item) => projectHint(data, r.location) ?? r.location ?? '~';
+  const items = [...changed].sort((a, b) =>
+    options.order === 'role'
+      ? (ranks.get(a.key) ?? 3) - (ranks.get(b.key) ?? 3) ||
+        hintOf(a).localeCompare(hintOf(b)) ||
+        a.date.localeCompare(b.date) ||
+        a.key.localeCompare(b.key)
+      : a.date.localeCompare(b.date) || a.key.localeCompare(b.key),
   );
   if (data.autoProjectSignals)
     data.autoProjectSignals = data.autoProjectSignals.filter(
@@ -1647,7 +1731,7 @@ export async function judgeTeam(
     model: process.env.AX_MANAGER_AI_MODEL || 'provider-default',
     rules_version: rulesVersion,
   });
-  const batchSize = retryValidation ? 2 : 8;
+  const batchSize = retryValidation ? 2 : options.batchSize ?? 8;
   for (let offset = 0; offset < items.length; offset += batchSize) {
     const batch = items.slice(offset, offset + batchSize),
       context = modelContext(data, batch, team);

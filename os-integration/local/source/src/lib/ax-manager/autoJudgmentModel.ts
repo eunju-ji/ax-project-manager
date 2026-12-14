@@ -104,18 +104,68 @@ export function requestJudgment(input: object): Promise<TeamDecision> {
   return requestModel('judgment', input, judgment);
 }
 
+const quote = z.string().trim().min(2).max(200);
+export const cardBatch = z
+  .object({
+    cards: z
+      .array(
+        z
+          .object({
+            ref,
+            kind: z.enum(['meeting', 'plan', 'proposal', 'report', 'code', 'message', 'ai_chat', 'document']),
+            skip: z.boolean().optional(),
+            goal: quote.optional(),
+            deliverable: quote.optional(),
+            actions: z.array(quote).max(8).optional(),
+            plans: z.array(quote).max(8).optional(),
+            decisions: z.array(quote).max(6).optional(),
+            completion: quote.optional(),
+            people: z.array(z.string().trim().min(1).max(60)).max(8).optional(),
+          })
+          .passthrough(),
+      )
+      .max(40),
+  })
+  .passthrough();
+export type CardBatch = z.infer<typeof cardBatch>;
+
+// Cards use a lighter model of the same provider (ADR 2026-12-14 work cards).
+export function cardModel() {
+  return (
+    process.env.AX_MANAGER_CARD_MODEL?.trim() ||
+    (['codex', 'codex-worker'].includes(process.env.AX_MANAGER_AI_PROVIDER || '')
+      ? 'gpt-6-luna'
+      : undefined)
+  );
+}
+export function requestCards(input: object): Promise<CardBatch> {
+  return requestModel('card', input, cardBatch, cardModel());
+}
+
+// Per-kind call counters for measuring the pipeline. Never holds content.
+export const modelStats: Record<string, { calls: number; ms: number; inChars: number; outChars: number }> = {};
+function countCall(kind: string, started: number, input: string, output: string) {
+  const s = (modelStats[kind] ??= { calls: 0, ms: 0, inChars: 0, outChars: 0 });
+  s.calls++;
+  s.ms += Date.now() - started;
+  s.inChars += input.length;
+  s.outChars += output.length;
+}
+
 // Every model task goes through the configured provider. The worker receives only the
 // task kind and runs the matching prompt it bundles.
 export async function requestModel<T>(
   kind: ModelTask,
   input: object,
   schema: z.ZodType<T>,
+  modelOverride?: string,
 ): Promise<T> {
   const rules = promptFor(kind);
   if (rules === null) throw unavailable('AX 관리장의 AI 작업 종류를 확인하세요.');
   const provider = process.env.AX_MANAGER_AI_PROVIDER || 'ollama';
-  const model = process.env.AX_MANAGER_AI_MODEL?.trim();
+  const model = modelOverride || process.env.AX_MANAGER_AI_MODEL?.trim();
   const userContent = JSON.stringify(input);
+  const started = Date.now();
   if (userContent.length > 160_000)
     throw unavailable('한 번에 판별할 수 있는 팀 자료의 크기를 넘었습니다.', 422);
   let raw: string;
@@ -177,6 +227,7 @@ export async function requestModel<T>(
       throw unavailable('선택한 OS AI 공급자의 응답을 받지 못했습니다.');
     }
   }
+  countCall(kind, started, userContent, raw);
   try {
     if (raw.length > 128_000) throw new Error();
     return schema.parse(

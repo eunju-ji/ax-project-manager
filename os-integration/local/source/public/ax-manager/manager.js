@@ -125,7 +125,9 @@ async function sendCorrection(entity, op, id, fields) {
         ? correctionData.worklogs
         : entity === 'project'
           ? anyProject()
-          : correctionData.reviews;
+          : entity === 'person'
+            ? correctionData.persons
+            : correctionData.reviews;
   try {
     const response = await fetch(workUrl, {
       method: 'POST',
@@ -1426,7 +1428,40 @@ function adminView() {
   return `<section class="admin-view" aria-labelledby="admin-heading"><div class="admin-top"><button class="admin-back" data-action="admin-close">${icon('back', 14)} 돌아가기</button><h2 id="admin-heading" tabindex="-1">프로젝트 관리</h2><span class="demo-mark" role="status">${esc(saveStatus)}</span></div><form class="admin-add" id="admin-add"><strong>본부 프로젝트 추가</strong><input name="name" maxlength="120" placeholder="이름" aria-label="새 본부 프로젝트 이름" required><input name="goal" maxlength="200" placeholder="목표" aria-label="새 본부 프로젝트 목표"><button type="submit">추가</button></form>${KINDS.map(([kind, label]) => {
     const list = all.filter((p) => projectKind(p) === kind);
     return `<section class="admin-group" data-kind="${kind}"><h3>${label} <span>${list.length}</span></h3>${list.length ? `<ul>${list.map(row).join('')}</ul>` : '<p class="kind-empty">없음</p>'}</section>`;
-  }).join('')}</section>`;
+  }).join('')}${adminPeople()}</section>`;
+}
+// People: rename in place, merge one record into another. Each change is one 'person' correction.
+function adminPeople() {
+  const people = correctionData.persons || [],
+    row = (p) =>
+      `<li class="admin-person" data-person="${esc(p.id)}">${
+        p.connected
+          ? `<span class="admin-person-name">${esc(p.name)}</span>`
+          : `<input data-admin-person="${esc(p.id)}" value="${esc(p.name)}" maxlength="80" aria-label="${esc(p.name)} 이름">`
+      }<span class="admin-person-aliases">${esc((p.aliases || []).join(', '))}</span><span class="admin-person-count">태스크 ${p.tasks || 0} · 작업 ${p.worklogs || 0}</span><select data-admin-person-merge="${esc(p.id)}" aria-label="${esc(p.name)} 합치기"><option value="">합치기</option>${people
+        .filter((x) => x.id !== p.id)
+        .map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`)
+        .join('')}</select></li>`;
+  return `<section class="admin-group admin-people" data-kind="people"><h3>사람 <span>${people.length}</span></h3>${people.length ? `<ul>${people.map(row).join('')}</ul>` : '<p class="kind-empty">없음</p>'}</section>`;
+}
+async function savePersonName(input) {
+  const value = input.value.trim();
+  if (!value || value === (input.defaultValue ?? '').trim()) {
+    input.value = input.defaultValue;
+    return;
+  }
+  await sendCorrection('person', 'update', input.dataset.adminPerson, { name: value });
+}
+async function mergePerson(select) {
+  const people = correctionData.persons || [],
+    from = people.find((p) => p.id === select.dataset.adminPersonMerge),
+    into = people.find((p) => p.id === select.value);
+  if (!from || !into) return;
+  if (!window.confirm(`${from.name} → ${into.name}`)) {
+    select.value = '';
+    return;
+  }
+  await sendCorrection('person', 'merge', from.id, { into: into.id });
 }
 async function saveProjectField(input) {
   const field = input.dataset.adminField,
@@ -2685,6 +2720,14 @@ function init() {
     }
     if (e.dataset?.adminMerge && e.value) {
       void mergeProject(e);
+      return;
+    }
+    if (e.dataset?.adminPerson) {
+      void savePersonName(e);
+      return;
+    }
+    if (e.dataset?.adminPersonMerge && e.value) {
+      void mergePerson(e);
       return;
     }
     if (e.dataset?.inline && e.dataset.task) {

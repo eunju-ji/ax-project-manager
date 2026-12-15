@@ -1,3 +1,4 @@
+import { connectedPersonId } from './personNames';
 import { createHash, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { withUserScope, type UserScopedTx } from '@/lib/db/withUserScope';
@@ -33,7 +34,7 @@ function worklogReviewIds(dataset: object, visible: Set<string>) {
 const { makeView } = require('./upstream/server/core/view.cjs') as {
   makeView: (dataset: object) => Record<string, unknown> & {
     projects: Array<{ id: string; name: string; tasks: Array<{ id: string; title: string; subtasks: {id:string}[] }> }>;
-    correctionData: { tasks: Array<{ id: string; version: number }> };
+    correctionData: { persons: Array<{id:string; aliases?:string[]}>; tasks: Array<{ id: string; version: number }> };
   };
 };
 const { fillPlansFromWork } = require('./upstream/server/core/correction.cjs') as {
@@ -109,20 +110,22 @@ export async function workspaceData(
   if (!row) throw Object.assign(new Error('workspace_not_found'), { status: 404 });
   if (row.isExample) return row;
   const raw = row.dataset as { projects?: { display_owner?: string }[]; persons?: {person_id: string; display_name: string}[] };
-  const connected = row.members.map((m) => ({
+  const connected = row.members.filter(m => connectedPersonId(raw.persons ?? [], m.id) === 'person-os-' + m.id).map((m) => ({
     person_id: 'person-os-' + m.id,
     display_name: m.name,
   }));
   const workspacePersons = row.members.map((m) => ({
     user_id: m.id,
-    person_id: 'person-os-' + m.id,
+    person_id: connectedPersonId(raw.persons ?? [], m.id),
   }));
   // A ledger snapshot may contain imported people or an unverified project label.
   // Keep the original task/worklog references so reconnecting restores verified credit.
   const dataset = {
     ...raw,
     ...(raw.projects && { projects: raw.projects.map(({ display_owner: _label, ...p }) => p) }),
-    persons: [...new Map([...(raw.persons ?? []), ...connected].map(p => [p.person_id, p])).values()],
+    // The profile name wins; a stored record keeps its aliases, version and merge.
+    persons: [...[...(raw.persons ?? []), ...connected].reduce((all, p) =>
+      all.set(p.person_id, { ...all.get(p.person_id), ...p }), new Map<string, object>()).values()],
     workspacePersons,
   };
   const rosterVersion = createHash('sha256').update(JSON.stringify(row.members)).digest('hex');
@@ -172,6 +175,9 @@ export function getWorkView(userId: string, workspaceId: string, etag?: string |
       (r) => r.kind !== 'classification',
     );
     const view = makeView({ ...dataset, reviews });
+    if (role !== 'admin') {
+      view.correctionData.persons = view.correctionData.persons.map(({aliases: _aliases, ...person}) => person);
+    }
     const classifications = classificationReviews(dataset);
     const visibleReviews = new Set([
       ...classifications.map(r => r.id),
@@ -179,7 +185,7 @@ export function getWorkView(userId: string, workspaceId: string, etag?: string |
     ]);
     return {
       ...view,
-      connectedPersonIds: members.map(m => 'person-os-' + m.id),
+      connectedPersonIds: [...new Set(members.map(m => connectedPersonId((dataset as {persons?: Record<string, unknown>[]}).persons ?? [], m.id)))],
       // Only a member with a connected work account may answer the review box (design 8).
       viewerConnected: members.some(m => m.id === userId),
       classificationReviews: [...classifications, ...missingWorkReviews(dataset, view)],

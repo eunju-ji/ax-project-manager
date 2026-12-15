@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Evidence } from '../autoSources';
-import { judgeTeam, sourceGroup } from '../autoJudgment';
+import { judgeTeam, sourceGroup, unsettledKeys } from '../autoJudgment';
 import { classificationReviews, resolveClassification } from '../autoJudgmentReview';
 import type { TeamDecision, TaskDecision } from '../autoJudgmentModel';
 import { judgment } from '../autoJudgmentModel';
@@ -651,7 +651,7 @@ describe('team evidence judgment', () => {
     const result = await judgeTeam(prior, [evidence]);
     expect(makeView(result).projects[0].tasks).toHaveLength(1);
     expect(result).toMatchObject({
-      autoEvidence: [{ outcome: 'linked', rulesVersion: 'ax-team-v9' }],
+      autoEvidence: [{ outcome: 'linked', rulesVersion: 'ax-team-v10' }],
     });
     expect(await judgeTeam(result, [evidence])).toBe(result);
   });
@@ -811,7 +811,7 @@ describe('team evidence judgment', () => {
     });
   });
 
-  it('rejects ungrounded dates, invented refs, missing decisions and echoed raw content atomically', async () => {
+  it('applies nothing for ungrounded dates, invented refs, missing decisions or echoed raw content, rechecks once and leaves the record unsettled', async () => {
     const untouched = snap();
     for (const value of [
       response([{ ...action, proofs: [{ ref: 17, quote: 'missing' }] }]),
@@ -824,10 +824,50 @@ describe('team evidence judgment', () => {
       response([{ ...action, summary: evidence.text }]),
       response([]),
     ]) {
+      send.mockReset();
       reply(value);
-      await expect(judgeTeam(untouched, [evidence])).rejects.toMatchObject({ status: 502 });
+      reply(value);
+      const out = (await judgeTeam(untouched, [evidence])) as { tasks: unknown[]; autoEvidence?: { key: string }[] };
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(out.tasks).toHaveLength(0);
+      expect((out.autoEvidence ?? []).some((r) => r.key === evidence.key)).toBe(false);
+      expect(unsettledKeys(out)).toEqual([evidence.key]);
       expect(untouched.tasks).toHaveLength(0);
+      // A caller checking one record still gets a rejection.
+      reply(value);
+      await expect(judgeTeam(untouched, [evidence], undefined, true)).rejects.toMatchObject({ status: 502 });
     }
+  });
+
+  it('applies the valid records of a batch and rechecks only the failed one alone', async () => {
+    const other = { ...evidence, key: 'drive:456', title: '두 번째 자료', text: '민수가 공지 번역본을 작성했다.' };
+    send.mockReset();
+    reply({
+      tasks: [
+        { ...action, proofs: [proof] },
+        { ...action, title: '공지 번역', proofs: [{ ref: 1, quote: '없는 문장' }], work: [], plan: undefined },
+      ],
+      ignored: [],
+    });
+    reply({ tasks: [], ignored: [{ ref: 0, reason: 'notice' }] });
+    const out = (await judgeTeam(snap(), [evidence, other])) as {
+      tasks: { title: string }[];
+      autoEvidence: { key: string; outcome: string }[];
+    };
+    expect(out.tasks.map((t) => t.title)).toEqual(['팀 공지 게시']);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(send.mock.calls[1][1].body).messages.at(-1).content).toContain('두 번째 자료');
+    expect(out.autoEvidence.find((r) => r.key === other.key)).toMatchObject({ outcome: 'ignored' });
+    expect(unsettledKeys(out)).toEqual([]);
+  });
+
+  it('retains applied siblings when feedback returns invalid JSON', async () => {
+    const other = { ...evidence, key: 'drive:456' };
+    reply({tasks:[action], ignored:[]});
+    send.mockResolvedValueOnce(Response.json({done:true,message:{content:'invalid'}}));
+    const out = await judgeTeam(snap(), [evidence, other]);
+    expect(out).toMatchObject({autoEvidence:[{key:evidence.key, outcome:'linked'}]});
+    expect(unsettledKeys(out)).toEqual([other.key]);
   });
 
   it('keeps Chat message text and proof quotes out of the stored ledger and its history', async () => {
@@ -839,8 +879,12 @@ describe('team evidence judgment', () => {
       title: '동료가 남긴 비공개 첫 문장',
     };
     chat.text = chat.title + ' ' + evidence.text;
-    reply(response([{ ...action, summary: '메시지에서 ' + chat.title + ' 확인' }]));
-    await expect(judgeTeam(snap(), [chat])).rejects.toMatchObject({ status: 502 });
+    const leak = response([{ ...action, summary: '메시지에서 ' + chat.title + ' 확인' }]);
+    reply(leak);
+    reply(leak);
+    const refused = await judgeTeam(snap(), [chat]);
+    expect(JSON.stringify(refused)).not.toContain(chat.title);
+    expect(unsettledKeys(refused)).toEqual([chat.key]);
     reply(response([action]));
     const saved = await judgeTeam(snap(), [chat]);
     expect(saved).toMatchObject({ sources: [{ title: 'Google Chat', uri: chat.url }] });
@@ -964,7 +1008,9 @@ describe('v6 judgment apply', () => {
 
   it('no silent hold', async () => {
     reply({ tasks: [], ignored: [] });
-    await expect(judgeTeam(snap(), [evidence])).rejects.toMatchObject({ status: 502 });
+    reply({ tasks: [], ignored: [] });
+    // An unclassified record is never dropped silently: it stays unsettled for a record-by-record recheck.
+    expect(unsettledKeys(await judgeTeam(snap(), [evidence]))).toEqual([evidence.key]);
     // A code-level rejection of a model task becomes an explicit question, never a bare hold.
     reply(response([{ ...action, confidence: 0.5 }]));
     const weak = (await judgeTeam(snap(), [evidence])) as unknown as Ledger;
@@ -986,7 +1032,7 @@ describe('v6 judgment apply', () => {
     });
     const asked = (await judgeTeam(snap(), [evidence])) as unknown as Ledger;
     const receipt = asked.autoEvidence[0];
-    expect(receipt).toMatchObject({ outcome: 'question', rulesVersion: 'ax-team-v9' });
+    expect(receipt).toMatchObject({ outcome: 'question', rulesVersion: 'ax-team-v10' });
     const review = asked.reviews.find((r) => r.review_id === receipt.reviewId);
     expect(review).toMatchObject({
       kind: 'classification',
@@ -1078,7 +1124,7 @@ describe('v6 judgment apply', () => {
     ])) as unknown as Ledger;
     expect(reused.persons).toHaveLength(2);
     expect(reused.tasks[0].assignee_id).toBe(known.person_id);
-    // Namesakes told apart by email stay apart; an email-less mention is not forced onto either.
+    // No namesakes (decision 2026-12-15): an email-less mention of the name is that person even when emails differ.
     reply(response([planned]));
     const separate = (await judgeTeam(
       {
@@ -1090,8 +1136,8 @@ describe('v6 judgment apply', () => {
       },
       [meeting],
     )) as unknown as Ledger;
-    expect(separate.persons).toHaveLength(3);
-    expect([known.person_id, twin.person_id]).not.toContain(separate.tasks[0].assignee_id);
+    expect(separate.persons).toHaveLength(2);
+    expect(separate.tasks[0].assignee_id).toBe(known.person_id);
   });
 
   it('explicit assignee wins over the meeting note creator', async () => {
@@ -1173,6 +1219,7 @@ describe('v6 judgment apply', () => {
     };
     reply(response([action]));
     const data = (await judgeTeam(pending, [evidence])) as unknown as Ledger;
+    expect(unsettledKeys(data)).toEqual([evidence.key]);
     expect(data.autoEvidence ?? []).toHaveLength(0);
     expect(data.reviews).toHaveLength(0);
     expect(data.tasks).toHaveLength(1);

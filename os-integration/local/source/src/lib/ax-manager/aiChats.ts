@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { db } from '@/lib/db/client';
 import { withUserScope } from '@/lib/db/withUserScope';
 import type { Evidence } from './autoSources';
-import { judgeSourcePage } from './judgeSourcePage';
+import { judgeSourcePage, recordId, sourceProgress } from './judgeSourcePage';
 import { secret } from './judgmentChecks';
 import { workerOnline } from './judgmentRelay';
 import { historyStart } from './historyWindow';
@@ -205,18 +205,11 @@ export async function drainAiChatInbox(): Promise<boolean> {
       description: initial.description,
       historyStart: initial.earliest,
     };
-    let result = await judgeSourcePage(initial.dataset, records, team, null, null, null);
-    let done = initial.rows.map((row) => row.id);
-    if (result.next !== null) {
-      // The batch was rejected as a whole. Check one record; it is settled either way.
-      result = await judgeSourcePage(initial.dataset, records.slice(0, 1), team, null, null, {
-        source: null,
-        checked: [],
-      });
-      const first = initial.rows.find((row) => row.record.key === records[0]?.key);
-      done = first ? [first.id] : done.slice(0, 1);
-      if (result.warning) console.warn('[ax-manager] AI 대화 자료 재검증 보류');
-    }
+    const result = await judgeSourcePage(initial.dataset, records, team, null, null, null);
+    const progress = sourceProgress(result.next);
+    const checked = new Set(progress?.checked);
+    const pending = new Set(records.filter(r => progress && !checked.has(recordId(r))).map(recordId));
+    const done = initial.rows.filter(row => !pending.has(recordId(row.record))).map(row => row.id);
     await withUserScope(user, async (tx) => {
       const current = await workspaceData(tx, user, workspace, true);
       // An expired lease may have passed to another worker. Only the holder writes.
@@ -229,10 +222,10 @@ export async function drainAiChatInbox(): Promise<boolean> {
       if (!isDeepStrictEqual(result.data, initial.dataset))
         await tx.execute(sql`UPDATE ax_manager_workspaces SET dataset=${JSON.stringify(result.data)}::jsonb,
           updated_at=clock_timestamp() WHERE workspace_id=${workspace}`);
-      await tx.execute(sql`DELETE FROM ax_manager_ai_chat_inbox WHERE user_id=${user}
+      if (done.length) await tx.execute(sql`DELETE FROM ax_manager_ai_chat_inbox WHERE user_id=${user}
         AND id IN (SELECT jsonb_array_elements_text(${JSON.stringify(done)}::jsonb)::uuid)`);
-      // Rows of this lease that were not settled become due again right away.
-      await tx.execute(sql`UPDATE ax_manager_ai_chat_inbox SET ready_at=now() WHERE user_id=${user}
+      // Delay unsettled items to avoid a tight retry loop on a rejected record.
+      await tx.execute(sql`UPDATE ax_manager_ai_chat_inbox SET ready_at=now()+interval '60 seconds' WHERE user_id=${user}
         AND ready_at::text=${lease} AND id IN (SELECT jsonb_array_elements_text(${ids}::jsonb)::uuid)`);
     });
   } catch (error) {

@@ -31,7 +31,7 @@ vi.mock('@/lib/db/withUserScope', () => ({
 vi.mock('../work', () => ({ workspaceData: mocks.workspace }));
 vi.mock('@/lib/ax-manager/syncWake', () => ({ wakeManagerSync: mocks.wake }));
 vi.mock('@/lib/db/client', () => ({ db: { execute: mocks.claim } }));
-vi.mock('../judgeSourcePage', () => ({ judgeSourcePage: mocks.judge }));
+vi.mock('../judgeSourcePage', async (original) => ({ ...await original<object>(), judgeSourcePage: mocks.judge }));
 vi.mock('@/lib/ax-manager/aiChats', async () => await import('../aiChats'));
 
 const { collect, summarize, redact, parseArgs } = collector as {
@@ -336,6 +336,28 @@ describe('AI chat inbox drain', () => {
     const statements = mocks.execute.mock.calls.map(sqlText);
     expect(statements.some((s) => s.includes('UPDATE ax_manager_workspaces SET dataset'))).toBe(true);
     expect(statements.some((s) => s.includes('DELETE FROM ax_manager_ai_chat_inbox'))).toBe(true);
+  });
+
+  it('persists successful judgments and retains only the rejected inbox row', async () => {
+    const { recordId } = await import('../judgeSourcePage');
+    const first = aiChatEvidence(sample)!;
+    const second = { ...first, key: first.key + '-two' };
+    const base = mocks.execute.getMockImplementation()!;
+    mocks.claim.mockResolvedValue(['r1', 'r2'].map(id => ({id, user_id: 'u1', workspace_id: 'w1', lease: 'lease'})));
+    mocks.execute.mockImplementation(async query => {
+      const q = JSON.stringify(query);
+      if (q.includes('SELECT id, record')) return [{id:'r1',record:first},{id:'r2',record:second}];
+      if (q.includes('FOR UPDATE')) return [{id:'r1'},{id:'r2'}];
+      return base(query);
+    });
+    mocks.judge.mockResolvedValue({data:{tasks:['accepted']}, next:'ax-recheck:' + JSON.stringify({source:null,checked:[recordId(second)]})});
+    await drainAiChatInbox();
+    const statements = mocks.execute.mock.calls.map(sqlText);
+    const deletion = statements.find(q => q.includes('DELETE FROM ax_manager_ai_chat_inbox'));
+    expect(mocks.judge).toHaveBeenCalledTimes(1);
+    expect(statements.find(q => q.includes('UPDATE ax_manager_workspaces'))).toContain('accepted');
+    expect(deletion).toContain('r2');
+    expect(deletion).not.toContain('r1');
   });
 
   it('keeps rows for retry when the team dataset changed meanwhile', async () => {

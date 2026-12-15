@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { judgeTeam } from './autoJudgment';
+import { judgeTeam, unsettledKeys } from './autoJudgment';
 import type { Evidence } from './autoSources';
 import { JudgmentRejected } from './judgmentRejected';
 import { buildCards } from './workCards';
@@ -16,7 +16,7 @@ export function sourceProgress(cursor: string | null): Progress | null {
   return cursor?.startsWith(prefix) ? JSON.parse(cursor.slice(prefix.length)) : null;
 }
 
-function recordId(record: Evidence) {
+export function recordId(record: Evidence) {
   return createHash('sha256')
     .update(JSON.stringify([record.key, record.revision]))
     .digest('hex');
@@ -40,6 +40,16 @@ export async function judgeSourcePage(
               batchSize: 16,
             })
           : await judgeTeam(dataset, records, team);
+      // Valid records are applied. Records whose answer kept failing are rechecked one by one.
+      const left = new Set(unsettledKeys(data));
+      if (left.size)
+        return {
+          data,
+          next: prefix + JSON.stringify({ source, checked: records.filter((r) => !left.has(r.key)).map(recordId) }),
+          warning: '',
+          outcome: '자료별 재검증 중',
+          madeProgress: true,
+        };
       return { data, next, warning: '', outcome: '', madeProgress: true };
     } catch (error) {
       if (!(error instanceof JudgmentRejected)) throw error;

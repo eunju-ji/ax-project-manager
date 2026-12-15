@@ -1,3 +1,4 @@
+import { connectedPersonId } from './personNames';
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { withUserScope, type UserScopedTx } from '@/lib/db/withUserScope';
@@ -56,9 +57,11 @@ function resolveProject(data: Dataset, name: string) {
 
 function resolveAssignee(data: Dataset, task: ImportedTask, actor: Actor) {
   if (!task.assigneeIsActor) return 'unknown';
-  const identifier = 'person-os-' + actor.id;
+  const identifier = connectedPersonId(data.persons, actor.id);
   const person = data.persons.find((p) => p.person_id === identifier);
-  if (person) person.display_name = actor.name;
+  if (person) {
+    if (identifier === 'person-os-' + actor.id) person.display_name = actor.name;
+  }
   else data.persons.push({ person_id: identifier, display_name: actor.name });
   const mappings = (data.workspacePersons ??= []);
   const mapped = mappings.find((p) => p.user_id === actor.id);

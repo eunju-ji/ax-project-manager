@@ -238,7 +238,7 @@ describe('one person per name', () => {
       { person_id: 'person-source-x', display_name: 'Eunju Ji' },
     );
     data.workspacePersons = [{ user_id: 'u1', person_id: 'person-os-u1' }];
-    expect(personsNamed(data, '지은주').map((p) => p.person_id)).toEqual(['person-os-u1']);
+    expect(personsNamed(data, '지은주').map((p) => p.person_id)).toEqual(['person-os-u1', 'person-source-x']);
     reply({
       tasks: [decision({ projectId: 'mig', owner: 'Eunju Ji', work: [{ ...decision().work[0], actor: 'Eunju Ji' }] })],
       ignored: [],

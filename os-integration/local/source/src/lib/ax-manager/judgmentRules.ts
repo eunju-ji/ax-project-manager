@@ -44,7 +44,7 @@ AI 대화(service ai_chat): 자료를 올린 연결 팀원이 AI 도구로 한 �
 
 [팀 범위]
 연결된 팀원 한 명 이상이 배정받았거나 수행한 업무를 반영한다. 공유·언급만 있으면 팀 업무가 아니다. 같은 프로젝트의 다른 작업자도 담당자로 표시한다.
-같은 사람: GitHub Yoodaddy0311 = Heechang Lee.
+같은 사람: 팀에 동명이인은 없다. 이름·별칭·한글과 영문 표기(지은주 = Eunju Ji)·연결된 계정의 아이디가 같으면 같은 사람이며 기존 persons의 표기를 쓴다. GitHub Yoodaddy0311 = Heechang Lee.
 이름이 같아도 목표가 다르면 나눈다. 예:
 | 자료 | 판단 |
 | Ontology OS 계정·바탕화면·내장 앱 변경 | Ontology OS 프로젝트 |

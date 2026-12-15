@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Evidence } from './autoSources';
+import { JudgmentRejected } from './judgmentRejected';
+import { sameName } from './personNames';
 import { requestJudgment, type Proof, type TaskDecision } from './autoJudgmentModel';
 import type { ExclusionReason, QuestionKind } from './ledgerTypes';
 import {
@@ -46,7 +48,7 @@ export type Snapshot = Record<
 };
 const id = (prefix: string, ...parts: string[]) =>
   prefix + '-auto-' + digest(JSON.stringify(parts));
-const rulesVersion = 'ax-team-v9';
+const rulesVersion = 'ax-team-v10';
 const { fillPlansFromWork } = require('./upstream/server/core/correction.cjs') as {
   fillPlansFromWork: <T extends object>(data: T, now: string) => T;
 };
@@ -93,14 +95,14 @@ function sourceFor(data: Snapshot, r: Item) {
 }
 
 const personName = (v: unknown) => str(v).normalize('NFKC').trim().toLowerCase();
-// People known by a display name or one of their aliases (another script, account name).
+// People known by a display name or one of their aliases (another script, a romanized
+// spelling, an account login). The team has no namesakes, so a matching name is that person.
 export function personsNamed(data: Snapshot, name: string) {
-  const wanted = personName(name);
   return data.persons.filter(
     (p) =>
       !p.merged_into &&
-      (personName(p.display_name) === wanted ||
-        (Array.isArray(p.aliases) && p.aliases.some((a) => personName(a) === wanted))),
+      (sameName(p.display_name, name) ||
+        (Array.isArray(p.aliases) && p.aliases.some((a) => sameName(a, name)))),
   );
 }
 
@@ -830,30 +832,38 @@ class Merge {
   ) {
     const emailDigest = email ? digest(email.trim().toLowerCase()) : undefined;
     if (!this.data.persons.some((p) => p.person_id === key)) {
-      // Without an email the name is the identity: the connected member first, then the
-      // first person already known by that name or alias. Emails keep namesakes apart.
+      // The same email, else the same name or alias is the same person (no namesakes):
+      // the connected member first, then the first person already known by that name.
       const named = personsNamed(this.data, name);
       const connected = new Set<unknown>((this.data.workspacePersons ?? []).map((m) => m.person_id));
-      const target = emailDigest
-        ? this.data.persons.find((p) => p.email_digest === emailDigest)
-        : (named.find((p) => connected.has(p.person_id)) ??
-          (named.filter((p) => !p.email_digest).length === named.length ? named[0] : undefined));
+      const target =
+        (emailDigest ? this.data.persons.find((p) => !p.merged_into && p.email_digest === emailDigest) : undefined) ??
+        named.find((p) => connected.has(p.person_id)) ??
+        named[0];
       if (target) {
         const merged = str(target.person_id);
         return this.data.excluded?.persons?.includes(merged) ? undefined : merged;
       }
     }
+    // A person merged into another resolves to the survivor.
+    let survivor = key;
+    for (let hop = 0; hop < 8; hop++) {
+      const next = this.data.persons.find((p) => p.person_id === survivor)?.merged_into;
+      if (!next) break;
+      survivor = str(next);
+    }
+    if (survivor !== key) return this.data.excluded?.persons?.includes(survivor) ? undefined : survivor;
     this.save('persons', key, { display_name: name, email_digest: emailDigest }, basis, confidence);
     return key;
   }
 
-  // Email-less persons made from the member's name before the member was known are the
+  // Persons made from the member's name or alias before the member was known are the
   // member: their work moves over so one person shows up once.
   absorbNamesakes(key: string, names: string[], basis: string[], confidence: number) {
     const from = new Set<unknown>(
       names
         .flatMap((n) => personsNamed(this.data, n))
-        .filter((p) => p.person_id !== key && !p.email_digest && !str(p.person_id).startsWith('person-os-'))
+        .filter((p) => p.person_id !== key && !str(p.person_id).startsWith('person-os-'))
         .map((p) => p.person_id),
     );
     if (!from.size) return;
@@ -1691,6 +1701,8 @@ class Merge {
 
 type RefOutcome = {
   applied: boolean;
+  // The model's answer for this record failed validation; it is judged again on its own.
+  failed?: boolean;
   reviewId?: string;
   reason?: ExclusionReason;
   retry?: boolean;
@@ -1709,22 +1721,37 @@ function applyDecision(
     ...decision.tasks.flatMap((t) => t.proofs.map((p) => p.ref)),
     ...(decision.questions ?? []).flatMap((q) => q.proofs.map((p) => p.ref)),
   ]);
-  if (
-    decision.ignored.some((i) => !batch[i.ref] || declared.has(i.ref)) ||
-    [...declared].some((ref) => !batch[ref])
-  )
-    throw invalid();
   const outcomes: RefOutcome[] = batch.map(() => ({ applied: false }));
-  for (const i of decision.ignored) outcomes[i.ref].reason ??= i.reason;
+  // One wrong item fails only the records it names. Everything else in the batch applies.
+  const fail = (refs: number[]) => refs.forEach((ref) => outcomes[ref] && (outcomes[ref].failed = true));
+  const isolated = <T>(refs: number[], step: () => T): T | undefined => {
+    const saved = structuredClone(merge.data);
+    try {
+      return step();
+    } catch (error) {
+      if (!(error instanceof JudgmentRejected)) throw error;
+      for (const key of Object.keys(merge.data)) if (!(key in saved)) delete (merge.data as Row)[key];
+      Object.assign(merge.data, saved);
+      fail(refs);
+      return undefined;
+    }
+  };
+  for (const i of decision.ignored)
+    if (batch[i.ref] && !declared.has(i.ref)) outcomes[i.ref].reason ??= i.reason;
   for (const [ref] of batch.entries())
-    if (!declared.has(ref) && !outcomes[ref].reason) throw invalid('자료 분류 누락');
+    if (!declared.has(ref) && !outcomes[ref].reason) fail([ref]);
   for (const question of decision.questions ?? []) {
-    const referenced = question.proofs.map((p) => checkProof(p, batch));
+    const refs = question.proofs.map((p) => p.ref);
     if (
+      refs.some((ref) => !batch[ref]) ||
       (question.taskId && !context.tasks.some((t) => t.id === question.taskId)) ||
       (question.projectId && !context.projects.some((p) => p.id === question.projectId))
-    )
-      throw invalid();
+    ) {
+      fail(refs);
+      continue;
+    }
+    const asked = isolated(refs, () => {
+    const referenced = question.proofs.map((p) => checkProof(p, batch));
     const reviewId = merge.review(
       question.title,
       question.summary,
@@ -1736,7 +1763,10 @@ function applyDecision(
       { kind: question.kind, choices: question.choices },
     );
     // An answered question settles new records by its answer instead of waiting again.
-    const settled = merge.answered(reviewId, referenced);
+    return { reviewId, settled: merge.answered(reviewId, referenced) };
+    });
+    if (!asked) continue;
+    const { reviewId, settled } = asked;
     for (const p of question.proofs) {
       const o = outcomes[p.ref];
       if (!settled) o.reviewId ??= reviewId;
@@ -1744,11 +1774,12 @@ function applyDecision(
       else if (settled.outcome === 'ignored') o.reason ??= settled.reason;
     }
   }
-  for (const candidate of decision.candidates ?? []) {
-    checkOutput(candidate.name, batch);
-    for (const signal of candidate.signals) checkProof(signal, batch);
-    merge.remember(candidate.name, candidate.signals);
-  }
+  for (const candidate of decision.candidates ?? [])
+    isolated([], () => {
+      checkOutput(candidate.name, batch);
+      for (const signal of candidate.signals) checkProof(signal, batch);
+      merge.remember(candidate.name, candidate.signals);
+    });
   for (const task of decision.tasks) {
     // A single unambiguous task for an exact duplicate report stays attached even
     // if the model paraphrases its title. Distinct deliverables still get separate tasks.
@@ -1764,11 +1795,15 @@ function applyDecision(
             (t) => t.id === matched[0][0] && (!task.projectId || t.project === task.projectId),
           )
         : undefined;
-    const result = merge.apply(
-      reuse ? { ...task, taskId: str(reuse.id) } : task,
-      context,
-      blocked.targets,
+    const refs = task.proofs.map((p) => p.ref);
+    if (refs.some((ref) => !batch[ref])) {
+      fail(refs.filter((ref) => batch[ref]));
+      continue;
+    }
+    const result = isolated(refs, () =>
+      merge.apply(reuse ? { ...task, taskId: str(reuse.id) } : task, context, blocked.targets),
     );
+    if (!result) continue;
     for (const p of task.proofs) {
       const o = outcomes[p.ref];
       if (result.outcome === 'linked') o.applied = true;
@@ -1777,8 +1812,14 @@ function applyDecision(
       else o.reason ??= result.reason;
     }
   }
+  // A record another item applied, asked or excluded is settled even if one of its items failed.
+  for (const o of outcomes) if (o.failed && (o.applied || o.reviewId || o.reason)) o.failed = false;
   return outcomes;
 }
+
+// Records whose answer still failed after a recheck. The caller retries them record by record.
+const unsettledByResult = new WeakMap<object, string[]>();
+export const unsettledKeys = (result: object) => unsettledByResult.get(result) ?? [];
 
 /** Run against one authorized team's snapshot. Return one new snapshot only after every batch validates. */
 export async function judgeTeam(
@@ -1872,11 +1913,16 @@ export async function judgeTeam(
     rules_version: rulesVersion,
   });
   const batchSize = retryValidation ? 2 : options.batchSize ?? 8;
-  for (let offset = 0; offset < items.length; offset += batchSize) {
-    const batch = items.slice(offset, offset + batchSize),
+  // Records whose answer failed validation are judged again one at a time with feedback.
+  const queue: { batch: typeof items; feedback: boolean }[] = [];
+  const unsettled = new Set<string>();
+  for (let offset = 0; offset < items.length; offset += batchSize)
+    queue.push({ batch: items.slice(offset, offset + batchSize), feedback: retryValidation });
+  for (let q = 0; q < queue.length; q++) {
+    const { batch, feedback } = queue[q],
       context = modelContext(data, batch, team);
     const decision = await requestJudgment(
-      retryValidation
+      feedback
         ? {
             ...context,
             validationFeedback:
@@ -1888,6 +1934,11 @@ export async function judgeTeam(
     const outcomes = applyDecision(merge, decision, context, blocked);
     for (const [ref, r] of batch.entries()) {
       const result = outcomes[ref];
+      if (result.failed) {
+        if (!feedback) queue.push({ batch: [r], feedback: true });
+        else unsettled.add(r.key);
+        continue;
+      }
       // Transient: keep the previous receipt (or none) so the next collection re-judges it.
       if (result.retry) continue;
       const prior = receipts.get(r.key);
@@ -1914,7 +1965,7 @@ export async function judgeTeam(
     // One record can describe several deliverables. Close a previous question
     // only when all its sources have a final decision with one common outcome.
     const finalKeys = new Set(
-      batch.filter((_, i) => !outcomes[i].reviewId && !outcomes[i].retry).map((r) => r.key),
+      batch.filter((_, i) => !outcomes[i].reviewId && !outcomes[i].retry && !outcomes[i].failed).map((r) => r.key),
     );
     for (const review of data.reviews) {
       const basis = review.basis_links;
@@ -1973,5 +2024,8 @@ export async function judgeTeam(
   for (const r of incoming.values())
     mergeIdentity.recordFileActivity(r, receipts.get(r.key), blocked.targets);
   fillPlansFromWork(data, now);
+  // A caller checking one record keeps the old contract: a failed answer rejects.
+  if (retryValidation && unsettled.size) throw invalid('자료별 재검증 실패');
+  if (unsettled.size) unsettledByResult.set(data, [...unsettled]);
   return data;
 }

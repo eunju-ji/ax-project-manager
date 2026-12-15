@@ -350,6 +350,21 @@ describe('weekly report on the synthetic ledger', () => {
     // A plan written in the source stays.
     expect(data.tasks[1].start_date).toBe('2026-12-09');
   });
+  it('reopening a task removes the plan end that only its completion filled', () => {
+    const t = fixture.tasks.find((x: { task_id: string }) => x.task_id === 'T-mgr-ai');
+    const base = { ...fixture, tasks: fixture.tasks.map((x: { task_id: string }) => (x.task_id === 'T-mgr-ai' ? { ...x, due_date: null } : x)) };
+    const done = correct(base, { entity: 'task', op: 'update', id: 'T-mgr-ai', version: t.version || 1, fields: { status: '완료', completed_at: '2026-12-14' } }, 'p-kim', 'c-1', '2026-12-14T09:00:00Z');
+    const row = (d: { tasks: { task_id: string }[] }) => d.tasks.find((x) => x.task_id === 'T-mgr-ai') as Record<string, unknown>;
+    expect(row(done.dataset).due_date).toBe('2026-12-14');
+    const open = correct(done.dataset, { entity: 'task', op: 'update', id: 'T-mgr-ai', version: done.result.version, fields: { status: '진행 중' } }, 'p-kim', 'c-2', '2026-12-14T09:05:00Z');
+    expect(row(open.dataset).due_date).toBeNull();
+  });
+  it('a person can change the work category', () => {
+    const t = fixture.tasks.find((x: { task_id: string }) => x.task_id === 'T-mgr-ai');
+    const out = correct(fixture, { entity: 'task', op: 'update', id: 'T-mgr-ai', version: t.version || 1, fields: { category: '검증' } }, 'p-kim', 'c-1', '2026-12-14T09:00:00Z');
+    expect(out.dataset.tasks.find((x: { task_id: string }) => x.task_id === 'T-mgr-ai').category).toBe('검증');
+    expect(() => correct(fixture, { entity: 'task', op: 'update', id: 'T-mgr-ai', version: t.version || 1, fields: { category: '기타' } }, 'p-kim', 'c-1', '2026-12-14T09:00:00Z')).toThrow('invalid_enum');
+  });
   it('never refills a plan date a person set or cleared', () => {
     const { fillPlansFromWork } = require('../upstream/server/core/correction.cjs');
     const data = {

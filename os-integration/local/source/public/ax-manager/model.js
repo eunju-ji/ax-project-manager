@@ -547,7 +547,7 @@
           : '';
     return {
       actualStart: (!until && t.actualStart) || days[0] || '',
-      actualEnd: (!until && t.actualEnd) || completed || days.at(-1) || '',
+      actualEnd: (!until && t.actualEnd) || [completed, days.at(-1) || ''].sort().at(-1) || '',
       workDays: Number.isInteger(t.workDays)
         ? t.workDays
         : new Set(logs.map((s) => (s.ownerId || s.owner || '') + '|' + day(s.performedAt))).size,

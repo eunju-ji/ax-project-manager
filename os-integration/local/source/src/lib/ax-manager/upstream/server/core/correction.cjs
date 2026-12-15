@@ -2,6 +2,7 @@ const fail=(code,status=400)=>{throw Object.assign(Error(code),{code,status});};
 const object=v=>v&&typeof v==='object'&&!Array.isArray(v);
 const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
 const stages=['리서치','기획','프로토타입','개발·테스트','출시·운영'];
+const categories=['기획·설계','조사·분석','제작·구현','검증','운영·지원'];
 const seoulDay=value=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));
 // This function only returns a new dataset. Connectors publish it atomically.
 const projectKinds=['hq','core','ops'];
@@ -86,7 +87,7 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
  if(op==='create'&&input.id!==undefined)fail('invalid_create_id');
  if(entity!=='review'&&'task_version'in input)fail('invalid_field');
  if(entity==='review'?!['decide','reopen'].includes(op):!['update','create','remove'].includes(op))fail('invalid_operation');
- const allowed=entity==='task'?['title','project_id','stage','owner','status','completed_at','start_date','due_date','description','eta']:entity==='worklog'?['title','task_id','performed_at','owner']:['decision'];
+ const allowed=entity==='task'?['title','project_id','stage','owner','status','completed_at','start_date','due_date','description','eta','category']:entity==='worklog'?['title','task_id','performed_at','owner']:['decision'];
  if(Object.keys(fields).some(k=>!allowed.includes(k)))fail('invalid_field');
  if(['remove','reopen'].includes(op)&&Object.keys(fields).length)fail('invalid_field');
  for(const [k,v] of Object.entries(fields)){
@@ -94,7 +95,7 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
   if(typeof v!=='string')fail('invalid_value');
   if(k==='title'&&(!v.trim()||[...v].length>120)||k==='description'&&[...v].length>200)fail('length_limit');
   if(['start_date','due_date','completed_at','performed_at','eta'].includes(k)&&!date(v))fail('invalid_date');
-  if(k==='stage'&&!stages.includes(v)||k==='status'&&!['진행 중','완료'].includes(v))fail('invalid_enum');
+  if(k==='stage'&&!stages.includes(v)||k==='status'&&!['진행 중','완료'].includes(v)||k==='category'&&!categories.includes(v))fail('invalid_enum');
   if(k==='owner'&&!(dataset.persons||[]).some(p=>p.person_id===v))fail('owner_missing',404);
   if(k==='project_id'&&!(dataset.projects||[]).some(p=>p.project_id===v&&!p.merged_into))fail('project_missing',404);
   if(k==='task_id'&&!(dataset.tasks||[]).some(t=>t.task_id===v&&!t.merged_into))fail('task_missing',404);
@@ -150,7 +151,7 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
   if(entity==='task')next.reviews=(next.reviews||[]).filter(r=>r.subject_id!==input.id);
   next[table]=next[table].filter(r=>r[key]!==input.id);after=null;
  }else if(op==='create'){next[table].push(after);}else{next[table]=next[table].map(r=>r[key]===input.id?after:r);}
- next.history.push({change_id:id,entity_type:table,entity_id:input.id||id,actor_id:actor,before:before||null,after,reason:'human correction '+op,result:'applied',applied_at:now});
+ next.history.push({change_id:id,entity_type:table,entity_id:input.id||id,actor_id:actor,before:before||null,after:after&&structuredClone(after),reason:'human correction '+op,result:'applied',applied_at:now});
  fillPlansFromWork(next,now);
  return {dataset:next,result:{ok:true,id:input.id||id,version:after?.version||null}};
 }
@@ -170,12 +171,14 @@ function fillPlansFromWork(data,now){
   const first=days[0]||done;
   if(first&&own('start_date')&&!personSet(data,t.task_id,'start_date')&&t.start_date!==first)after.start_date=first;
   if(done&&own('due_date')&&!personSet(data,t.task_id,'due_date')&&t.due_date!==done)after.due_date=done;
+  if(!done&&t.due_date&&t.due_date===auto.due_date&&!personSet(data,t.task_id,'due_date'))after.due_date=null;
   const s=after.start_date||t.start_date,d=after.due_date||t.due_date;
   if(s&&d&&s>d){delete after.start_date;if(t.start_date&&t.start_date>d)delete after.due_date;}
   if(!Object.keys(after).length)continue;
   const before=Object.fromEntries(Object.keys(after).map(k=>[k,t[k]??null]));
   // No version bump: a correction applies only its own fields, so a filled date is never lost.
-  Object.assign(t,after,{plan_basis:'실제 작업일',auto_plan:{...auto,...after}});
+  const nextAuto={...auto,...after};if(after.due_date===null)delete nextAuto.due_date;
+  Object.assign(t,after,{plan_basis:'실제 작업일',auto_plan:nextAuto});
   (data.history||=[]).push({change_id:'plan-from-work-'+t.task_id+'-'+now,entity_type:'tasks',entity_id:t.task_id,before,after,actor_id:'system',applied_at:now,result:'applied',reason:'계획 기간을 실제 작업일로 채움'});
  }
  return data;

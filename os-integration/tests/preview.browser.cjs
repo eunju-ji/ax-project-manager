@@ -322,6 +322,8 @@ async function editInPlace(browser, output) {
     await new Promise((resolve) => server.close(resolve));
   }
   await memberHasNoAdmin(browser).catch((error) => failures.push("member: " + error.message));
+  await inlineEditing(browser).catch((error) => failures.push("제자리 수정: " + error.message));
+  await syncEverywhere(browser).catch((error) => failures.push("화면 연동: " + error.message));
   if (failures.length) throw new Error(failures.join("\n"));
 }
 async function adminPage(page) {
@@ -369,6 +371,201 @@ async function memberHasNoAdmin(browser) {
     const kinds = await page.locator(".project-kind").evaluateAll((s) => s.map((x) => x.dataset.kind));
     check(JSON.stringify(kinds) === JSON.stringify(["core", "ops"]), "멤버 화면에 빈 본부 묶음이 보입니다: " + kinds);
     console.log("local 멤버 화면 관리 버튼 없음 확인");
+  } finally {
+    await page.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+// One date control in the report and the drawer (text at rest), every task field edited in
+// place (title, status, dates of a completed task), worklog icon actions, gantt continuation.
+async function inlineEditing(browser) {
+  const server = createPreview("local", { editable: true });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("dialog", (d) => d.dismiss());
+  const task = (id) => page.evaluate((id) => {
+    const t = projects.flatMap((p) => p.tasks).find((x) => x.id === id);
+    return t && { title: t.title, status: t.status, completedAt: M.day(t.completedAt || ""), logs: t.subtasks.map((s) => ({ id: s.id, title: s.title })) };
+  }, id);
+  try {
+    await page.goto("http://127.0.0.1:" + server.address().port);
+    const report = page.locator(".weekly-report-section");
+    await report.locator('[data-action="report-toggle"][data-value="last"]').click();
+    const done = report.locator('#report-last .summary-task-row[data-task="T-search-index"]');
+    const cell = done.locator("td").last();
+    check((await cell.innerText()).replace(/\s+/g, " ").trim() === "12/12 완료", "완료 줄 종료 칸: " + (await cell.innerText()));
+    const rest = await cell.locator(".date-ctl").evaluate((e) => {
+      const s = getComputedStyle(e), i = getComputedStyle(e.querySelector(".date-pick"));
+      return { bg: s.backgroundColor, border: s.borderTopStyle, input: i.opacity };
+    });
+    check(rest.bg === "rgba(0, 0, 0, 0)" && rest.border === "none" && rest.input === "0", "날짜 칸이 평소에 입력칸처럼 보입니다: " + JSON.stringify(rest));
+    const plan = await done.locator("td").nth(3).locator(".date-ctl .date-text").allInnerTexts();
+    check(JSON.stringify(plan) === JSON.stringify(["12/1", "12/12"]), "계획 기간 날짜 칸: " + plan);
+    // Drawer of a completed task: plan and completion day edit in place.
+    await done.locator(".summary-task-name").click();
+    const drawer = page.locator(".task-drawer");
+    await drawer.waitFor({ state: "visible" });
+    const picks = await drawer.locator(".task-properties .date-pick").evaluateAll((i) => i.map((x) => x.dataset.inline));
+    check(JSON.stringify(picks) === JSON.stringify(["start_date", "due_date", "completed_at"]), "완료 태스크 상세 날짜 입력: " + picks);
+    check(!(await drawer.locator(".task-drawer-body > .edit-action").count()), "상세에 수정·삭제 버튼 묶음이 남아 있습니다");
+    check((await drawer.locator('.task-drawer-toolbar .quiet-icon[data-op="remove"][aria-label="태스크 삭제"]').count()) === 1, "머리글 삭제 아이콘이 없습니다");
+    const completed = drawer.locator('.task-properties .date-pick[data-inline="completed_at"]');
+    await completed.fill("2026-12-11");
+    await completed.dispatchEvent("change");
+    await page.waitForFunction(() => document.querySelector('.task-drawer .date-pick[data-inline="completed_at"]')?.defaultValue === "2026-12-11");
+    check((await drawerProperties(page))["완료일"] === "12/11", "상세에서 고친 완료일이 보이지 않습니다");
+    // Title: Enter saves, Escape restores.
+    const title = drawer.locator(".title-input");
+    await title.fill("검색 색인 구축 마감");
+    await title.press("Enter");
+    await page.waitForFunction(() => projects.flatMap((p) => p.tasks).find((t) => t.id === "T-search-index")?.title === "검색 색인 구축 마감");
+    await drawer.locator(".title-input").fill("취소할 제목");
+    await drawer.locator(".title-input").press("Escape");
+    check((await drawer.locator(".title-input").inputValue()) === "검색 색인 구축 마감", "Esc가 제목을 되돌리지 않습니다");
+    check((await task("T-search-index")).title === "검색 색인 구축 마감", "Esc 뒤에 제목이 저장되었습니다");
+    // Status: back to 진행 중, then 완료 again (completion day = 기준일).
+    await drawer.locator("[data-inline-status]").selectOption("진행 중");
+    await page.waitForFunction(() => projects.flatMap((p) => p.tasks).find((t) => t.id === "T-search-index")?.status !== "completed");
+    check(JSON.stringify(await drawer.locator(".task-properties .date-pick").evaluateAll((i) => i.map((x) => x.dataset.inline))) === JSON.stringify(["start_date", "due_date", "eta"]), "진행 중으로 바꾼 뒤 종료 예정 칸이 없습니다");
+    await drawer.locator("[data-inline-status]").selectOption("완료");
+    await page.waitForFunction(() => projects.flatMap((p) => p.tasks).find((t) => t.id === "T-search-index")?.status === "completed");
+    const asOf = await page.evaluate(() => M.day(AX_DATA.demoAsOf));
+    check((await task("T-search-index")).completedAt === asOf, "완료로 바꾼 날이 기준일이 아닙니다");
+    // Worklog actions: three quiet icon buttons per entry; edit in place.
+    const entries = drawer.locator(".drawer-entry");
+    const n = await entries.count();
+    check(n > 0, "작업 내역이 없습니다");
+    for (let i = 0; i < n; i++) {
+      const labels = await entries.nth(i).locator(".entry-tools .quiet-icon").evaluateAll((b) => b.map((x) => x.getAttribute("aria-label")));
+      check(JSON.stringify(labels) === JSON.stringify(["작업 수정", "다른 태스크로 옮기기", "작업 삭제"]), "작업 내역 아이콘 버튼: " + labels);
+    }
+    check(!(await drawer.locator(".drawer-entry .edit-action").count()), "작업 내역에 글자 버튼이 남아 있습니다");
+    const first = (await task("T-search-index")).logs.find(Boolean);
+    await entries.first().locator('.quiet-icon[aria-label="작업 수정"]').click();
+    const form = drawer.locator("#correction-form.inline-form");
+    await form.waitFor();
+    check(await form.locator('[name="title"]').evaluate((e) => e === document.activeElement), "수정 칸에 포커스가 없습니다");
+    const logId = await page.evaluate(() => correctionEditor.id);
+    await form.locator('[name="title"]').fill("색인 수정 확인");
+    await form.getByRole("button", { name: "저장" }).click();
+    await page.waitForFunction((id) => projects.flatMap((p) => p.tasks).flatMap((t) => t.subtasks).find((s) => s.id === id)?.title === "색인 수정 확인", logId);
+    check(!(await drawer.locator("#correction-form").count()), "저장 뒤 수정 칸이 남아 있습니다");
+    check(first, "작업 내역 데이터가 없습니다");
+    check((await drawer.locator(".drawer-history > .ghost-add").innerText()).includes("작업 추가"), "작업 추가 버튼이 없습니다");
+    await drawer.locator('[data-action="drawer-close"]').first().click();
+    await drawer.waitFor({ state: "detached" });
+    // Gantt: open task keeps running to today, completed ends with a check.
+    const openProject = async (id) => {
+      const toggle = page.locator(`.unified-toggle[data-id="${id}"]`);
+      if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+      await page.locator(`#project-${id}`).waitFor();
+    };
+    const row = (id) => page.locator(`[data-gantt-task="${id}"]`);
+    await openProject("P-manager");
+    check((await row("T-mgr-ai").locator(".gantt-continue").count()) === 1, "진행 중 태스크가 오늘까지 이어지지 않습니다");
+    check((await row("T-mgr-ai").locator(".gantt-done").count()) === 0, "진행 중 태스크에 완료 표시가 있습니다");
+    await openProject("P-search");
+    check((await row("T-search-index").locator(".gantt-continue").count()) === 0, "완료 태스크가 오늘까지 이어집니다");
+    check((await row("T-search-index").locator(".gantt-done").count()) === 1, "완료 태스크에 완료 표시가 없습니다");
+    const legend = await page.locator(".gantt-legend").first().innerText();
+    check(["실제 작업", "진행 중", "계획", "작업일"].every((w) => legend.includes(w)), "간트 범례: " + legend);
+    if (errors.length) throw new Error(errors.join("\n"));
+    console.log("local 제자리 수정·작업 내역 아이콘·간트 진행 표시 검증 통과");
+  } finally {
+    await page.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+// One edit in the drawer updates every view of the task without a reload: weekly report group
+// and 종료 column, project row counts, status chips, gantt end, drawer; and back again.
+async function syncEverywhere(browser) {
+  const server = createPreview("local", { editable: true });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await page.goto("http://127.0.0.1:" + server.address().port);
+    const report = page.locator(".weekly-report-section");
+    await report.locator('[data-action="report-toggle"][data-value="this"]').click();
+    await report.locator('[data-action="layout-stalled"][data-value="report"]').click();
+    const toggle = page.locator('.unified-toggle[data-id="P-manager"]');
+    await toggle.click();
+    await page.locator("#project-P-manager").waitFor();
+    const id = "T-mgr-ai";
+    const snapshot = () =>
+      page.evaluate((id) => {
+        const groupOf = () => {
+          let current = "";
+          for (const row of document.querySelectorAll(".weekly-report-section tbody tr")) {
+            if (row.classList.contains("report-group")) current = row.dataset.group;
+            else if (row.dataset.task === id) return current;
+          }
+          return "";
+        };
+        const reportRow = document.querySelector(`.weekly-report-section .summary-task-row[data-task="${id}"]`);
+        const gantt = document.querySelector(`[data-gantt-task="${id}"]`);
+        const chip = (k) => Number(document.querySelector(`[data-action="project-status"][data-value="${k}"] span`)?.textContent);
+        return {
+          group: groupOf(),
+          end: reportRow?.querySelector("td:last-child")?.textContent.replace(/\s+/g, " ").trim(),
+          progress: document.querySelector('.unified-toggle[data-id="P-manager"] .wbs-progress')?.textContent || "",
+          done: chip("completed"),
+          late: chip("late") + chip("active") + chip("needs_check"),
+          cap: gantt?.querySelectorAll(".gantt-done").length,
+          cont: gantt?.querySelectorAll(".gantt-continue").length,
+          status: gantt?.querySelector(".plan-status")?.textContent.trim(),
+          drawer: document.querySelector(".task-drawer .task-properties")?.textContent || "",
+        };
+      }, id);
+    const before = await snapshot();
+    check(before.group === "멈춤" && before.cont === 1 && before.cap === 0, "시작 상태가 다릅니다: " + JSON.stringify(before));
+    await page.locator(`.gantt-task-toggle[data-task="${id}"]`).click();
+    const drawer = page.locator(".task-drawer");
+    await drawer.waitFor({ state: "visible" });
+    await drawer.locator("[data-inline-status]").selectOption("완료");
+    await page.waitForFunction((id) => projects.flatMap((p) => p.tasks).find((t) => t.id === id)?.status === "completed", id);
+    const asOf = await page.evaluate(() => M.day(AX_DATA.demoAsOf));
+    const md = Number(asOf.slice(5, 7)) + "/" + Number(asOf.slice(8, 10));
+    const after = await snapshot();
+    const n = (s, k) => Number(new RegExp(k + " (\\d+)").exec(s)?.[1]);
+    check(after.group === "이번 주 완료", "보고 묶음이 완료로 옮겨지지 않았습니다: " + after.group);
+    check(after.end === md + " 완료", "보고 종료 칸: " + after.end);
+    check(n(after.progress, "완료") === n(before.progress, "완료") + 1, "프로젝트 줄 완료 수: " + before.progress + " → " + after.progress);
+    check(after.done === before.done + 1 && after.late === before.late - 1, "상태 필터 수: " + JSON.stringify([before, after].map((x) => [x.done, x.late])));
+    check(after.cap === 1 && after.cont === 0, "간트 끝 표시: " + JSON.stringify(after));
+    check(after.status === "완료", "간트 상태: " + after.status);
+    check(after.drawer.includes("완료일" + md), "상세 완료일: " + after.drawer);
+    await drawer.locator("[data-inline-status]").selectOption("진행 중");
+    await page.waitForFunction((id) => projects.flatMap((p) => p.tasks).find((t) => t.id === id)?.status !== "completed", id);
+    const back = await snapshot();
+    for (const k of ["group", "progress", "done", "late", "cap", "cont", "status"])
+      check(back[k] === before[k], `되돌린 뒤 ${k}: ${before[k]} → ${back[k]}`);
+    // Date edit: plan due moves the report plan cell and the gantt plan outline.
+    const planStyle = () => page.evaluate((id) => document.querySelector(`[data-gantt-task="${id}"] .gantt-plan`)?.getAttribute("style") || "", id);
+    const styleBefore = await planStyle();
+    const due = drawer.locator('.task-properties .date-pick[data-inline="due_date"]');
+    await due.fill("2026-12-04");
+    await due.dispatchEvent("change");
+    await page.waitForFunction((id) => projects.flatMap((p) => p.tasks).find((t) => t.id === id)?.dueDate === "2026-12-04", id);
+    check((await planStyle()) !== styleBefore, "간트 계획 표시가 바뀌지 않았습니다");
+    const plan = await report.locator(`.summary-task-row[data-task="${id}"] td`).nth(3).locator(".date-text").allInnerTexts();
+    check(plan[1] === "12/4", "보고 계획 마감이 바뀌지 않았습니다: " + plan);
+    // Title edit: report, gantt and drawer show the new title.
+    await drawer.locator(".title-input").fill("AI 대화 연결 재검토");
+    await drawer.locator(".title-input").press("Enter");
+    await page.waitForFunction((id) => projects.flatMap((p) => p.tasks).find((t) => t.id === id)?.title === "AI 대화 연결 재검토", id);
+    check((await report.locator(`.summary-task-row[data-task="${id}"] .summary-task-name`).innerText()) === "AI 대화 연결 재검토", "보고 제목이 바뀌지 않았습니다");
+    check((await page.locator(`.gantt-task-toggle[data-task="${id}"] strong`).innerText()) === "AI 대화 연결 재검토", "간트 제목이 바뀌지 않았습니다");
+    // Owner edit: the report 담당 column follows.
+    const person = await page.evaluate(() => correctionData.persons.find((p) => p.name === "박도윤")?.id);
+    await drawer.locator('[data-inline-field="owner"]').selectOption(person);
+    await page.waitForFunction(([id, person]) => projects.flatMap((p) => p.tasks).find((t) => t.id === id)?.owner === person, [id, person]);
+    check((await report.locator(`.summary-task-row[data-task="${id}"] td`).nth(1).innerText()).includes("박도윤"), "보고 담당이 바뀌지 않았습니다");
+    if (errors.length) throw new Error(errors.join("\n"));
+    console.log("local 상태·날짜·제목·담당 변경이 모든 화면에 반영됨 확인");
   } finally {
     await page.close();
     await new Promise((resolve) => server.close(resolve));

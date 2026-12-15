@@ -8488,10 +8488,6 @@ body[data-layout='layout-3'] .board-and-rail {
   font: inherit;
   font-size: var(--t2);
 }
-.report-edit span {
-  margin: 0 4px;
-  color: var(--muted);
-}
 .report-need {
   background: color-mix(in srgb, var(--late, #b4542f) 7%, transparent);
 }
@@ -8645,33 +8641,420 @@ body[data-layout='layout-3'] .board-and-rail {
 .unified-timeline .timeline-lane .today-line {
   z-index: 3;
 }
+/* Open work keeps running to today (lighter, striped); completed work ends with a check cap. */
+.gantt-legend .lg-open {
+  width: 18px;
+  height: 8px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(135deg, rgba(58, 109, 181, 0.55) 0 3px, rgba(58, 109, 181, 0.18) 3px 6px);
+}
+.unified-timeline .timeline-lane .gantt-continue {
+  position: absolute;
+  top: 50%;
+  height: 8px;
+  transform: translateY(-50%);
+  border-radius: 0 4px 4px 0;
+  background: repeating-linear-gradient(135deg, rgba(58, 109, 181, 0.5) 0 3px, rgba(58, 109, 181, 0.16) 3px 6px);
+  pointer-events: none;
+  z-index: 1;
+}
+.unified-timeline .timeline-lane .gantt-done {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  box-sizing: border-box;
+  border: 1.5px solid #7d9cc8;
+  border-radius: 50%;
+  background: var(--surface, #fff);
+  color: #4f74a8;
+  transform: translate(-30%, -50%);
+  z-index: 2;
+}
+.unified-timeline .timeline-lane .gantt-done svg {
+  stroke-width: 3.2;
+}
 
-/* Task drawer dates: value, then an always-visible calendar. */
-.date-edit {
+/* In-place editing (2026-12-15): one visual language for dates, selects, text and actions.
+   At rest a value reads as plain text; hover/focus shows a soft field. */
+body {
+  --field-hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --field-focus: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  --field-ring: color-mix(in srgb, var(--accent) 45%, transparent);
+  --field-radius: 6px;
+}
+.date-range {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.date-sep {
+  padding: 0 7px;
+  color: var(--muted);
+}
+.date-ctl,
+.field-ctl {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  vertical-align: top;
+  margin: -2px -6px;
+  padding: 2px 6px;
+  border-radius: var(--field-radius);
+  color: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
 }
-.date-pick {
-  width: 26px;
-  height: 24px;
-  padding: 0 2px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--surface);
+.date-ctl {
+  box-sizing: content-box;
+  width: 3.7em;
+}
+.date-ctl > svg {
+  position: absolute;
+  top: calc(50% - 6px);
+  right: 5px;
+}
+.date-ctl > svg,
+.field-ctl > svg {
+  flex: none;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.date-ctl.is-empty .date-text,
+.field-text.is-empty {
+  color: var(--muted);
+}
+.date-ctl .date-pick,
+.field-ctl select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: transparent;
+  opacity: 0;
+  font: inherit;
+  cursor: pointer;
+  appearance: none;
+}
+.date-ctl .date-pick::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
   cursor: pointer;
 }
-.date-pick::-webkit-datetime-edit {
+:is(tr, .task-properties > div):hover :is(.date-ctl, .field-ctl) > svg {
+  opacity: 0.45;
+}
+.date-ctl:hover,
+.field-ctl:hover {
+  background: var(--field-hover);
+}
+.date-ctl:hover > svg,
+.field-ctl:hover > svg,
+.date-ctl:focus-within > svg,
+.field-ctl:focus-within > svg {
+  opacity: 0.85;
+}
+.date-ctl:focus-within,
+.field-ctl:focus-within {
+  background: var(--field-focus);
+  box-shadow: 0 0 0 1.5px var(--field-ring);
+}
+.report-edit {
+  white-space: nowrap;
+}
+.report-done .done-word {
+  margin-left: 0;
+  color: var(--muted);
+}
+.field-ctl .tag,
+.field-ctl .task-status {
+  margin: 0;
+}
+
+/* Drawer title and description: look like the heading / text until hovered. */
+.task-drawer h2 .title-input,
+.task-properties .text-input {
+  display: block;
+  box-sizing: content-box;
+  width: calc(100% - 12px);
+  margin: -3px -6px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--field-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  resize: none;
+  overflow: hidden;
+  field-sizing: content;
+  transition: background-color 0.12s ease;
+}
+.task-drawer h2 .title-input {
+  min-height: var(--lh7);
+  font-weight: 700;
+  line-height: var(--lh7);
+}
+.task-properties .text-input {
+  min-height: var(--lh4);
+  line-height: var(--lh4);
+}
+.task-properties .text-input::placeholder {
+  color: var(--muted);
+}
+:is(.title-input, .text-input):hover {
+  background: var(--field-hover);
+}
+:is(.title-input, .text-input):focus {
+  outline: none;
+  background: var(--field-focus);
+  box-shadow: 0 0 0 1.5px var(--field-ring);
+}
+.task-properties.is-editable > div {
+  align-items: center;
+  padding: 6px 0;
+}
+.task-properties.is-editable dd {
+  min-height: 24px;
+}
+.task-properties.is-editable > div:has(.text-input) {
+  align-items: start;
+}
+
+/* Quiet icon buttons: task delete in the header, worklog edit/move/delete. */
+.quiet-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--field-radius);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+.quiet-icon:hover,
+.quiet-icon:focus-visible {
+  background: var(--field-hover);
+  color: var(--ink);
+}
+.quiet-icon[data-op="remove"]:hover,
+.quiet-icon[data-op="remove"]:focus-visible {
+  color: #b4422f;
+}
+.quiet-icon:focus-visible {
+  outline: 2px solid var(--field-ring);
+  outline-offset: 0;
+}
+.task-drawer-toolbar {
+  gap: 4px;
+}
+.task-drawer-toolbar > small {
+  margin-right: 8px;
+}
+.drawer-save {
+  margin-right: 6px;
+  color: var(--muted);
+  font-size: var(--t2);
+  white-space: nowrap;
+}
+.drawer-save:empty {
   display: none;
 }
-.date-pick::-webkit-calendar-picker-indicator {
-  margin: 0;
+.entry-tools {
+  display: inline-flex;
+  gap: 2px;
+  margin: -6px 0 -6px auto;
+  opacity: 0.55;
+  transition: opacity 0.12s ease;
+}
+.drawer-entry:hover .entry-tools,
+.entry-tools:focus-within {
+  opacity: 1;
+}
+.entry-tools .quiet-icon {
+  width: 26px;
+  height: 26px;
+}
+.drawer-entry .artifact-link {
+  margin-top: 6px;
+}
+
+/* "+ 작업 추가" / "+ 태스크 추가": ghost buttons in the same family. */
+.edit-action.ghost-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px 4px 8px;
+  border: 0;
+  border-radius: var(--field-radius);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+  font-size: var(--t3);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.edit-action.ghost-add:hover,
+.edit-action.ghost-add:focus-visible {
+  background: var(--field-hover);
+  color: var(--ink);
+}
+.edit-action.ghost-add:focus-visible {
+  outline: 2px solid var(--field-ring);
+  outline-offset: 0;
+}
+.drawer-history > .ghost-add {
+  margin: 4px 0 0 -8px;
+}
+.wbs-expanded > .edit-action.ghost-add {
+  margin: 6px 12px;
+}
+
+/* Inline worklog form (edit / move / new). */
+.inline-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 132px 120px;
+  gap: 8px;
+  align-items: end;
+  margin: 4px 0 2px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface2);
+}
+.inline-form label {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.inline-form label > span {
+  color: var(--muted);
+  font-size: var(--t1);
+  line-height: var(--lh1);
+}
+.inline-form label.wide {
+  grid-column: 1 / -1;
+}
+.inline-form :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--field-radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t3);
+}
+.inline-form :is(input, select):focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.inline-form-actions {
+  display: flex;
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.inline-form-actions button {
+  min-height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--field-radius);
+  font: inherit;
+  font-size: var(--t3);
   cursor: pointer;
 }
-.date-pick:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+.inline-form .inline-save {
+  background: var(--ink);
+  color: var(--surface);
+  font-weight: 600;
+}
+.inline-form .inline-cancel {
+  background: transparent;
+  color: var(--muted);
+}
+.inline-form .inline-cancel:hover {
+  background: var(--field-hover);
+  color: var(--ink);
+}
+.drawer-entry.is-new {
+  border-left-style: dashed;
+}
+.date-ctl.is-need {
+  width: auto;
+  margin: 0;
+  padding: 2px 26px 2px 8px;
+  border: 1px dashed color-mix(in srgb, var(--late, #b4542f) 55%, transparent);
+  background: var(--surface);
+}
+.date-ctl.is-need .date-text {
+  color: var(--muted);
+}
+.date-ctl.is-need > svg {
+  right: 8px;
+  opacity: 0.7;
+}
+.report-input {
+  box-sizing: border-box;
+  width: auto;
+  min-width: 8em;
+  height: 28px;
+  padding: 0 26px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--field-radius);
+  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23747680' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t3);
+  appearance: none;
+  cursor: pointer;
+}
+.report-input.needs-none {
+  border-style: dashed;
+}
+.report-input:hover {
+  background-color: color-mix(in srgb, var(--ink) 3%, var(--surface));
+}
+.report-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.inline-form select {
+  padding-right: 26px;
+  appearance: none;
+  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23747680' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center;
+}
+.task-create-form {
+  grid-template-columns: minmax(180px, 2fr) repeat(4, minmax(110px, 1fr));
+  margin: 4px 16px 12px;
+}
+@media (max-width: 600px) {
+  .inline-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Admin: project management. */

@@ -550,12 +550,15 @@ function reportDateInput(field, taskId, value, label) {
 // Schedule is not a review item: these cells are plain dates, never tagged or counted.
 function reportPlanCell(r) {
   const text = !r.planStart && !r.planEnd ? '–' : r.planStart === r.planEnd ? dash(r.planStart) : `${dash(r.planStart)} ~ ${dash(r.planEnd)}`;
-  if (!editable() || !r.open) return `<td>${esc(text)}</td>`;
+  if (!editable()) return `<td>${esc(text)}</td>`;
   return `<td class="report-edit">${reportDateInput('start_date', r.taskId, r.planStart, cleanWbs(r.title) + ' 계획 시작')}<span aria-hidden="true">~</span>${reportDateInput('due_date', r.taskId, r.planEnd, cleanWbs(r.title) + ' 계획 마감')}</td>`;
 }
 function reportExpectedCell(r) {
-  if (r.completedOn) return `<td class="report-done">${esc(planDate(r.completedOn))} 완료</td>`;
-  if (!editable() || !r.open) return `<td>${esc(dash(r.expectedEnd))}</td>`;
+  if (r.completedOn)
+    return editable()
+      ? `<td class="report-edit report-done">${reportDateInput('completed_at', r.taskId, r.completedOn, cleanWbs(r.title) + ' 완료일')}<span>완료</span></td>`
+      : `<td class="report-done">${esc(planDate(r.completedOn))} 완료</td>`;
+  if (!editable()) return `<td>${esc(dash(r.expectedEnd))}</td>`;
   return `<td class="report-edit">${reportDateInput('eta', r.taskId, r.expectedEnd, cleanWbs(r.title) + ' 종료 예정')}</td>`;
 }
 // Everything a person still has to confirm on one task. The same list drives the tags on the

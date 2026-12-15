@@ -69,13 +69,15 @@ function createPreview(variant, { editable = false, ledgerPath, role = "admin" }
         const out = correct(
           ledger,
           JSON.parse(body),
-          ledger.persons[0].person_id,
+          ledger.workspacePersons?.[0]?.person_id || ledger.persons[0].person_id,
           randomUUID(),
           new Date().toISOString(),
           false,
           role,
         );
         ledger = out.dataset;
+        // --ledger file acts as the database: an edit survives a restart.
+        if (ledgerPath) fs.writeFileSync(ledgerPath, JSON.stringify(ledger));
         response.end(JSON.stringify(out.result));
       } catch (error) {
         response.statusCode = error.status || 400;

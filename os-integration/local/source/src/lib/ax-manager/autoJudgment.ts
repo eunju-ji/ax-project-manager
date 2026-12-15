@@ -47,8 +47,8 @@ export type Snapshot = Record<
 const id = (prefix: string, ...parts: string[]) =>
   prefix + '-auto-' + digest(JSON.stringify(parts));
 const rulesVersion = 'ax-team-v9';
-const { fillCompletedPlans } = require('./upstream/server/core/correction.cjs') as {
-  fillCompletedPlans: <T extends object>(data: T, now: string) => T;
+const { fillPlansFromWork } = require('./upstream/server/core/correction.cjs') as {
+  fillPlansFromWork: <T extends object>(data: T, now: string) => T;
 };
 type Credit = { key: string; revision: string; role: 'author' | 'assignee' };
 function authoredWork(record: Item, title: string) {
@@ -120,6 +120,24 @@ export function guarded(data: Snapshot, row: Row, table: Table, field: string) {
       after = h.after as Row | null;
     return JSON.stringify(before?.[field]) !== JSON.stringify(after?.[field]);
   });
+}
+
+// When a person last changed the field ('' if never).
+export function personChangedAt(data: Snapshot, row: Row, table: Table, field: string) {
+  const key = row[columns[table]];
+  return data.history
+    .filter(
+      (h) =>
+        h.entity_id === key &&
+        h.entity_type === table &&
+        h.actor_id !== 'system' &&
+        h.result !== 'rejected' &&
+        JSON.stringify((h.before as Row | null)?.[field]) !==
+          JSON.stringify((h.after as Row | null)?.[field]),
+    )
+    .map((h) => str(h.applied_at))
+    .sort()
+    .at(-1) ?? '';
 }
 
 // A review answer can hide a task reversibly (a 'hidden' target suppression).
@@ -438,7 +456,7 @@ function workBlocked(data: Snapshot, key: unknown) {
   );
 }
 
-type Audit = { run?: string; now: string; basis: string[]; confidence: number; reason?: string };
+type Audit = { run?: string; now: string; basis: string[]; confidence: number; reason?: string; override?: string[] };
 
 // Answers that exclude a source's records from the team ledger.
 const HIDING_ANSWERS = new Set(['무시', '제외', '이 팀 업무 아님']);
@@ -454,7 +472,8 @@ export function saveRow(data: Snapshot, table: Table, key: string, fields: Row, 
       ([k, v]) =>
         v !== undefined &&
         (!before ||
-          (JSON.stringify(before[k]) !== JSON.stringify(v) && !guarded(data, before, table, k))),
+          (JSON.stringify(before[k]) !== JSON.stringify(v) &&
+            (audit.override?.includes(k) || !guarded(data, before, table, k)))),
     ),
   );
   if (before && !Object.keys(updates).length) return before;
@@ -709,12 +728,13 @@ class Merge {
       this.save('projects', projectKey, { locations: [...known, ...added].slice(-60) }, basis, confidence);
   }
 
-  save(table: Table, key: string, fields: Row, basis: string[], confidence: number) {
+  save(table: Table, key: string, fields: Row, basis: string[], confidence: number, override?: string[]) {
     return saveRow(this.data, table, key, fields, {
       run: this.run,
       now: this.now,
       basis,
       confidence,
+      override,
     });
   }
 
@@ -1351,15 +1371,24 @@ class Merge {
     // Evidence is about to attach. Only now does a closed project come back.
     this.reopenProject(projectKey);
     let planDates = true;
+    // A person's schedule stays until a source dated after their change states a new one.
+    const planOverride: string[] = [];
+    const planDate = action.plan ? str(verify(action.plan.proof).date) : '';
+    const keepsPerson = (field: string, value: unknown) => {
+      if (!task || !guarded(this.data, task, 'tasks', field)) return false;
+      if (value && planDate > personChangedAt(this.data, task, 'tasks', field)) {
+        planOverride.push(field);
+        return false;
+      }
+      return true;
+    };
     if (action.plan) {
-      const start =
-        task && guarded(this.data, task, 'tasks', 'start_date')
-          ? task.start_date
-          : (action.plan.start ?? task?.start_date);
-      const due =
-        task && guarded(this.data, task, 'tasks', 'due_date')
-          ? task.due_date
-          : (action.plan.due ?? task?.due_date);
+      const start = keepsPerson('start_date', action.plan.start)
+        ? task!.start_date
+        : (action.plan.start ?? task?.start_date);
+      const due = keepsPerson('due_date', action.plan.due)
+        ? task!.due_date
+        : (action.plan.due ?? task?.due_date);
       // Human-set dates win. Drop the model's conflicting dates and apply the rest.
       if (start && due && str(start) > str(due)) planDates = false;
     }
@@ -1474,7 +1503,7 @@ class Merge {
         auto_plan_date: verify(action.plan.proof).date,
       });
       // A stated new finish date is the expected end. The planned due date stays as planned.
-      if (action.plan.eta && !(task && guarded(this.data, task, 'tasks', 'eta')))
+      if (action.plan.eta && !keepsPerson('eta', action.plan.eta))
         Object.assign(fields, {
           eta: action.plan.eta,
           eta_basis: str(sourceFor(this.data, verify(action.plan.proof))?.source_key) ||
@@ -1516,7 +1545,23 @@ class Merge {
         auto_status_date: event.date,
       });
     }
-    this.save('tasks', taskKey, fields, basis, confidence);
+    // A PR merged into main completes the task it belongs to (code rule, not the model's call).
+    const mergedPr = records
+      .filter((r) => /^github:pr:/.test(r.key) && day(str(r.completedAt)))
+      .sort((a, b) => str(b.completedAt).localeCompare(str(a.completedAt)))[0];
+    if (
+      mergedPr &&
+      !action.completion &&
+      task?.status !== 'completed' &&
+      !(task && ['status', 'completed_at'].some((k) => guarded(this.data, task, 'tasks', k)))
+    )
+      Object.assign(fields, {
+        status: 'completed',
+        completed_at: day(str(mergedPr.completedAt)),
+        completion_basis: 'main 병합',
+        auto_status_date: mergedPr.date,
+      });
+    this.save('tasks', taskKey, fields, basis, confidence, planOverride);
     records.forEach((r) => this.link('task', taskKey, r, basis, confidence));
     this.learnLocations(projectKey, records, basis, confidence);
     for (const review of this.data.reviews) {
@@ -1927,6 +1972,6 @@ export async function judgeTeam(
   data.autoEvidence = [...receipts.values()];
   for (const r of incoming.values())
     mergeIdentity.recordFileActivity(r, receipts.get(r.key), blocked.targets);
-  fillCompletedPlans(data, now);
+  fillPlansFromWork(data, now);
   return data;
 }

@@ -1074,8 +1074,14 @@ function issueEvidence(row: Issue, task: RepoTask, url: string, pull?: Pull) {
       url: url + (pull ? '/pull/' : '/issues/') + row.number,
       date: row.updated_at,
       createdAt: row.created_at,
-      completedAt:
-        pull?.merged_at || (!pull && row.state_reason === 'completed' ? row.closed_at : undefined),
+      // A PR completes its task only when merged into the main branch.
+      completedAt: pull
+        ? pull.merged_at && /^(main|master)$/.test(pull.base.ref)
+          ? pull.merged_at
+          : undefined
+        : row.state_reason === 'completed'
+          ? row.closed_at
+          : undefined,
       text: [
         task.repo,
         type,

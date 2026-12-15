@@ -108,6 +108,44 @@ describe('team evidence judgment', () => {
     expect(result.worklogs.find((w) => w.worklog_id === 'W-old')?.performer_id).toBe('person-os-u-1');
   });
 
+  it('keeps a person-edited plan until a later source states a new one', async () => {
+    reply(response([action]));
+    const first = (await judgeTeam(snap(), [evidence])) as Record<string, unknown> & {
+      tasks: { task_id: string; due_date: string; version: number }[];
+    };
+    const t = first.tasks[0];
+    const edited = correct(
+      first,
+      { entity: 'task', op: 'update', id: t.task_id, version: t.version, fields: { due_date: '2026-12-20' } },
+      'p-kim',
+      'c-1',
+      '2026-12-01T00:00:00Z',
+    ).dataset;
+    // Same plan again from a revised source dated before the edit: the person's date stays.
+    reply(response([{ ...action, taskId: t.task_id }]));
+    const again = (await judgeTeam(edited, [{ ...evidence, revision: '2' }])) as typeof first;
+    expect(again.tasks[0].due_date).toBe('2026-12-20');
+    // A source dated after the edit states a new due date: it replaces the person's date.
+    const later = { ...evidence, revision: '3', date: '2026-12-03T02:00:00Z', text: evidence.text + ' 마감은 2026-12-24로 변경했다.' };
+    reply(response([{ ...action, taskId: t.task_id, plan: { due: '2026-12-24', proof: { ref: 0, quote: '마감은 2026-12-24로 변경' } } }]));
+    const changed = (await judgeTeam(again, [later])) as typeof first;
+    expect(changed.tasks[0].due_date).toBe('2026-12-24');
+  });
+
+  it('completes the task when its PR is merged into main', async () => {
+    const pr = {
+      ...evidence,
+      key: 'github:pr:repo-1:12',
+      service: 'GitHub',
+      title: '공지 게시 기능',
+      text: 'repo · pr · merged · feat/notice → main · 최종 게시 초안을 검토했다',
+      completedAt: '2026-12-02T03:00:00Z',
+    };
+    reply(response([{ ...action, plan: undefined }]));
+    const result = (await judgeTeam(snap(), [pr])) as { tasks: Record<string, unknown>[] };
+    expect(result.tasks[0]).toMatchObject({ status: 'completed', completed_at: '2026-12-02', completion_basis: 'main 병합' });
+  });
+
   it('gives an ownerless task to the person who did its recorded work', async () => {
     reply(response([{ ...action, owner: undefined, plan: undefined }]));
     const result = (await judgeTeam(snap(), [evidence])) as {

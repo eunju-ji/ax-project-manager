@@ -36,8 +36,8 @@ const { makeView } = require('./upstream/server/core/view.cjs') as {
     correctionData: { tasks: Array<{ id: string; version: number }> };
   };
 };
-const { fillCompletedPlans } = require('./upstream/server/core/correction.cjs') as {
-  fillCompletedPlans: <T extends object>(data: T, now: string) => T;
+const { fillPlansFromWork } = require('./upstream/server/core/correction.cjs') as {
+  fillPlansFromWork: <T extends object>(data: T, now: string) => T;
 };
 const { correct } = require('./upstream/server/core/correction.cjs') as {
   correct: (
@@ -233,7 +233,7 @@ export function correctWork(userId: string, workspaceId: string, input: unknown)
     const update =
       resolveClassification(dataset, input, userId, now) ??
       correct(dataset, input, userId, randomUUID(), now, false, role);
-    fillCompletedPlans(update.dataset, now);
+    fillPlansFromWork(update.dataset, now);
     await tx.execute(sql`UPDATE ax_manager_workspaces SET dataset = ${JSON.stringify(update.dataset)}::jsonb,
       updated_at = now() WHERE workspace_id = ${workspaceId}::uuid`);
     return update.result;

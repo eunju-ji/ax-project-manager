@@ -306,7 +306,7 @@ describe('weekly report on the synthetic ledger', () => {
     expect(text).toMatch(/완료 12\/11/);
   });
   it('fills an empty plan of a completed task from its work days and completion day', () => {
-    const { fillCompletedPlans } = require('../upstream/server/core/correction.cjs');
+    const { fillPlansFromWork } = require('../upstream/server/core/correction.cjs');
     const data = {
       tasks: [
         { task_id: 'a', status: 'completed', completed_at: '2026-12-11T05:00:00Z', version: 1 },
@@ -320,12 +320,26 @@ describe('weekly report on the synthetic ledger', () => {
       ],
       history: [] as Record<string, unknown>[],
     };
-    fillCompletedPlans(data, '2026-12-15T00:00:00Z');
-    expect(data.tasks[0]).toMatchObject({ start_date: '2026-12-08', due_date: '2026-12-11', plan_basis: '실제 작업일', version: 2 });
+    fillPlansFromWork(data, '2026-12-15T00:00:00Z');
+    expect(data.tasks[0]).toMatchObject({ start_date: '2026-12-08', due_date: '2026-12-11', plan_basis: '실제 작업일', version: 1 });
     expect(data.tasks[1]).toMatchObject({ start_date: '2026-12-01', due_date: '2026-12-05', version: 1 });
-    expect(data.tasks[2]).not.toHaveProperty('start_date');
-    expect(data.history).toHaveLength(1);
+    // An open task gets only its plan start from the first work day.
+    expect(data.tasks[2]).toMatchObject({ start_date: '2026-12-10' });
+    expect(data.tasks[2]).not.toHaveProperty('due_date');
+    expect(data.history).toHaveLength(2);
     expect(data.history[0]).toMatchObject({ actor_id: 'system' });
+  });
+  it('never refills a plan date a person set or cleared', () => {
+    const { fillPlansFromWork } = require('../upstream/server/core/correction.cjs');
+    const data = {
+      tasks: [{ task_id: 'a', status: 'in_progress', start_date: null, version: 2 }],
+      worklogs: [{ task_id: 'a', performed_at: '2026-12-08T01:00:00Z' }],
+      history: [
+        { entity_type: 'tasks', entity_id: 'a', actor_id: 'p-kim', before: { start_date: '2026-12-08' }, after: { start_date: null } },
+      ],
+    };
+    fillPlansFromWork(data, '2026-12-15T00:00:00Z');
+    expect(data.tasks[0].start_date).toBeNull();
   });
   it('a person marking a task done gets its plan filled in the same correction', () => {
     const t = fixture.tasks.find((x: { task_id: string }) => x.task_id === 'T-drive-2');

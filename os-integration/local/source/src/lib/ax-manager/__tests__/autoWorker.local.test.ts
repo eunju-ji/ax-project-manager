@@ -291,7 +291,14 @@ it.skipIf(!process.env.AX_AUTO_TEST_DB).each(['google', 'gws-work'])(
       const { role: adminRole, version: adminVersion, ...adminData } = view;
       expect([role, adminRole]).toEqual(['member', 'admin']);
       expect(version).not.toBe(adminVersion);
-      expect(memberData).toEqual(adminData);
+      expect(adminData.correctionData.persons.length).toBeGreaterThan(0);
+      const sharedPersons = adminData.correctionData.persons.map(({aliases, ...person}) => {
+        expect(Array.isArray(aliases)).toBe(true);
+        return person;
+      });
+      expect(memberData).toEqual({
+        ...adminData, correctionData: {...adminData.correctionData, persons: sharedPersons},
+      });
       const task = view.correctionData.tasks[0];
       await correctWork(b, workspace, {
         entity: 'task',
@@ -677,8 +684,8 @@ it.skipIf(!process.env.AX_AUTO_TEST_DB)(
       expect(view.connectedPersonIds).toEqual([actor]);
       expect(view.correctionData).toMatchObject({
         persons: expect.arrayContaining([
-          { id: 'legacy', name: '동명 팀원' },
-          { id: actor, name: '동명 팀원' },
+          expect.objectContaining({ id: 'legacy', name: '동명 팀원' }),
+          expect.objectContaining({ id: actor, name: '동명 팀원' }),
         ]),
       });
       expect(view.projects[0]).toMatchObject({
@@ -700,8 +707,8 @@ it.skipIf(!process.env.AX_AUTO_TEST_DB)(
       expect(joined.version).not.toBe(view.version);
       expect(joined.correctionData).toMatchObject({
         persons: expect.arrayContaining([
-          { id: actor, name: '동명 팀원' },
-          { id: 'person-os-' + b, name: '동명 팀원' },
+          expect.objectContaining({ id: actor, name: '동명 팀원' }),
+          expect.objectContaining({ id: 'person-os-' + b, name: '동명 팀원' }),
         ]),
       });
       await admin`UPDATE users SET display_name='새 이름' WHERE id=${a}`;

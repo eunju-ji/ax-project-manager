@@ -586,6 +586,8 @@
       planStart: day(task.startDate),
       planEnd: day(task.dueDate),
       eta: day(task.eta),
+      // A task finished by the report day shows its completion day, not an expected end.
+      completedOn: completedBy(task, until || '9999-12-31') ? day(task.completedAt) : '',
       ...taskActual(task, until),
     };
   };
@@ -700,8 +702,9 @@
                   (r.owners.map(name).join(', ') || '담당 미정') +
                   ') · ' +
                   (span(r.actualStart, r.actualEnd) || '작업 없음') +
-                  ' · 종료 예정 ' +
-                  (md(r.expectedEnd) || '미정'),
+                  (r.completedOn
+                    ? ' · 완료 ' + md(r.completedOn)
+                    : ' · 종료 예정 ' + (md(r.expectedEnd) || '미정')),
                 ...r.worklogs.map((w) => '    · ' + w),
                 ...(r.moreWorklogs ? ['    · 외 ' + r.moreWorklogs + '건'] : []),
               ]),

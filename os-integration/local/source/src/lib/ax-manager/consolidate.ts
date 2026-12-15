@@ -63,6 +63,9 @@ export type ConsolidationAction = z.infer<typeof consolidation>['actions'][numbe
 const liveTask = (t: Row) => !t.merged_into && !t.split_into && t.plan_source !== 'reference';
 const liveProject = (data: Snapshot, p: Row) =>
   !p.merged_into && !data.excluded?.projects?.includes(str(p.project_id));
+const { fillCompletedPlans } = require('./upstream/server/core/correction.cjs') as {
+  fillCompletedPlans: <T extends object>(data: T, now: string) => T;
+};
 const projectRow = (data: Snapshot, id: string) =>
   data.projects.find((p) => p.project_id === id && liveProject(data, p));
 const tasksOf = (data: Snapshot, projectId: string) =>
@@ -508,6 +511,7 @@ export async function consolidate(
     }
   }
   next = stalePlans(closeCandidates(next, now, run), now, backfillDone, run);
+  fillCompletedPlans(next, now);
   if (isDeepStrictEqual(next, start)) return data;
   next.runs.push({
     run_id: run,

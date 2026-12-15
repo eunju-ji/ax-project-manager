@@ -47,6 +47,9 @@ export type Snapshot = Record<
 const id = (prefix: string, ...parts: string[]) =>
   prefix + '-auto-' + digest(JSON.stringify(parts));
 const rulesVersion = 'ax-team-v8';
+const { fillCompletedPlans } = require('./upstream/server/core/correction.cjs') as {
+  fillCompletedPlans: <T extends object>(data: T, now: string) => T;
+};
 type Credit = { key: string; revision: string; role: 'author' | 'assignee' };
 function authoredWork(record: Item, title: string) {
   if (/^(github:commits?:|ai:)/.test(record.key)) return true;
@@ -1924,5 +1927,6 @@ export async function judgeTeam(
   data.autoEvidence = [...receipts.values()];
   for (const r of incoming.values())
     mergeIdentity.recordFileActivity(r, receipts.get(r.key), blocked.targets);
+  fillCompletedPlans(data, now);
   return data;
 }

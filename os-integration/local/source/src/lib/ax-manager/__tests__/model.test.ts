@@ -297,6 +297,50 @@ describe('weekly report on the synthetic ledger', () => {
     expect(ids(report.thisWeek.starting)).toEqual(['T-mgr-sheet', 'T-search-report']);
     expect(ids(report.stalled)).toEqual(['T-mgr-ai']);
   });
+  it('a completed row shows its completion day instead of an expected end', () => {
+    const done = report.lastWeek.completed.find((r: { taskId: string }) => r.taskId === 'T-drive-13');
+    expect(done.completedOn).toBe('2026-12-11');
+    const open = report.thisWeek.continuing.find((r: { taskId: string }) => r.taskId === 'T-drive-2');
+    expect(open.completedOn).toBe('');
+    const text = model.weeklyReportText(report);
+    expect(text).toMatch(/완료 12\/11/);
+  });
+  it('fills an empty plan of a completed task from its work days and completion day', () => {
+    const { fillCompletedPlans } = require('../upstream/server/core/correction.cjs');
+    const data = {
+      tasks: [
+        { task_id: 'a', status: 'completed', completed_at: '2026-12-11T05:00:00Z', version: 1 },
+        { task_id: 'b', status: 'completed', completed_at: '2026-12-11', start_date: '2026-12-01', due_date: '2026-12-05', version: 1 },
+        { task_id: 'c', status: 'in_progress', version: 1 },
+      ],
+      worklogs: [
+        { task_id: 'a', performed_at: '2026-12-08T01:00:00Z' },
+        { task_id: 'a', performed_at: '2026-12-10T01:00:00Z' },
+        { task_id: 'c', performed_at: '2026-12-10T01:00:00Z' },
+      ],
+      history: [] as Record<string, unknown>[],
+    };
+    fillCompletedPlans(data, '2026-12-15T00:00:00Z');
+    expect(data.tasks[0]).toMatchObject({ start_date: '2026-12-08', due_date: '2026-12-11', plan_basis: '실제 작업일', version: 2 });
+    expect(data.tasks[1]).toMatchObject({ start_date: '2026-12-01', due_date: '2026-12-05', version: 1 });
+    expect(data.tasks[2]).not.toHaveProperty('start_date');
+    expect(data.history).toHaveLength(1);
+    expect(data.history[0]).toMatchObject({ actor_id: 'system' });
+  });
+  it('a person marking a task done gets its plan filled in the same correction', () => {
+    const t = fixture.tasks.find((x: { task_id: string }) => x.task_id === 'T-drive-2');
+    const out = correct(
+      { ...fixture, tasks: fixture.tasks.map((x: { task_id: string }) => (x.task_id === 'T-drive-2' ? { ...x, start_date: null, due_date: null } : x)) },
+      { entity: 'task', op: 'update', id: 'T-drive-2', version: t.version || 1, fields: { status: '완료', completed_at: '2026-12-14' } },
+      'p-kim',
+      'c-1',
+      '2026-12-14T09:00:00Z',
+    );
+    const row = out.dataset.tasks.find((x: { task_id: string }) => x.task_id === 'T-drive-2');
+    expect(row.start_date).toBeTruthy();
+    expect(row.due_date).toBe('2026-12-14');
+    expect(out.result.version).toBe(row.version);
+  });
   it('a past week is reported as of that week end', () => {
     const past = model.weeklyReport(view, model.weekRange('2026-12-14', -1).end);
     expect(ids(past.lastWeek.completed)).toEqual([]);

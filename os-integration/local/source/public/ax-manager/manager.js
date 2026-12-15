@@ -549,11 +549,12 @@ function reportDateInput(field, taskId, value, label) {
 }
 // Schedule is not a review item: these cells are plain dates, never tagged or counted.
 function reportPlanCell(r) {
-  const text = r.planStart || r.planEnd ? `${dash(r.planStart)} ~ ${dash(r.planEnd)}` : '–';
+  const text = !r.planStart && !r.planEnd ? '–' : r.planStart === r.planEnd ? dash(r.planStart) : `${dash(r.planStart)} ~ ${dash(r.planEnd)}`;
   if (!editable() || !r.open) return `<td>${esc(text)}</td>`;
   return `<td class="report-edit">${reportDateInput('start_date', r.taskId, r.planStart, cleanWbs(r.title) + ' 계획 시작')}<span aria-hidden="true">~</span>${reportDateInput('due_date', r.taskId, r.planEnd, cleanWbs(r.title) + ' 계획 마감')}</td>`;
 }
 function reportExpectedCell(r) {
+  if (r.completedOn) return `<td class="report-done">${esc(planDate(r.completedOn))} 완료</td>`;
   if (!editable() || !r.open) return `<td>${esc(dash(r.expectedEnd))}</td>`;
   return `<td class="report-edit">${reportDateInput('eta', r.taskId, r.expectedEnd, cleanWbs(r.title) + ' 종료 예정')}</td>`;
 }
@@ -644,7 +645,7 @@ function reportRows(list) {
 function reportTable(label, groups) {
   const head =
     '<thead><tr>' +
-    ['태스크', '담당', '작업 내역', '계획 기간', '실제 기간', '종료 예정']
+    ['태스크', '담당', '작업 내역', '계획 기간', '실제 기간', '종료']
       .map((t) => `<th scope="col">${t}</th>`)
       .join('') +
     '</tr></thead>';

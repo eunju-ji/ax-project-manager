@@ -151,6 +151,22 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
   next[table]=next[table].filter(r=>r[key]!==input.id);after=null;
  }else if(op==='create'){next[table].push(after);}else{next[table]=next[table].map(r=>r[key]===input.id?after:r);}
  next.history.push({change_id:id,entity_type:table,entity_id:input.id||id,actor_id:actor,before:before||null,after,reason:'human correction '+op,result:'applied',applied_at:now});
+ fillCompletedPlans(next,now);
  return {dataset:next,result:{ok:true,id:input.id||id,version:after?.version||null}};
 }
-module.exports={correct};
+// A completed task always carries a plan: empty plan dates take the actual work days
+// (first work day ~ completion day). Mutates the given dataset; history marks it automatic.
+const dayOf=v=>typeof v!=='string'||!v?'':v.includes('T')?seoulDay(v):v.slice(0,10);
+function fillCompletedPlans(data,now){
+ for(const t of data.tasks||[]){
+  if(t.status!=='completed'||t.merged_into||(t.start_date&&t.due_date))continue;
+  const days=(data.worklogs||[]).filter(w=>w.task_id===t.task_id&&w.performed_at_precision!=='unknown').map(w=>dayOf(w.performed_at)).filter(date).sort();
+  const done=dayOf(t.completed_at),start=t.start_date||days[0]||done,due=t.due_date||done||days.at(-1);
+  if(!start||!due||start>due)continue;
+  const before={start_date:t.start_date??null,due_date:t.due_date??null},after={start_date:start,due_date:due,plan_basis:'실제 작업일'};
+  Object.assign(t,after,{version:(t.version||1)+1});
+  (data.history||=[]).push({change_id:'plan-from-work-'+t.task_id+'-'+t.version,entity_type:'tasks',entity_id:t.task_id,before,after,actor_id:'system',applied_at:now,result:'applied',reason:'완료 태스크 계획을 실제 작업일로 채움'});
+ }
+ return data;
+}
+module.exports={correct,fillCompletedPlans};

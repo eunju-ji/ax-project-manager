@@ -46,7 +46,7 @@ export type Snapshot = Record<
 };
 const id = (prefix: string, ...parts: string[]) =>
   prefix + '-auto-' + digest(JSON.stringify(parts));
-const rulesVersion = 'ax-team-v8';
+const rulesVersion = 'ax-team-v9';
 const { fillCompletedPlans } = require('./upstream/server/core/correction.cjs') as {
   fillCompletedPlans: <T extends object>(data: T, now: string) => T;
 };

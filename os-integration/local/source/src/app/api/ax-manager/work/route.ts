@@ -54,7 +54,8 @@ export async function GET(request: NextRequest) {
           warnings: string[];
         }>(
           sql`SELECT CASE WHEN google_id IS NULL THEN 'GitHub' ELSE 'Google' END AS provider,
-            CASE WHEN cursor IS NULL AND cycle_start IS NULL AND last_success IS NOT NULL
+            CASE WHEN outcome = '사용자 요청으로 중지' THEN '중지'
+              WHEN cursor IS NULL AND cycle_start IS NULL AND last_success IS NOT NULL
               AND ready_at > now() THEN '종료' ELSE '진행 대기 또는 처리 중' END AS state,
             outcome, warnings FROM ax_manager_sync_jobs
             WHERE workspace_id=${id} AND user_id=${ctx.userId} AND kind='collect' ORDER BY id`,

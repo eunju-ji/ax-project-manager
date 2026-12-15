@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
   chatDayRecords,
+  collectDailyPages,
+  dayStart,
+  type ChatLine,
   evidence,
   kstDay,
   mailDayRecords,
@@ -42,6 +45,8 @@ const taskSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('messages'),
     space: spaceName,
+    dayPages: z.record(z.string(), z.array(z.string().nullable())).optional(),
+    group: z.string().optional(),
     spaceType: z.string().optional(),
     since: instant.optional(),
     ...paging,
@@ -513,7 +518,7 @@ export async function collectGwsSourcePage(
     const reply = await callGwsTool(access, 'artiws_gws_read', { operation: op, input });
     return z.object({ ok: z.literal(true), data: z.unknown() }).parse(reply).data;
   }
-  async function list<T>(op: string, input: Record<string, unknown>, schema: z.ZodType<T>) {
+  async function list<T>(op: string, input: Record<string, unknown>, schema: z.ZodType<T>, pageToken: string | null | undefined = token) {
     const result = z
       .object({
         items: z.array(schema),
@@ -521,10 +526,10 @@ export async function collectGwsSourcePage(
         coverage: z.object({ state: z.enum(['page', 'partial', 'completeForQuery']) }),
         meta: metaSchema,
       })
-      .parse(await read(op, { ...input, ...(token ? { cursor: token } : {}) }));
+      .parse(await read(op, { ...input, ...(pageToken ? { cursor: pageToken } : {}) }));
     checkMeta(result.meta, op);
     if (result.coverage.state === 'partial') warn(op);
-    if (result.nextCursor === token) throw new GwsError('CURSOR_STALLED');
+    if (result.nextCursor && result.nextCursor === pageToken) throw new GwsError('CURSOR_STALLED');
     return result;
   }
   async function value<T>(op: string, input: Record<string, unknown>, schema: z.ZodType<T>) {
@@ -535,9 +540,32 @@ export async function collectGwsSourcePage(
   const more = (next: string | null) => {
     if (next) state.tasks.unshift({ ...task, token: next } as Task);
   };
+  async function stillInSharedDrive(file: string, drive?: string) {
+    try {
+      const current = await value('drive.files.get', { fileId: file }, z.object({
+        fileId: id,
+        driveId: id.nullish(),
+        trashed: z.boolean().optional(),
+      }));
+      if (current.driveId === undefined || current.trashed === undefined || current.fileId !== file)
+        warn('drive.files.get');
+      return !!drive && current.fileId === file && current.driveId === drive && current.trashed === false;
+    } catch (err) {
+      if (err instanceof GwsError && err.code === 'NOT_FOUND') return false;
+      if (err instanceof GwsError && ['PERMISSION_DENIED', 'HTTP_403'].includes(err.code)) {
+        warn('drive.files.get');
+        return false;
+      }
+      throw err;
+    }
+  }
   try {
     if ('file' in task && !safeId(task.file, excludedSheetId)) {
       // The configured destination may have changed since this page was queued.
+    } else if ('file' in task && !(await stillInSharedDrive(task.file, task.drive))) {
+      state.tasks = state.tasks.filter((queued) => !('file' in queued && queued.file === task.file));
+    } else if (task.kind === 'folderActivity' && !(await stillInSharedDrive(task.folder, task.folder))) {
+      // Only a currently verified shared-drive root can be queried for activity.
     } else if (task.kind === 'drive') {
       // Retired with the recent-files listing; the cursor filter above replaces it with 'drives'.
     } else if (task.kind === 'fileText') {
@@ -577,7 +605,7 @@ export async function collectGwsSourcePage(
       const page = await list('drive.activity.query', { ...target, limit: 30 }, activity);
       if (!page.items.some((a) => a.at && !newer(a.at, state.since))) more(page.nextCursor);
       const drive = task.kind === 'activity' ? task.drive : task.folder;
-      const events = page.items.flatMap((a) =>
+      const candidates = page.items.flatMap((a) =>
         driveEvents(
           a,
           task.kind === 'activity'
@@ -595,6 +623,14 @@ export async function collectGwsSourcePage(
           state.since,
         ),
       );
+      let events = candidates;
+      if (task.kind === 'folderActivity') {
+        const verified = new Set<string>();
+        for (const file of new Set(candidates.map((e) => e.file))) {
+          if (await stillInSharedDrive(file, drive)) verified.add(file);
+        }
+        events = candidates.filter((e) => verified.has(e.file));
+      }
       const day = activityDayRecords(events, identity, drive);
       records.push(...day);
       if (task.kind === 'folderActivity') {
@@ -653,7 +689,7 @@ export async function collectGwsSourcePage(
         (thread.messageCount !== null && thread.messageCount > thread.messages.length)
       )
         warn('gmail.threads.get');
-      records.push(...mailDayRecords(thread.messages.flatMap((m) => mailLine(m, state.since))));
+      records.push(...mailDayRecords(thread.messages.flatMap((m) => mailLine(m))).filter((r) => newer(r.date, state.since)));
     } else if (task.kind === 'spaces') {
       const page = await list(
         'chat.spaces.list',
@@ -674,16 +710,19 @@ export async function collectGwsSourcePage(
       }
     } else if (task.kind === 'messages') {
       // GWS filters 'since' on creation time. Page the room to include edits to older messages.
-      const page = await list('chat.messages.list', { spaceName: task.space, limit: 30 }, chat);
-      more(page.nextCursor);
-      records.push(
-        ...chatDayRecords(
-          task.space,
-          page.items
-            .filter((m) => newer(m.updateTime || m.createTime, task.since))
-            .flatMap((m) => chatLine(m, task.space, identity)),
-        ),
-      );
+      records.push(...await collectDailyPages<ChatLine>(
+        task,
+        async (token) => {
+          const page = await list('chat.messages.list', { spaceName: task.space, limit: 30 }, chat, token ?? null);
+          const start = task.since && dayStart(task.since);
+          const lines = page.items.filter((m) => newer(m.updateTime || m.createTime, start))
+            .flatMap((m) => chatLine(m, task.space, identity));
+          return { lines, next: page.nextCursor };
+        },
+        (page) => state.tasks.unshift({ ...task, ...page }),
+        (line) => kstDay(line.date),
+        (lines) => chatDayRecords(task.space, lines).filter((r) => newer(r.date, task.since)),
+      ));
     } else if (task.kind === 'tabs' || task.kind === 'rows') {
       const result = await sheetRecords(task, value);
       if (result.partial) warn('sheets');
@@ -691,9 +730,14 @@ export async function collectGwsSourcePage(
       records.push(...result.records);
     }
   } catch (err) {
-    if (err instanceof GwsError && err.code === 'STALE_QUERY' && 'token' in task && task.token)
-      state.tasks.unshift({ ...task, token: undefined });
-    else if (
+    if (err instanceof GwsError && err.code === 'STALE_QUERY' &&
+        (('token' in task && task.token) || ('group' in task && task.group))) {
+      if (task.kind === 'messages')
+        state.tasks = state.tasks.filter((queued) => queued.kind !== 'messages' || queued.space !== task.space);
+      state.tasks.unshift(task.kind === 'messages'
+        ? { ...task, token: undefined, dayPages: undefined, group: undefined }
+        : { ...task, token: undefined });
+    } else if (
       err instanceof GwsError &&
       ([
         'SCOPE_REQUIRED',

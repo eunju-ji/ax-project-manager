@@ -287,7 +287,11 @@ it.skipIf(!process.env.AX_AUTO_TEST_DB).each(['google', 'gws-work'])(
         'B',
       ]);
       expect(mocks.model.mock.calls[0][0].records[0]).not.toHaveProperty('actorPrincipal');
-      expect(await getWorkView(b, workspace)).toEqual(view);
+      const { role, version, ...memberData } = await getWorkView(b, workspace);
+      const { role: adminRole, version: adminVersion, ...adminData } = view;
+      expect([role, adminRole]).toEqual(['member', 'admin']);
+      expect(version).not.toBe(adminVersion);
+      expect(memberData).toEqual(adminData);
       const task = view.correctionData.tasks[0];
       await correctWork(b, workspace, {
         entity: 'task',
@@ -708,8 +712,9 @@ it.skipIf(!process.env.AX_AUTO_TEST_DB)(
       );
       expect(sheet['프로젝트 현황'][0].cells[2]).toBe('');
       expect(sheet['태스크'].map((r) => r.cells[2])).toEqual(['동명 팀원', '새 이름']);
+      const beforeDisconnect = await getWorkView(a, workspace);
       await disconnect(a, google.id);
-      expect((await getWorkView(a, workspace)).version).toBe(renamed.version);
+      expect((await getWorkView(a, workspace)).version).toBe(beforeDisconnect.version);
       await removeGithubAccount(a, github.id as string);
       await expect(getWorkView(a, workspace, renamed.version)).rejects.toMatchObject({
         status: 404,

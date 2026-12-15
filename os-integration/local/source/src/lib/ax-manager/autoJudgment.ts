@@ -1827,8 +1827,8 @@ export async function judgeTeam(
     const old = receipts.get(r.key);
     if (!old) return true;
     const outcome = receiptOutcome(old);
-    // An explained exclusion is final. A question waits for its answer or a new revision.
-    if (outcome === 'ignored') return false;
+    // Legacy final receipts did not distinguish a human exclusion from a model decision.
+    if (!old.outcome && outcome === 'ignored') return false;
     return (
       (old.revision !== r.revision && r.date >= old.date) ||
       (outcome === 'held' && old.revision === r.revision && old.rulesVersion !== rulesVersion)

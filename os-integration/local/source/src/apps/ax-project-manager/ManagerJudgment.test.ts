@@ -117,7 +117,7 @@ it('renders the progress bar, period, re-opened chip and the closed project sect
   )!;
   expect(row.querySelector('.wbs-progress')?.textContent).toContain('완료 1 · 진행 1 · 예정 1');
   expect(row.querySelectorAll('.progress-segments i')).toHaveLength(3);
-  expect(row.querySelector('.wbs-period')?.textContent).toContain('12/1–12/6');
+  expect(row.querySelector('.wbs-period')?.textContent).toContain('12/1~12/6');
   expect(row.querySelector('.wbs-period')?.textContent).toContain('마지막 활동 3일 전');
   expect(row.textContent).toContain('다시 열림');
   const other = [...doc.querySelectorAll('.wbs-project-row')].find((r) =>

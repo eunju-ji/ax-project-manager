@@ -275,7 +275,7 @@ describe('classificationReviews hasProposal', () => {
 describe('weekly report on the synthetic ledger', () => {
   const { makeView } = require('../upstream/server/core/view.cjs');
   const { correct } = require('../upstream/server/core/correction.cjs');
-  const fixture = require('../../../../../../../scripts/fixtures/manager-weekly-sample.json');
+  const fixture = require('./fixtures/manager-weekly-sample.json');
   const view = makeView(fixture);
   const tasks = new Map<string, Record<string, unknown>>(
     view.projects.flatMap((p: { tasks: { id: string }[] }) => p.tasks.map((t) => [t.id, t])),

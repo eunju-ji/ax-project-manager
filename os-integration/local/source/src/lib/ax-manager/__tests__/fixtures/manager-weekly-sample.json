@@ -1,0 +1,796 @@
+{
+  "demoAsOf": "2026-12-14",
+  "demoNotice": "합성 데이터",
+  "persons": [
+    {
+      "person_id": "p-kim",
+      "display_name": "김하늘",
+      "run_id": "run-sample-1"
+    },
+    {
+      "person_id": "p-park",
+      "display_name": "박도윤",
+      "run_id": "run-sample-1"
+    },
+    {
+      "person_id": "p-lee",
+      "display_name": "이서준",
+      "run_id": "run-sample-1"
+    }
+  ],
+  "projects": [
+    {
+      "project_id": "P-drive",
+      "name": "공유 드라이브 이관",
+      "kind": "ops",
+      "purpose": "팀별 개인 드라이브 자료를 공유 드라이브로 옮긴다",
+      "owner_id": "p-kim",
+      "lifecycle": "ongoing",
+      "state": "active",
+      "run_id": "run-sample-1",
+      "created_at": "2026-11-20T00:00:00Z"
+    },
+    {
+      "project_id": "P-search",
+      "name": "사내 문서 검색 실험",
+      "kind": "core",
+      "purpose": "공유 문서 검색 품질을 시험한다",
+      "owner_id": "p-lee",
+      "lifecycle": "ongoing",
+      "state": "active",
+      "run_id": "run-sample-1",
+      "created_at": "2026-11-20T00:00:00Z"
+    },
+    {
+      "project_id": "P-manager",
+      "name": "프로젝트 관리장",
+      "kind": "core",
+      "purpose": "주간 보고 자료를 원장에서 만든다",
+      "owner_id": "p-park",
+      "lifecycle": "ongoing",
+      "state": "active",
+      "run_id": "run-sample-1",
+      "created_at": "2026-11-20T00:00:00Z"
+    }
+  ],
+  "tasks": [
+    {
+      "plan_source": "activity",
+      "version": 1,
+      "run_id": "run-sample-1",
+      "created_at": "2026-11-25T00:00:00Z",
+      "summary": "",
+      "completion_criteria": "1·3팀 폴더 이동과 권한 확인",
+      "assigned_person_ids": [],
+      "task_id": "T-drive-13",
+      "project_id": "P-drive",
+      "title": "1·3팀 이관 완료",
+      "category": "운영·지원",
+      "status": "completed",
+      "assignee_id": "p-kim",
+      "start_date": "2026-12-01",
+      "due_date": "2026-12-11",
+      "completed_at": "2026-12-11",
+      "completion_basis": "3팀 이관 결과 검수표"
+    },
+    {
+      "plan_source": "activity",
+      "version": 1,
+      "run_id": "run-sample-1",
+      "created_at": "2026-11-25T00:00:00Z",
+      "summary": "",
+      "completion_criteria": "",
+      "assigned_person_ids": [],
+      "task_id": "T-drive-2",
+      "project_id": "P-drive",
+      "title": "2팀 이관 완료",
+      "category": "운영·지원",
+      "status": "in_progress",
+      "assignee_id": "p-park",
+      "start_date": "2026-12-08",
+      "due_date": "2026-12-18",
+      "eta": "2026-12-22",
+      "eta_basis": "2팀 일정 변경 요청 메일"
+    },
+    {
+      "plan_source": "activity",
+      "version": 1,
+      "run_id": "run-sample-1",
+      "created_at": "2026-11-25T00:00:00Z",
+      "summary": "",
+      "completion_criteria": "",
+      "assigned_person_ids": [],
+      "task_id": "T-drive-guide",
+      "project_id": "P-drive",
+      "title": "이관 안내문 배포",
+      "category": "운영·지원",
+      "status": "in_progress",
+      "assignee_id": "unknown",
+      "start_date": "2026-12-10",
+      "due_date": "2026-12-16"
+    },
+    {
+      "plan_source": "activity",
+      "version": 1,
+      "run_id": "run-sample-1",
+      "created_at": "2026-11-25T00:00:00Z",
+      "summary": "",
+      "completion_criteria": "",
+      "assigned_person_ids": [],
+      "task_id": "T-search-index",
+      "project_id": "P-search",
+      "title": "검색 색인 시범 구축",
+      "category": "제작·구현",
+      "status": "completed",
+      "assignee_id": "p-lee",
+      "start_date": "2026-12-01",
+      "due_date": "2026-12-12",
+      "completed_at": "2026-12-12",
+      "completion_basis": "색인 결과 공유"
+    },
+    {
+      "plan_source": "activity",
+      "version": 1,
+      "run_id": "run-sample-1",
+      "created_at": "2026-11-25T00:00:00Z",
+      "summary": "",
+      "completion_criteria": "",
+      "assigned_person_ids": [],
+      "task_id": "T-search-eval",
+      "project_id": "P-search",
+      "title": "검색 품질 평가표 작성",
+      "category": "검증",
+      "status": "in_progress",
+      "assignee_id": "p-kim",
+      "start_date": "2026-12-10",
+      "due_date": "2026-12-17"
+    },
+    {
+      "plan_source": "activity",
+      "version": 1,
+      "run_id": "run-sample-1",
+      "created_at": "2026-11-25T00:00:00Z",
+      "summary": "",
+      "completion_criteria": "",
+      "assigned_person_ids": [],
+      "task_id": "T-search-report",
+      "project_id": "P-search",
+      "title": "검색 실험 결과 보고서",
+      "category": "기획·설계",
+      "status": "planned",
+      "assignee_id": "p-lee",
+      "start_date": "2026-12-16",
+      "due_date": "2026-12-19",
+      "assigned_at": "2026-12-12"
+    },
+    {
+      "plan_source": "activity",
+      "version": 1,
+      "run_id": "run-sample-1",
+      "created_at": "2026-11-25T00:00:00Z",
+      "summary": "",
+      "completion_criteria": "",
+      "assigned_person_ids": [
+        "p-park",
+        "p-lee"
+      ],
+      "task_id": "T-mgr-weekly",
+      "project_id": "P-manager",
+      "title": "주간 보고 화면",
+      "category": "제작·구현",
+      "status": "in_progress",
+      "assignee_id": "p-park",
+      "start_date": "2026-12-07",
+      "due_date": "2026-12-16"
+    },
+    {
+      "plan_source": "activity",
+      "version": 1,
+      "run_id": "run-sample-1",
+      "created_at": "2026-11-25T00:00:00Z",
+      "summary": "",
+      "completion_criteria": "",
+      "assigned_person_ids": [],
+      "task_id": "T-mgr-sheet",
+      "project_id": "P-manager",
+      "title": "시트 주간 탭 정리",
+      "category": "제작·구현",
+      "status": "planned",
+      "assignee_id": "p-lee",
+      "assigned_at": "2026-12-11"
+    },
+    {
+      "plan_source": "activity",
+      "version": 1,
+      "run_id": "run-sample-1",
+      "created_at": "2026-11-25T00:00:00Z",
+      "summary": "",
+      "completion_criteria": "",
+      "assigned_person_ids": [],
+      "task_id": "T-mgr-ai",
+      "project_id": "P-manager",
+      "title": "AI 대화 연결 검토",
+      "category": "조사·분석",
+      "status": "in_progress",
+      "assignee_id": "p-kim",
+      "start_date": "2026-11-20",
+      "due_date": "2026-11-28"
+    }
+  ],
+  "worklogs": [
+    {
+      "worklog_id": "W01",
+      "task_id": "T-drive-13",
+      "performer_id": "p-kim",
+      "performed_at": "2026-12-02T01:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "1팀 폴더 구조 점검",
+      "summary": "1팀 폴더 구조 점검.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W02",
+      "task_id": "T-drive-13",
+      "performer_id": "p-park",
+      "performed_at": "2026-12-03T05:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "1팀 파일 이동",
+      "summary": "1팀 파일 이동.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W03",
+      "task_id": "T-drive-13",
+      "performer_id": "p-kim",
+      "performed_at": "2026-12-04T02:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "1팀 권한 대응표 작성",
+      "summary": "1팀 권한 대응표 작성.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W04",
+      "task_id": "T-drive-13",
+      "performer_id": "p-kim",
+      "performed_at": "2026-12-09T01:30:00Z",
+      "performed_at_precision": "datetime",
+      "title": "3팀 권한 대응표 작성",
+      "summary": "3팀 권한 대응표 작성.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W05",
+      "task_id": "T-drive-13",
+      "performer_id": "p-park",
+      "performed_at": "2026-12-10T04:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "3팀 파일 이동",
+      "summary": "3팀 파일 이동.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W06",
+      "task_id": "T-drive-13",
+      "performer_id": "p-kim",
+      "performed_at": "2026-12-11T06:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "이관 결과 검수",
+      "summary": "이관 결과 검수.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W07",
+      "task_id": "T-drive-2",
+      "performer_id": "p-park",
+      "performed_at": "2026-12-09T02:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "2팀 폴더 목록 정리",
+      "summary": "2팀 폴더 목록 정리.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W08",
+      "task_id": "T-drive-2",
+      "performer_id": "p-kim",
+      "performed_at": "2026-12-10T03:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "2팀 담당자 회의",
+      "summary": "2팀 담당자 회의.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W09",
+      "task_id": "T-drive-2",
+      "performer_id": "p-park",
+      "performed_at": "2026-12-11T05:30:00Z",
+      "performed_at_precision": "datetime",
+      "title": "2팀 권한 대응표 작성",
+      "summary": "2팀 권한 대응표 작성.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W10",
+      "task_id": "T-drive-2",
+      "performer_id": "p-park",
+      "performed_at": "2026-12-14T01:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "2팀 1차 이동",
+      "summary": "2팀 1차 이동.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W11",
+      "task_id": "T-search-index",
+      "performer_id": "p-lee",
+      "performed_at": "2026-12-01T02:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "색인 대상 폴더 선정",
+      "summary": "색인 대상 폴더 선정.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W12",
+      "task_id": "T-search-index",
+      "performer_id": "p-lee",
+      "performed_at": "2026-12-03T01:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "색인 스크립트 작성",
+      "summary": "색인 스크립트 작성.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W13",
+      "task_id": "T-search-index",
+      "performer_id": "p-lee",
+      "performed_at": "2026-12-03T07:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "색인 스크립트 오류 수정",
+      "summary": "색인 스크립트 오류 수정.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W14",
+      "task_id": "T-search-index",
+      "performer_id": "p-lee",
+      "performed_at": "2026-12-08T02:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "색인 결과 점검",
+      "summary": "색인 결과 점검.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W15",
+      "task_id": "T-search-index",
+      "performer_id": "p-kim",
+      "performed_at": "2026-12-08T06:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "검색 품질 기준 검토",
+      "summary": "검색 품질 기준 검토.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W16",
+      "task_id": "T-search-index",
+      "performer_id": "p-lee",
+      "performed_at": "2026-12-12T03:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "색인 결과 공유",
+      "summary": "색인 결과 공유.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W17",
+      "task_id": "T-search-eval",
+      "performer_id": "p-kim",
+      "performed_at": "2026-12-10T05:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "평가 질문 30개 작성",
+      "summary": "평가 질문 30개 작성.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W18",
+      "task_id": "T-search-eval",
+      "performer_id": "p-lee",
+      "performed_at": "2026-12-11T02:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "평가 질문 검토",
+      "summary": "평가 질문 검토.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W19",
+      "task_id": "T-search-eval",
+      "performer_id": "p-kim",
+      "performed_at": "2026-12-14T02:30:00Z",
+      "performed_at_precision": "datetime",
+      "title": "평가 기준 정리",
+      "summary": "평가 기준 정리.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W20",
+      "task_id": "T-mgr-weekly",
+      "performer_id": "p-park",
+      "performed_at": "2026-12-08T01:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "주간 보고 규칙 정리",
+      "summary": "주간 보고 규칙 정리.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W21",
+      "task_id": "T-mgr-weekly",
+      "performer_id": "p-lee",
+      "performed_at": "2026-12-10T06:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "주간 보고 집계 구현",
+      "summary": "주간 보고 집계 구현.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W22",
+      "task_id": "T-mgr-weekly",
+      "performer_id": "p-lee",
+      "performed_at": "2026-12-11T07:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "주간 보고 테스트 작성",
+      "summary": "주간 보고 테스트 작성.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W23",
+      "task_id": "T-mgr-weekly",
+      "performer_id": "p-park",
+      "performed_at": "2026-12-12T02:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "화면 시안 검토",
+      "summary": "화면 시안 검토.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W24",
+      "task_id": "T-mgr-weekly",
+      "performer_id": "p-lee",
+      "performed_at": "2026-12-13T23:30:00Z",
+      "performed_at_precision": "datetime",
+      "title": "텍스트 복사 구현",
+      "summary": "텍스트 복사 구현.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W25",
+      "task_id": "T-mgr-ai",
+      "performer_id": "p-kim",
+      "performed_at": "2026-11-30T03:00:00Z",
+      "performed_at_precision": "datetime",
+      "title": "AI 대화 내보내기 형식 조사",
+      "summary": "AI 대화 내보내기 형식 조사.",
+      "run_id": "run-sample-1"
+    },
+    {
+      "worklog_id": "W-guide-draft",
+      "task_id": "T-drive-guide",
+      "performer_id": "unknown",
+      "performed_at": "2026-12-12T00:00:00Z",
+      "performed_at_precision": "unknown",
+      "title": "이관 안내문 초안 작성",
+      "summary": "이관 안내문 초안 작성.",
+      "run_id": "run-sample-1"
+    }
+  ],
+  "sources": [
+    {
+      "source_key": "drive:map-1",
+      "run_id": "run-sample-1",
+      "availability": "available",
+      "service": "drive",
+      "kind": "file",
+      "file_id": "map-1",
+      "title": "1팀 권한 대응표",
+      "uri": "https://docs.google.com/spreadsheets/d/sample-map-1",
+      "created_at": "2026-12-03T05:00:00Z"
+    },
+    {
+      "source_key": "drive:map-3",
+      "run_id": "run-sample-1",
+      "availability": "available",
+      "service": "drive",
+      "kind": "file",
+      "file_id": "map-3",
+      "title": "3팀 권한 대응표",
+      "uri": "https://docs.google.com/spreadsheets/d/sample-map-3",
+      "created_at": "2026-12-09T01:30:00Z"
+    },
+    {
+      "source_key": "drive:map-2",
+      "run_id": "run-sample-1",
+      "availability": "available",
+      "service": "drive",
+      "kind": "file",
+      "file_id": "map-2",
+      "title": "2팀 권한 대응표",
+      "uri": "https://docs.google.com/spreadsheets/d/sample-map-2",
+      "created_at": "2026-12-11T05:30:00Z"
+    },
+    {
+      "source_key": "drive:eval",
+      "run_id": "run-sample-1",
+      "availability": "available",
+      "service": "drive",
+      "kind": "file",
+      "file_id": "eval",
+      "title": "검색 품질 평가표",
+      "uri": "https://docs.google.com/spreadsheets/d/sample-eval",
+      "created_at": "2026-12-10T05:00:00Z"
+    },
+    {
+      "source_key": "drive:mock",
+      "run_id": "run-sample-1",
+      "availability": "available",
+      "service": "drive",
+      "kind": "file",
+      "file_id": "mock",
+      "title": "주간 보고 화면 시안",
+      "uri": "https://docs.google.com/presentation/d/sample-mock",
+      "created_at": "2026-12-12T02:00:00Z"
+    },
+    {
+      "source_key": "github:commit:example-team/search-lab:a1b2c3d",
+      "run_id": "run-sample-1",
+      "availability": "available",
+      "service": "github",
+      "kind": "commit",
+      "title": "search-lab · 색인 스크립트 추가",
+      "uri": "https://github.com/example-team/search-lab/commit/a1b2c3d",
+      "created_at": "2026-12-03T01:00:00Z"
+    },
+    {
+      "source_key": "github:commit:example-team/manager:d4e5f6a",
+      "run_id": "run-sample-1",
+      "availability": "available",
+      "service": "github",
+      "kind": "commit",
+      "title": "manager · 주간 보고 집계 추가",
+      "uri": "https://github.com/example-team/manager/commit/d4e5f6a",
+      "created_at": "2026-12-10T06:00:00Z"
+    },
+    {
+      "source_key": "ai:claude_code:s-101:2026-12-08",
+      "run_id": "run-sample-1",
+      "availability": "available",
+      "service": "ai_chat",
+      "kind": "ai_chat",
+      "title": "Claude Code · data-lab",
+      "created_at": "2026-12-08T02:00:00Z"
+    },
+    {
+      "source_key": "ai:claude_code:s-205:2026-12-08",
+      "run_id": "run-sample-1",
+      "availability": "available",
+      "service": "ai_chat",
+      "kind": "ai_chat",
+      "title": "Claude Code · ax-manager",
+      "created_at": "2026-12-08T01:00:00Z"
+    },
+    {
+      "source_key": "ai:codex:s-310:2026-12-14",
+      "run_id": "run-sample-1",
+      "availability": "available",
+      "service": "ai_chat",
+      "kind": "ai_chat",
+      "title": "Codex · ax-manager",
+      "created_at": "2026-12-13T23:30:00Z"
+    }
+  ],
+  "links": [
+    {
+      "link_id": "L01",
+      "target_type": "worklog",
+      "target_id": "W02",
+      "evidence_type": "source",
+      "evidence_key": "drive:map-1",
+      "status": "confirmed",
+      "role": "산출물",
+      "decided_at": "2026-12-03T05:00:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L02",
+      "target_type": "worklog",
+      "target_id": "W03",
+      "evidence_type": "source",
+      "evidence_key": "drive:map-1",
+      "status": "confirmed",
+      "role": "산출물",
+      "decided_at": "2026-12-04T02:00:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L03",
+      "target_type": "worklog",
+      "target_id": "W04",
+      "evidence_type": "source",
+      "evidence_key": "drive:map-3",
+      "status": "confirmed",
+      "role": "산출물",
+      "decided_at": "2026-12-09T01:30:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L04",
+      "target_type": "worklog",
+      "target_id": "W06",
+      "evidence_type": "source",
+      "evidence_key": "drive:map-3",
+      "status": "confirmed",
+      "role": "산출물",
+      "decided_at": "2026-12-11T06:00:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L05",
+      "target_type": "worklog",
+      "target_id": "W09",
+      "evidence_type": "source",
+      "evidence_key": "drive:map-2",
+      "status": "confirmed",
+      "role": "산출물",
+      "decided_at": "2026-12-11T05:30:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L06",
+      "target_type": "worklog",
+      "target_id": "W10",
+      "evidence_type": "source",
+      "evidence_key": "drive:map-2",
+      "status": "confirmed",
+      "role": "산출물",
+      "decided_at": "2026-12-14T01:00:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L07",
+      "target_type": "worklog",
+      "target_id": "W12",
+      "evidence_type": "source",
+      "evidence_key": "github:commit:example-team/search-lab:a1b2c3d",
+      "status": "confirmed",
+      "role": "산출물",
+      "decided_at": "2026-12-03T01:00:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L08",
+      "target_type": "worklog",
+      "target_id": "W13",
+      "evidence_type": "source",
+      "evidence_key": "github:commit:example-team/search-lab:a1b2c3d",
+      "status": "confirmed",
+      "role": "산출물",
+      "decided_at": "2026-12-03T07:00:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L09",
+      "target_type": "worklog",
+      "target_id": "W14",
+      "evidence_type": "source",
+      "evidence_key": "ai:claude_code:s-101:2026-12-08",
+      "status": "confirmed",
+      "role": "참고",
+      "decided_at": "2026-12-08T02:00:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L10",
+      "target_type": "worklog",
+      "target_id": "W17",
+      "evidence_type": "source",
+      "evidence_key": "drive:eval",
+      "status": "confirmed",
+      "role": "산출물",
+      "decided_at": "2026-12-10T05:00:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L11",
+      "target_type": "worklog",
+      "target_id": "W18",
+      "evidence_type": "source",
+      "evidence_key": "drive:eval",
+      "status": "confirmed",
+      "role": "산출물",
+      "decided_at": "2026-12-11T02:00:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L12",
+      "target_type": "worklog",
+      "target_id": "W19",
+      "evidence_type": "source",
+      "evidence_key": "drive:eval",
+      "status": "confirmed",
+      "role": "산출물",
+      "decided_at": "2026-12-14T02:30:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L13",
+      "target_type": "worklog",
+      "target_id": "W20",
+      "evidence_type": "source",
+      "evidence_key": "ai:claude_code:s-205:2026-12-08",
+      "status": "confirmed",
+      "role": "참고",
+      "decided_at": "2026-12-08T01:00:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L14",
+      "target_type": "worklog",
+      "target_id": "W21",
+      "evidence_type": "source",
+      "evidence_key": "github:commit:example-team/manager:d4e5f6a",
+      "status": "confirmed",
+      "role": "산출물",
+      "decided_at": "2026-12-10T06:00:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L15",
+      "target_type": "worklog",
+      "target_id": "W22",
+      "evidence_type": "source",
+      "evidence_key": "github:commit:example-team/manager:d4e5f6a",
+      "status": "confirmed",
+      "role": "산출물",
+      "decided_at": "2026-12-11T07:00:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L16",
+      "target_type": "worklog",
+      "target_id": "W23",
+      "evidence_type": "source",
+      "evidence_key": "drive:mock",
+      "status": "confirmed",
+      "role": "산출물",
+      "decided_at": "2026-12-12T02:00:00Z",
+      "run_id": "run-sample-1"
+    },
+    {
+      "link_id": "L17",
+      "target_type": "worklog",
+      "target_id": "W24",
+      "evidence_type": "source",
+      "evidence_key": "ai:codex:s-310:2026-12-14",
+      "status": "confirmed",
+      "role": "참고",
+      "decided_at": "2026-12-13T23:30:00Z",
+      "run_id": "run-sample-1"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "run-sample-1",
+      "state": "complete"
+    }
+  ],
+  "reviews": [
+    {
+      "review_id": "RV-drive-2",
+      "kind": "completion",
+      "status": "open",
+      "subject_type": "task",
+      "subject_id": "T-drive-2",
+      "proposal": "2팀 이관 완료 보고 메일이 왔습니다. 완료로 볼까요?",
+      "run_id": "run-sample-1",
+      "version": 1
+    }
+  ],
+  "suppressions": [],
+  "sourceEvents": [],
+  "history": []
+}

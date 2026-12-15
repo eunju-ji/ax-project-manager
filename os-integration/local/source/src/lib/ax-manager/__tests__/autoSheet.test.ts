@@ -233,7 +233,7 @@ describe('native team sheet publisher', () => {
 
 // ADR 2026-12-14 §4: the sheet's weekly tab and the screen's 주간 보고 use the same rules.
 describe('weekly tab matches the screen report', () => {
-  const fixture = require('../../../../../../../scripts/fixtures/manager-weekly-sample.json');
+  const fixture = require('./fixtures/manager-weekly-sample.json');
   const model = require('../../../../public/ax-manager/model.js');
   const { makeView } = require('../upstream/server/core/view.cjs');
   const expected = {

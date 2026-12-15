@@ -29,7 +29,7 @@ export interface Evidence {
 }
 
 type Provider = 'google' | 'github';
-type SheetTask = { file: string; title: string; date: string } & (
+type SheetTask = { file: string; title: string; date: string; driveId?: string } & (
   | { kind: 'sheetTabs'; offset?: number }
   | {
       kind: 'sheetRows';
@@ -43,8 +43,9 @@ type SheetTask = { file: string; title: string; date: string } & (
 );
 type Task =
   | { kind: 'drive'; driveId?: string; catalog?: true; token?: string }
-  | { kind: 'gmail' | 'spaces'; token?: string }
-  | { kind: 'messages'; space: string; spaceType?: string; token?: string; since?: string }
+  | { kind: 'spaces'; token?: string }
+  | ({ kind: 'gmail' } & DailyPaging)
+  | ({ kind: 'messages'; space: string; spaceType?: string; since?: string } & DailyPaging)
   | SheetTask
   | { kind: 'installations'; page?: number }
   | { kind: 'repositories'; install: number; page?: number }
@@ -163,6 +164,50 @@ const linesWithin = (lines: string[]) => {
   return lines.map((line) => '· ' + workExcerpt(line, each)).join('\n');
 };
 
+// Store only page references in the durable cursor. Bodies are read transiently when a
+// multi-page daily group is complete. Replaying a worker page produces the same record.
+interface DailyPaging {
+  token?: string;
+  dayPages?: Record<string, (string | null)[]>;
+  group?: string;
+}
+export async function collectDailyPages<T extends { date: string }>(
+  task: DailyPaging,
+  read: (token?: string) => Promise<{ lines: T[]; next?: string | null }>,
+  queue: (page: DailyPaging) => void,
+  group: (line: T) => string,
+  build: (lines: T[]) => Evidence[],
+): Promise<Evidence[]> {
+  const dated = (line: T) => Number.isFinite(Date.parse(line.date));
+  if (task.group) {
+    const lines: T[] = [];
+    for (const token of task.dayPages?.[task.group] ?? []) {
+      const page = await read(token ?? undefined);
+      lines.push(...page.lines.filter((line) => dated(line) && group(line) === task.group));
+    }
+    return build(lines);
+  }
+  // Older cursors lack a group index. Rebuild it from the first page.
+  const token = task.dayPages ? task.token : undefined;
+  const page = await read(token);
+  if (!page.next && !Object.keys(task.dayPages ?? {}).length) return build(page.lines);
+  const index = task.dayPages ?? {};
+  const keys = new Set(page.lines.filter(dated).map(group));
+  for (const key of keys) (index[key] ??= []).push(token ?? null);
+  if (page.next) {
+    if (page.next === token) throw new Error('Daily collection cursor stalled');
+    queue({ token: page.next, dayPages: index });
+  } else {
+    for (const [key, tokens] of Object.entries(index).reverse()) {
+      queue({ token: undefined, group: key, dayPages: { [key]: tokens } });
+    }
+  }
+  return [];
+}
+
+export const dayStart = (instant: string) =>
+  new Date(kstDay(instant) + 'T00:00:00+09:00').toISOString();
+
 export interface ChatLine {
   name: string;
   text: string;
@@ -175,9 +220,12 @@ export interface ChatLine {
 /** One record per Chat space and Korean day. `space` is the full `spaces/<id>` name. */
 export function chatDayRecords(space: string, messages: ChatLine[]): Evidence[] {
   const unique = new Map<string, ChatLine>();
-  for (const m of messages)
-    if (m.text.trim() && !hasCredential(m.text) && Number.isFinite(Date.parse(m.date)))
-      unique.set(m.name, m);
+  for (const m of messages) {
+    if (m.text.trim() && !hasCredential(m.text) && Number.isFinite(Date.parse(m.date))) {
+      const previous = unique.get(m.name);
+      if (!previous || Date.parse(m.date) >= Date.parse(previous.date)) unique.set(m.name, m);
+    }
+  }
   return [...byDay([...unique.values()], () => 'chat:' + space)].flatMap(([key, day]) => {
     const speakers = new Set(day.map((m) => m.principal ?? m.speaker ?? '?'));
     const single = speakers.size === 1 ? day[0] : undefined;
@@ -360,6 +408,18 @@ export async function driveFile(file: DriveFile, access: string, excluded?: stri
     file.mimeType === 'application/vnd.google-apps.folder'
   )
     return [];
+  // A file can leave the shared drive after files.list, including metadata-only files.
+  const path = 'files/' + file.id;
+  let current: { driveId?: string; trashed?: boolean };
+  try {
+    current = await (await get('drive', path, access, {
+      supportsAllDrives: 'true', fields: 'driveId,trashed',
+    })).json();
+  } catch (err) {
+    if (missing(err)) return [];
+    throw err;
+  }
+  if (current.driveId !== file.driveId || current.trashed !== false) return [];
   let body = file.description ?? '';
   const mime = driveExports[file.mimeType];
   if (
@@ -367,7 +427,6 @@ export async function driveFile(file: DriveFile, access: string, excluded?: stri
     (mime || ['text/plain', 'text/markdown', 'text/csv'].includes(file.mimeType))
   ) {
     try {
-      const path = 'files/' + file.id;
       const res = mime
         ? await get('drive', path + '/export', access, { mimeType: mime })
         : await get('drive', path, access, { alt: 'media', supportsAllDrives: 'true' });
@@ -598,7 +657,10 @@ async function sheetPage(task: SheetTask, state: Cursor, access: string, exclude
       fields: 'driveId,trashed,parents',
     })
   ).json();
-  if (!file.driveId || file.trashed) return [];
+  if (!file.driveId || file.trashed !== false || (task.driveId && task.driveId !== file.driveId)) {
+    state.tasks = state.tasks.filter((item) => !('file' in item && item.file === task.file));
+    return [];
+  }
   if (task.kind === 'sheetTabs') {
     const meta: {
       sheets: {
@@ -630,6 +692,7 @@ async function sheetPage(task: SheetTask, state: Cursor, access: string, exclude
       ...tabs.slice(offset, offset + 8).map((s) => ({
         kind: 'sheetRows' as const,
         file: task.file,
+        driveId: file.driveId,
         title: task.title,
         date: task.date,
         tab: s.title,
@@ -763,38 +826,39 @@ async function googlePage(
       throw new Error('Google Drive가 전체 검색 결과를 반환하지 않았습니다.');
     next(data.nextPageToken);
     const sharedFiles = (data.files ?? []).filter((file) => file.driveId === task.driveId);
-    for (const f of sharedFiles) {
-      if (
-        f.mimeType === 'application/vnd.google-apps.spreadsheet' &&
-        f.capabilities?.canDownload !== false &&
-        googleId.test(f.id) &&
-        f.id !== sheetId &&
-        f.id !== excluded &&
-        !secretFile.test(f.name) &&
-        !hasCredential(f.name)
-      )
+    const perFile = await Promise.all(sharedFiles.map((file) => driveFile(file, access, excluded)));
+    for (const [i, file] of sharedFiles.entries()) {
+      const record = perFile[i][0];
+      if (record && file.mimeType === 'application/vnd.google-apps.spreadsheet' &&
+          file.capabilities?.canDownload !== false) {
         state.tasks.unshift({
           kind: 'sheetTabs',
-          file: f.id,
-          title: concise(f.name, 180),
-          date: f.modifiedTime,
+          file: file.id,
+          driveId: task.driveId,
+          title: record.title,
+          date: record.date,
         });
+      }
     }
-    return (
-      await Promise.all(sharedFiles.map((f) => driveFile(f, access, excluded)))
-    ).flat();
+    return perFile.flat();
   }
   if (task.kind === 'gmail') {
-    const res = await get('gmail', 'messages', access, {
-      maxResults: '8',
-      pageToken: task.token,
-      q: state.since ? 'after:' + Math.floor(Date.parse(state.since) / 1000) : undefined,
-      fields: 'nextPageToken,messages/id',
-    });
-    const data: { messages?: { id: string }[]; nextPageToken?: string } = await res.json();
-    next(data.nextPageToken);
-    return mailDayRecords(
-      (await Promise.all((data.messages ?? []).map((m) => mailMessage(m.id, access)))).flat(),
+    return collectDailyPages<MailLine>(
+      task,
+      async (token) => {
+        const since = state.since && dayStart(state.since);
+        const res = await get('gmail', 'messages', access, {
+          maxResults: '8', pageToken: token,
+          q: since ? 'after:' + (Math.floor(Date.parse(since) / 1000) - 1) : undefined,
+          fields: 'nextPageToken,messages/id',
+        });
+        const data: { messages?: { id: string }[]; nextPageToken?: string } = await res.json();
+        const lines = (await Promise.all((data.messages ?? []).map((m) => mailMessage(m.id, access)))).flat();
+        return { lines: lines.filter((m) => !state.historyStart || m.date >= state.historyStart), next: data.nextPageToken };
+      },
+      (page) => state.tasks.unshift({ ...task, ...page }),
+      (line) => line.threadId + ':' + kstDay(line.date),
+      (lines) => mailDayRecords(lines).filter((r) => !state.since || r.date >= state.since),
     );
   }
   if (task.kind === 'spaces') {
@@ -828,60 +892,60 @@ async function googlePage(
     throw new Error('잘못된 Chat 수집 위치입니다.');
   // Older saved cursors lack a verified space type. Rediscover those spaces on the next scan.
   if (task.spaceType !== 'SPACE' || !allowedSpaces?.has('spaces/' + task.space)) return [];
-  const parameters = { pageSize: '30', pageToken: task.token };
-  const messageFields = 'name,text,createTime,lastUpdateTime,sender(displayName,name)';
   const spacePath = 'spaces/' + task.space;
-  let messages: ChatMessage[];
-  if (task.since) {
-    // A creation-date message query misses edits of older messages. The events feed supplies both.
-    const eventData = ['messageCreatedEventData', 'messageUpdatedEventData'];
-    const batches = ['messageBatchCreatedEventData', 'messageBatchUpdatedEventData'];
-    const fields = [
-      ...eventData.map((k) => k + '/message(' + messageFields + ')'),
-      ...batches.map((k) => k + '/messages/message(' + messageFields + ')'),
-    ];
-    const res = await get('chat', spacePath + '/spaceEvents', access, {
-      ...parameters,
-      filter: `startTime="${task.since}" AND (eventTypes:"google.workspace.chat.message.v1.created" OR eventTypes:"google.workspace.chat.message.v1.updated")`,
-      fields: 'nextPageToken,spaceEvents(' + fields.join(',') + ')',
-    });
-    type MessageData = { message: ChatMessage };
-    interface Event {
-      messageCreatedEventData?: MessageData;
-      messageUpdatedEventData?: MessageData;
-      messageBatchCreatedEventData?: { messages: MessageData[] };
-      messageBatchUpdatedEventData?: { messages: MessageData[] };
-    }
-    const data: { spaceEvents?: Event[]; nextPageToken?: string } = await res.json();
-    next(data.nextPageToken);
-    const latest = new Map<string, ChatMessage>();
-    for (const e of data.spaceEvents ?? []) {
-      const entries = [
-        e.messageCreatedEventData,
-        e.messageUpdatedEventData,
-        ...(e.messageBatchCreatedEventData?.messages ?? []),
-        ...(e.messageBatchUpdatedEventData?.messages ?? []),
+  return collectDailyPages<ChatLine>(task, async (token) => {
+    const parameters = { pageSize: '30', pageToken: token };
+    let nextToken: string | undefined;
+    const messageFields = 'name,text,createTime,lastUpdateTime,sender(displayName,name)';
+    let messages: ChatMessage[];
+    if (task.since) {
+      // A creation-date message query misses edits of older messages. The events feed supplies both.
+      const eventData = ['messageCreatedEventData', 'messageUpdatedEventData'];
+      const batches = ['messageBatchCreatedEventData', 'messageBatchUpdatedEventData'];
+      const fields = [
+        ...eventData.map((k) => k + '/message(' + messageFields + ')'),
+        ...batches.map((k) => k + '/messages/message(' + messageFields + ')'),
       ];
-      for (const entry of entries)
-        if (entry?.message) latest.set(entry.message.name, entry.message);
+      const res = await get('chat', spacePath + '/spaceEvents', access, {
+        ...parameters,
+        filter: `startTime="${dayStart(task.since)}" AND (eventTypes:"google.workspace.chat.message.v1.created" OR eventTypes:"google.workspace.chat.message.v1.updated")`,
+        fields: 'nextPageToken,spaceEvents(' + fields.join(',') + ')',
+      });
+      type MessageData = { message: ChatMessage };
+      interface Event {
+        messageCreatedEventData?: MessageData;
+        messageUpdatedEventData?: MessageData;
+        messageBatchCreatedEventData?: { messages: MessageData[] };
+        messageBatchUpdatedEventData?: { messages: MessageData[] };
+      }
+      const data: { spaceEvents?: Event[]; nextPageToken?: string } = await res.json();
+      nextToken = data.nextPageToken;
+      const events: ChatMessage[] = [];
+      for (const e of data.spaceEvents ?? []) {
+        const entries = [
+          e.messageCreatedEventData,
+          e.messageUpdatedEventData,
+          ...(e.messageBatchCreatedEventData?.messages ?? []),
+          ...(e.messageBatchUpdatedEventData?.messages ?? []),
+        ];
+        for (const entry of entries)
+          if (entry?.message) events.push(entry.message);
+      }
+      messages = events;
+    } else {
+      const res = await get('chat', spacePath + '/messages', access, {
+        ...parameters,
+        filter: state.historyStart
+          ? `createTime > "${new Date(Date.parse(state.historyStart) - 1).toISOString()}"`
+          : undefined,
+        orderBy: 'createTime DESC',
+        fields: 'nextPageToken,messages(' + messageFields + ')',
+      });
+      const data: { messages?: ChatMessage[]; nextPageToken?: string } = await res.json();
+      nextToken = data.nextPageToken;
+      messages = data.messages ?? [];
     }
-    messages = [...latest.values()];
-  } else {
-    const res = await get('chat', spacePath + '/messages', access, {
-      ...parameters,
-      filter: state.historyStart
-        ? `createTime > "${new Date(Date.parse(state.historyStart) - 1).toISOString()}"`
-        : undefined,
-      orderBy: 'createTime DESC',
-      fields: 'nextPageToken,messages(' + messageFields + ')',
-    });
-    const data: { messages?: ChatMessage[]; nextPageToken?: string } = await res.json();
-    next(data.nextPageToken);
-    messages = data.messages ?? [];
-  }
-  return chatDayRecords(
-    spacePath,
-    messages.flatMap((m) => {
+    const lines = messages.flatMap((m) => {
       const id = m.name.split('/')[3];
       if (
         !m.name.startsWith('spaces/' + task.space + '/messages/') ||
@@ -898,8 +962,10 @@ async function googlePage(
           principal: m.sender?.name,
         },
       ];
-    }),
-  );
+    });
+    return { lines, next: nextToken };
+  }, (page) => state.tasks.unshift({ ...task, ...page }), (line) => kstDay(line.date),
+  (lines) => chatDayRecords(spacePath, lines).filter((r) => !task.since || r.date >= task.since));
 }
 
 type GithubTask = Exclude<Task, GoogleTask>;
@@ -1341,7 +1407,7 @@ async function githubPage(
     if (!line.trim() || hasCredential(line)) continue;
     const key = 'github:commits:' + task.repo + ':' + kstDay(date);
     const seen = (days[key] ??= []);
-    if (seen.some((c) => c.sha === row.sha) || seen.length >= 80) continue;
+    if (seen.some((c) => c.sha === row.sha)) continue;
     seen.push({
       sha: row.sha,
       line,
@@ -1489,12 +1555,19 @@ export async function collectSourcePage(
       warnings.push(`${task.kind} 읽기 권한을 확인하세요.`);
     } else if (
       e instanceof SourceError &&
-      'token' in task &&
-      task.token &&
+      (('token' in task && task.token) || ('group' in task && task.group)) &&
       (e.status === 410 || (e.status === 400 && /invalid/i.test(e.reason)))
     ) {
       // A provider token may expire between worker invocations. Replay this list from page one.
-      state.tasks.unshift({ ...task, token: undefined });
+      if (task.kind === 'gmail' || task.kind === 'messages') {
+        state.tasks = state.tasks.filter((queued) => !(
+          (task.kind === 'gmail' && queued.kind === 'gmail') ||
+          (task.kind === 'messages' && queued.kind === 'messages' && queued.space === task.space)
+        ));
+      }
+      state.tasks.unshift(task.kind === 'gmail' || task.kind === 'messages'
+        ? { ...task, token: undefined, dayPages: undefined, group: undefined }
+        : { ...task, token: undefined });
     } else if (
       !missing(e) &&
       !(task.kind === 'commits' && e instanceof SourceError && e.status === 409)

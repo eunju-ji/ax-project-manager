@@ -72,7 +72,11 @@ describe.skipIf(!process.env.AX_MANAGER_PREVIEW_INTEGRATION)('shared AX workspac
         reviews: [],
         isExample: false,
       });
-      expect(await getWorkView(owner, chosen)).toEqual(await getWorkView(member, chosen));
+      const { role: ownerRole, version: ownerVersion, ...ownerData } = await getWorkView(owner, chosen);
+      const { role: memberRole, version: memberVersion, ...memberData } = await getWorkView(member, chosen);
+      expect([ownerRole, memberRole]).toEqual(['admin', 'member']);
+      expect(ownerVersion).not.toBe(memberVersion);
+      expect(ownerData).toEqual(memberData);
       expect(await listWorkspaces(outsider)).toHaveLength(0);
       await expect(getWorkView(outsider, chosen)).rejects.toMatchObject({ status: 404 });
       await withUserScope(member, (tx) =>

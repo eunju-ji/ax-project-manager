@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { collectSourcePage, type Evidence } from '../autoSources';
+import { collectSourcePage, driveFile, type Evidence } from '../autoSources';
 import { sheetId } from '../sheetLocation';
 
 const stamp = '2024-08-13T01:00:00.000Z';
@@ -89,6 +89,7 @@ describe('automatic account sources', () => {
         }));
         return json({ nextPageToken: 'drive-next', files });
       }
+      if (path === '/drive/v3/files/doc') return json({ driveId: 'sharedDrive', trashed: false });
       if (path === '/drive/v3/files/doc/export')
         return new Response('시안 검토 시작\n연락 example@example.com');
       if (path.endsWith('/users/me/messages')) return json({ messages: [{ id: 'mailOne' }] });
@@ -352,11 +353,43 @@ describe('automatic account sources', () => {
     expect(urls.every((u) => u.pathname.startsWith('/user/installations'))).toBe(true);
   });
 
+  it('includes the 81st unique commit and counts a repeated SHA once', async () => {
+    const line = (i: number) => ({ sha: i.toString(16).padStart(40, '0'), line: 'change ' + i, date: stamp });
+    const repo = 'team/repo';
+    const key = 'github:commits:' + repo + ':2024-08-13';
+    mockFetch((url) => {
+      if (url.pathname.endsWith('/repositories')) return json({ repositories: [{ id: 7, full_name: repo }] });
+      return json([79, 80].map((i) => ({ sha: line(i).sha, commit: { message: line(i).line, committer: { date: stamp } } })));
+    });
+    const cursor = JSON.stringify({ version: 1, provider: 'github',
+      tasks: [{ kind: 'commits', repo, id: 7, install: 1, repoPage: 1, page: 5 }],
+      commitDays: { [key]: Array.from({ length: 80 }, (_, i) => line(i)) } });
+    const result = await collectSourcePage('github', 'test', cursor);
+    expect(result.records[0].key).toBe(key);
+    expect(result.records[0].title).toContain('80');
+    expect(result.records[0].text).toContain('81');
+    expect(result.records[0].text).toContain('change 80');
+  });
+
+  it('rebuilds the Gmail page index when a serialized group references an expired page', async () => {
+    const task = { kind: 'gmail', token: undefined, group: 'thread:2024-08-13',
+      dayPages: { 'thread:2024-08-13': ['expired'] } };
+    const cursor = JSON.stringify({ version: 1, provider: 'google', tasks: [task, task] });
+    mockFetch((url) => url.searchParams.get('pageToken') === 'expired'
+      ? json({ error: { errors: [{ reason: 'invalidPageToken' }] } }, 400)
+      : json({ messages: [] }));
+    const restart = await collectSourcePage('google', 'test', cursor);
+    expect(JSON.parse(restart.next!).tasks).toEqual([{ kind: 'gmail' }]);
+    expect((await collectSourcePage('google', 'test', restart.next)).next).toBeNull();
+  });
+
   it('groups the messages of one thread on one Korean day into one mail record', async () => {
     mockFetch((url) => {
       if (url.pathname === '/drive/v3/files' || url.pathname === '/v1/spaces') return json({});
       if (url.pathname.endsWith('/users/me/messages'))
-        return json({ messages: [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }] });
+        return url.searchParams.has('pageToken')
+          ? json({ messages: [{ id: 'm1' }] })
+          : json({ messages: [{ id: 'm2' }, { id: 'm3' }], nextPageToken: 'older' });
       const id = url.pathname.split('/').pop()!;
       // m3 arrives after midnight in Seoul (15:00 UTC), so it starts the next day's record.
       const at = { m1: '2024-08-13T01:00:00Z', m2: '2024-08-13T02:00:00Z', m3: '2024-08-13T15:30:00Z' }[id]!;
@@ -496,6 +529,40 @@ describe('automatic account sources', () => {
     expect(last.location).toBe('github:team/web');
   });
 
+  it('discards stale descriptions and skips media when shared-drive membership cannot be confirmed', async () => {
+    for (const metadata of [{ trashed: false }, { driveId: 'other', trashed: false },
+      { driveId: 'team', trashed: true }, { driveId: 'team' }]) {
+      const urls = mockFetch((url) => {
+        expect(url.searchParams.get('fields')).toBe('driveId,trashed');
+        expect(url.searchParams.get('supportsAllDrives')).toBe('true');
+        return json(metadata);
+      });
+      for (const mimeType of ['application/vnd.google-apps.document', 'text/plain', 'application/pdf']) {
+        const file = { id: 'moved', driveId: 'team', name: 'minutes', description: 'stale description',
+          mimeType, modifiedTime: stamp };
+        expect(await driveFile(file, 'test')).toEqual([]);
+      }
+      expect(urls.map((u) => u.pathname)).toEqual(Array(3).fill('/drive/v3/files/moved'));
+    }
+  });
+
+  it('never saves a moved spreadsheet title from a listing into its worker cursor', async () => {
+    const book = { driveId: 'team', modifiedTime: stamp, mimeType: 'application/vnd.google-apps.spreadsheet' };
+    const urls = mockFetch((url) => {
+      if (url.pathname === '/drive/v3/files') return json({ files: [
+        { ...book, id: 'moved', name: 'PRIVATE_TITLE' }, { ...book, id: 'ok', name: 'team workbook' },
+      ] });
+      return json(url.pathname.endsWith('/ok') ? { driveId: 'team', trashed: false } : { trashed: false });
+    });
+    const result = await collectSourcePage('google', 'test', JSON.stringify({
+      version: 1, provider: 'google', tasks: [{ kind: 'drive', driveId: 'team' }],
+    }));
+    expect(JSON.stringify(result)).not.toContain('PRIVATE_TITLE');
+    expect(JSON.parse(result.next!).tasks).toEqual([{ kind: 'sheetTabs', file: 'ok',
+      driveId: 'team', title: 'team workbook', date: stamp }]);
+    expect(urls).toHaveLength(3);
+  });
+
   it('keeps a shared-drive file creation as one dated activity record with its creator', async () => {
     mockFetch((url) => {
       if (url.pathname === '/drive/v3/files')
@@ -518,7 +585,9 @@ describe('automatic account sources', () => {
             },
           ],
         });
-      if (url.pathname === '/drive/v3/files/note') return new Response('회의 결정 사항');
+      if (url.pathname === '/drive/v3/files/note')
+        return url.searchParams.get('alt') === 'media' ? new Response('회의 결정 사항')
+          : json({ driveId: 'sharedDrive', trashed: false });
       if (url.pathname === '/drive/v3/files/note/revisions')
         return json({
           revisions: [
@@ -556,6 +625,7 @@ describe('automatic account sources', () => {
             },
           ],
         });
+      if (url.pathname === '/drive/v3/files/doc') return json({ driveId: 'sharedDrive', trashed: false });
       if (url.pathname.endsWith('/doc/export')) return new Response(text);
       if (url.pathname === '/v1/spaces') return json({});
       if (url.pathname.endsWith('/users/me/messages'))
@@ -736,7 +806,7 @@ describe('automatic account sources', () => {
             modifiedTime: stamp,
           })),
         });
-      if (url.pathname === '/drive/v3/files/workbook') return json({ driveId: 'sharedDrive' });
+      if (url.pathname === '/drive/v3/files/workbook') return json({ driveId: 'sharedDrive', trashed: false });
       if (url.hostname === 'gmail.googleapis.com' || url.hostname === 'chat.googleapis.com')
         return json({});
       if (url.pathname.endsWith('/spreadsheets/workbook'))

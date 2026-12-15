@@ -956,6 +956,10 @@ describe('v6 judgment apply', () => {
     expect(data.autoEvidence[0]).not.toHaveProperty('deferred');
     expect(await judgeTeam(data, [evidence])).toBe(data);
     expect(send).toHaveBeenCalledTimes(1);
+    reply(response([action]));
+    const revised = await judgeTeam(data, [{ ...evidence, revision: 'new', text: evidence.text + ' approved work' }]) as unknown as Ledger;
+    expect(revised.tasks).toHaveLength(1);
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it('no silent hold', async () => {

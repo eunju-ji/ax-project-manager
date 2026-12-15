@@ -7,6 +7,10 @@ afterEach(() => {
   sessionStorage.clear();
   window.history.replaceState(null, '', '/');
 });
+it('shows a collection stopped by the user', () => {
+  render(<GitHubRepositorySetup id="a" login="member" collection="사용자 요청으로 중지" />);
+  expect(screen.getByText('사용자 요청으로 중지')).toBeVisible();
+});
 it('prompts after login and checks the same account when the installer returns', async () => {
   window.history.replaceState(null, '', '/ax-manager?view=accounts&githubAccount=a');
   const fetcher = vi

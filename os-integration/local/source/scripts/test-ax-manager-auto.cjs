@@ -65,22 +65,9 @@ async function main() {
                       OR workspace_id IN (SELECT app_current_user_workspaces()));
         GRANT SELECT ON users,workspaces,workspace_members TO app_rls;
         GRANT UPDATE ON workspace_members TO app_rls`);
-      for (const file of [
-        '0140_ax_manager',
-        '0141_ax_manager_grants',
-        '0142_ax_manager_github_accounts',
-        '0143_ax_manager_team_workspace',
-        '0144_ax_manager_auto',
-        '0145_ax_manager_gws_work',
-        '0146_ax_manager_chat_spaces',
-        '0147_ax_manager_collection_schedule',
-        '0148_ax_manager_connected_members',
-        '0149_ax_manager_verified_join',
-        '0152_ax_manager_status_overview',
-        '0153_ax_manager_team_schedule',
-        '0155_ax_manager_backfill_done',
-        '0157_ax_manager_pr_demos',
-      ]) {
+      const migrations = path.join(repo, 'src/lib/db/migrations');
+      const journal = JSON.parse(fs.readFileSync(path.join(migrations, 'meta/_journal.json'), 'utf8'));
+      for (const { tag: file } of journal.entries.filter(entry => /^\d{4}_ax_manager(?:_|$)/.test(entry.tag))) {
         await owner.unsafe(
           fs.readFileSync(path.join(repo, 'src/lib/db/migrations', file + '.sql'), 'utf8'),
         );

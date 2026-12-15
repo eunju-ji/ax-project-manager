@@ -21,6 +21,7 @@ const page = (items: unknown[], nextCursor: string | null = null) => ({
   data: { items, nextCursor, coverage: { state: nextCursor ? 'page' : 'completeForQuery' }, meta },
 });
 const value = (v: unknown) => ({ ok: true, data: { value: v, meta } });
+const currentFile = (fileId: string) => value({ fileId, driveId: 'team-drive', trashed: false });
 const saved = (task: Record<string, unknown>) =>
   JSON.stringify({ version: 'gws-work/1', tasks: [task] });
 const mailKey = (messageId: string) => createHash('sha256').update(messageId).digest('hex');
@@ -53,6 +54,13 @@ it('reads Drive only through shared drives, never the recent-files list or My Dr
   expect(p.next).toBeNull();
 });
 
+it('skips a saved folder that is no longer a shared-drive root before querying activity', async () => {
+  call.mockResolvedValueOnce(value({ fileId: 'old', driveId: null, trashed: false }));
+  const result = await collectGwsSourcePage('a', saved({ kind: 'folderActivity', folder: 'old' }));
+  expect(result).toMatchObject({ records: [], next: null });
+  expect(operations()).toEqual(['drive.files.get']);
+});
+
 it('records one activity per shared-drive file and Korean day, and reads changed contents', async () => {
   call.mockResolvedValueOnce(page([{ driveId: 'team-drive' }]));
   const folders = await collectGwsSourcePage('a', saved({ kind: 'drives' }));
@@ -64,7 +72,7 @@ it('records one activity per shared-drive file and Korean day, and reads changed
     title,
     mimeType,
   });
-  call.mockResolvedValueOnce(
+  call.mockResolvedValueOnce(currentFile('team-drive')).mockResolvedValueOnce(
     page([
       { at: '2025-01-02T09:00:00.000Z', action: 'edit', actors: [self], targets: [target('one', '보고서')] },
       { at: date, action: 'edit', actors: [self], targets: [target('one', '보고서')] },
@@ -77,6 +85,7 @@ it('records one activity per shared-drive file and Korean day, and reads changed
         actors: [{ kind: 'user', personName: 'people/9', isCurrentUser: false }],
         targets: [
           target('doc', '계획', 'application/vnd.google-apps.document'),
+          target('private', 'PRIVATE_TITLE', 'application/vnd.google-apps.spreadsheet'),
           target('manager', '팀 관리장', 'application/vnd.google-apps.spreadsheet'),
           target(sheetId, '출력 시트', 'application/vnd.google-apps.spreadsheet'),
         ],
@@ -84,8 +93,12 @@ it('records one activity per shared-drive file and Korean day, and reads changed
       { at: date, action: 'move', actors: [self], targets: [target('moved', '이동')] },
     ]),
   );
+  call.mockResolvedValueOnce(currentFile('one')).mockResolvedValueOnce(currentFile('doc'))
+    .mockResolvedValueOnce(value({ fileId: 'private', driveId: null, trashed: false }));
   const p = await collectGwsSourcePage('a', folders.next, null, 'manager', undefined, { sub: '123' });
-  expect(call.mock.calls.at(-1)?.[2].input).toMatchObject({ folderId: 'team-drive' });
+  expect(call.mock.calls.filter((args) => args[2].operation === 'drive.files.get')
+    .map((args) => args[2].input)).toEqual(['team-drive', 'one', 'doc', 'private'].map((fileId) => ({ fileId })));
+  expect(JSON.stringify(p)).not.toContain('PRIVATE_TITLE');
   expect(p.records.map((r) => r.key).sort()).toEqual([
     'drive:doc:activity:2025-01-02',
     'drive:one:activity:2025-01-02',
@@ -144,7 +157,7 @@ it('uses Gmail search checkpoints, then collects one record per thread and Korea
     threadId: 't1',
     subject: '검토',
     from: [{ displayName: '담당자' }],
-    receivedAt: date,
+    receivedAt: new Date(Date.parse(date) - 60_000).toISOString(),
     snippet: '미리보기',
     rfcMessageId: '<same@invalid>',
     labelIds: ['SENT'],
@@ -286,26 +299,20 @@ it('leaves the actor unset when several people spoke in a space that day', async
     deletionState: 'present',
     sender: { resourceName: 'users/123', displayName: '나', isSelf: true },
   };
-  call.mockResolvedValueOnce(
-    page([
-      m,
-      {
-        ...m,
-        name: 'spaces/team/messages/b',
-        text: '확인했습니다',
-        sender: { resourceName: 'users/9', displayName: '민선', isSelf: false },
-      },
-    ]),
-  );
-  const p = await collectGwsSourcePage(
-    'a',
-    saved({ kind: 'messages', space: 'spaces/team', spaceType: 'SPACE' }),
-    null,
-    undefined,
-    undefined,
-    undefined,
-    new Set(['spaces/team']),
-  );
+  const first = page([m], 'older');
+  const last = page([{ ...m, name: 'spaces/team/messages/b', text: '확인했습니다',
+    sender: { resourceName: 'users/9', displayName: '민선', isSelf: false } }]);
+  call.mockResolvedValueOnce(first).mockResolvedValueOnce(last)
+    .mockResolvedValueOnce(first).mockResolvedValueOnce(last);
+  const read = (cursor: string) => collectGwsSourcePage('a', cursor, null, undefined, undefined,
+    undefined, new Set(['spaces/team']));
+  const discovery = await read(saved({ kind: 'messages', space: 'spaces/team', spaceType: 'SPACE' }));
+  expect(discovery.records).toEqual([]);
+  expect(discovery.next).not.toContain(m.text);
+  const indexed = await read(discovery.next!);
+  expect(indexed.records).toEqual([]);
+  const p = await read(indexed.next!);
+  expect(p.next).toBeNull();
   expect(p.records).toHaveLength(1);
   expect(p.records[0].actor).toBeUndefined();
   expect(p.records[0].actorPrincipal).toBeUndefined();
@@ -340,6 +347,17 @@ it('rejects changed accounts and malformed reads, warns on partials and restarts
   await expect(collectGwsSourcePage('a', t)).rejects.toThrow('RATE_LIMITED');
 });
 
+it('rebuilds the Chat index when a serialized group references an expired page', async () => {
+  const task = { kind: 'messages', space: 'spaces/team', spaceType: 'SPACE' };
+  const group = { ...task, token: undefined, group: '2025-01-02', dayPages: { '2025-01-02': ['expired'] } };
+  const cursor = JSON.stringify({ version: 'gws-work/1', tasks: [group, group] });
+  call.mockRejectedValueOnce(new GwsError('STALE_QUERY')).mockResolvedValueOnce(page([]));
+  const read = (c: string) => collectGwsSourcePage('a', c, null, undefined, undefined, undefined, new Set(['spaces/team']));
+  const restart = await read(cursor);
+  expect(JSON.parse(restart.next!).tasks).toEqual([task]);
+  expect((await read(restart.next!)).next).toBeNull();
+});
+
 it('retains recent edits of older chat messages on an incremental scan', async () => {
   const m = {
     name: 'spaces/team/messages/x',
@@ -370,6 +388,7 @@ it('retains recent edits of older chat messages on an incremental scan', async (
 
 it('reads original plain text via a server-bound handle', async () => {
   call
+    .mockResolvedValueOnce(currentFile('doc'))
     .mockResolvedValueOnce(value({ handleId: 'opaque' }))
     .mockResolvedValueOnce(
       value({ offset: 0, dataBase64: Buffer.from('다음 주에 승인 예정').toString('base64') }),
@@ -385,7 +404,7 @@ it('reads original plain text via a server-bound handle', async () => {
       drive: 'team-drive',
     }),
   );
-  expect(operations()).toEqual(['drive.files.export', 'content.read']);
+  expect(operations()).toEqual(['drive.files.get', 'drive.files.export', 'content.read']);
   expect(p.records[0].text).toBe('다음 주에 승인 예정');
   expect(p.records[0].location).toBe('drive:team-drive');
 });
@@ -394,7 +413,7 @@ it('screens secret columns and hidden rows, and skips a newly selected destinati
   const task = { kind: 'tabs', file: 'sheet1', title: '팀 계획', date, drive: 'team-drive' };
   const pin = { fileId: 'sheet1', stable: true, trashed: false },
     completeness = { state: 'complete' };
-  call.mockResolvedValueOnce(
+  call.mockResolvedValueOnce(currentFile('sheet1')).mockResolvedValueOnce(
     value({
       pin,
       completeness,
@@ -418,7 +437,7 @@ it('screens secret columns and hidden rows, and skips a newly selected destinati
     hiddenByFilter: false,
     cells: cells.map((s) => ({ v: { k: 'text', s } })),
   });
-  call.mockResolvedValueOnce(
+  call.mockResolvedValueOnce(currentFile('sheet1')).mockResolvedValueOnce(
     value({
       pin,
       completeness,
@@ -437,7 +456,23 @@ it('screens secret columns and hidden rows, and skips a newly selected destinati
   expect(result.records[0].key).toBe('drive:sheet1:tab:7:A1');
   expect(result.records[0].location).toBe('drive:team-drive');
   expect((await collectGwsSourcePage('a', p.next, null, 'sheet1')).records).toEqual([]);
-  expect(call).toHaveBeenCalledTimes(2);
+  expect(call).toHaveBeenCalledTimes(4);
+});
+
+it.each([
+  { kind: 'fileText', mime: 'text/plain' },
+  { kind: 'tabs' },
+  { kind: 'rows', tab: 7, label: '계획', first: 0, end: 1, left: 0, right: 1 },
+])('skips $kind after a file moves out of the original shared drive', async (task) => {
+  const cursor = saved({ ...task, file: 'one', drive: 'team-drive', date, title: '계획' });
+  for (const driveId of [null, undefined, 'other-drive']) {
+    const metadata = { fileId: 'one', trashed: false, ...(driveId === undefined ? {} : { driveId }) };
+    call.mockReset().mockResolvedValueOnce(value(metadata));
+    const result = await collectGwsSourcePage('a', cursor);
+    expect(result.records).toEqual([]);
+    expect(result.warnings ?? []).toHaveLength(driveId === undefined ? 1 : 0);
+    expect(operations()).toEqual(['drive.files.get']);
+  }
 });
 
 it('preserves other sources when content is unsupported, and fails closed on a sheet binding change', async () => {

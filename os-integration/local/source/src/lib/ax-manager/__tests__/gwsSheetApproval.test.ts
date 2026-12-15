@@ -73,6 +73,7 @@ function setup() {
     revision: 'v1',
     name: '팀',
     description: null,
+    role: 'member' as const,
     members: [{ id: 'user', name: 'OS 팀원' }],
   };
   vi.mocked(workspaceData).mockResolvedValue(team);

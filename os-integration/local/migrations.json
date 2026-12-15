@@ -120,6 +120,13 @@
       "when": 1779814000000,
       "tag": "0158_ax_manager_ai_chat_inbox",
       "breakpoints": true
+    },
+    {
+      "idx": 159,
+      "version": "7",
+      "when": 1779814100000,
+      "tag": "0159_ax_manager_pr_demo_privileges",
+      "breakpoints": true
     }
   ]
 }

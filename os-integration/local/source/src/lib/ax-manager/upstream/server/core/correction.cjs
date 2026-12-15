@@ -161,19 +161,21 @@ const dayOf=v=>typeof v!=='string'||!v?'':v.includes('T')?seoulDay(v):v.slice(0,
 const personSet=(data,id,field)=>(data.history||[]).some(h=>h.entity_type==='tasks'&&h.entity_id===id&&h.actor_id!=='system'&&h.result!=='rejected'&&h.after&&field in h.after&&JSON.stringify(h.before?.[field]??null)!==JSON.stringify(h.after[field]??null));
 function fillPlansFromWork(data,now){
  for(const t of data.tasks||[]){
-  if(t.merged_into||t.status==='cancelled'||(t.start_date&&(t.due_date||t.status!=='completed')))continue;
+  if(t.merged_into||t.status==='cancelled')continue;
+  // A date this function filled earlier keeps following the work; any other value is left alone.
+  const auto=t.auto_plan||(t.plan_basis==='실제 작업일'?{start_date:t.start_date,...(t.status==='completed'?{due_date:t.due_date}:{})}:{}),own=k=>!t[k]||t[k]===auto[k];
   const days=(data.worklogs||[]).filter(w=>w.task_id===t.task_id&&w.performed_at_precision!=='unknown').map(w=>dayOf(w.performed_at)).filter(date).sort();
   const done=t.status==='completed'?dayOf(t.completed_at):'';
   const after={};
-  if(!t.start_date&&!personSet(data,t.task_id,'start_date')&&(days[0]||done))after.start_date=days[0]||done;
-  if(done&&!t.due_date&&!personSet(data,t.task_id,'due_date'))after.due_date=done;
+  const first=days[0]||done;
+  if(first&&own('start_date')&&!personSet(data,t.task_id,'start_date')&&t.start_date!==first)after.start_date=first;
+  if(done&&own('due_date')&&!personSet(data,t.task_id,'due_date')&&t.due_date!==done)after.due_date=done;
   const s=after.start_date||t.start_date,d=after.due_date||t.due_date;
   if(s&&d&&s>d){delete after.start_date;if(t.start_date&&t.start_date>d)delete after.due_date;}
   if(!Object.keys(after).length)continue;
   const before=Object.fromEntries(Object.keys(after).map(k=>[k,t[k]??null]));
-  after.plan_basis='실제 작업일';
   // No version bump: a correction applies only its own fields, so a filled date is never lost.
-  Object.assign(t,after);
+  Object.assign(t,after,{plan_basis:'실제 작업일',auto_plan:{...auto,...after}});
   (data.history||=[]).push({change_id:'plan-from-work-'+t.task_id+'-'+now,entity_type:'tasks',entity_id:t.task_id,before,after,actor_id:'system',applied_at:now,result:'applied',reason:'계획 기간을 실제 작업일로 채움'});
  }
  return data;

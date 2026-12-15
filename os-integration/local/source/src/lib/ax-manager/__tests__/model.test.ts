@@ -329,6 +329,27 @@ describe('weekly report on the synthetic ledger', () => {
     expect(data.history).toHaveLength(2);
     expect(data.history[0]).toMatchObject({ actor_id: 'system' });
   });
+  it('moves an auto-filled plan start back when earlier work arrives, but not a planned one', () => {
+    const { fillPlansFromWork } = require('../upstream/server/core/correction.cjs');
+    const data = {
+      tasks: [
+        { task_id: 'a', status: 'in_progress', version: 1 },
+        { task_id: 'b', status: 'in_progress', start_date: '2026-12-09', version: 1 },
+      ],
+      worklogs: [
+        { task_id: 'a', performed_at: '2026-12-09T01:00:00Z' },
+        { task_id: 'b', performed_at: '2026-12-09T01:00:00Z' },
+      ],
+      history: [] as Record<string, unknown>[],
+    };
+    fillPlansFromWork(data, '2026-12-15T00:00:00Z');
+    expect(data.tasks[0].start_date).toBe('2026-12-09');
+    data.worklogs.push({ task_id: 'a', performed_at: '2026-12-04T01:00:00Z' }, { task_id: 'b', performed_at: '2026-12-04T01:00:00Z' });
+    fillPlansFromWork(data, '2026-12-15T01:00:00Z');
+    expect(data.tasks[0].start_date).toBe('2026-12-04');
+    // A plan written in the source stays.
+    expect(data.tasks[1].start_date).toBe('2026-12-09');
+  });
   it('never refills a plan date a person set or cleared', () => {
     const { fillPlansFromWork } = require('../upstream/server/core/correction.cjs');
     const data = {

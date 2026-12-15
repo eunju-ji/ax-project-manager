@@ -9158,6 +9158,36 @@ body {
 .admin-add input[name="goal"] {
   flex: 1 1 260px;
 }
+.admin-person {
+  display: grid;
+  grid-template-columns: minmax(160px, 240px) minmax(120px, 1fr) 130px 160px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--t2);
+}
+.admin-person input,
+.admin-person select {
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.admin-person-name {
+  padding: 5px 9px;
+}
+.admin-person-aliases,
+.admin-person-count {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--t1, 12px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .admin-closed {
   color: var(--muted);
   font-size: var(--t2);

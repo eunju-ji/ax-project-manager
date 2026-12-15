@@ -79,9 +79,67 @@ function correctProject(dataset,input,actor,id,now,role){
  touch('projects','project_id',before,{merged_into:into},reason);
  return {dataset:next,result:{ok:true,id:input.id,version:before.version,into}};
 }
+// People are merged or renamed by a workspace admin only, with projectOps.mergePersons semantics.
+// A connected person (a member's work account) always survives a merge.
+const connectedPerson=(data,pid)=>String(pid).startsWith('person-os-')||(data.workspacePersons||[]).some(m=>m.person_id===pid);
+function correctPerson(dataset,input,actor,id,now,role){
+ if(role!=='admin')fail('admin_required',403);
+ const {op,fields}=input;
+ if(!['update','merge'].includes(op))fail('invalid_operation');
+ if('task_version'in input)fail('invalid_field');
+ if(Object.keys(fields).some(k=>!(op==='merge'?['into']:['name']).includes(k)))fail('invalid_field');
+ for(const [k,v] of Object.entries(fields)){
+  if(typeof v!=='string')fail('invalid_value');
+  if(k==='name'&&(!v.trim()||[...v.trim()].length>80))fail('length_limit');
+ }
+ secret(fields);
+ const next=structuredClone(dataset);next.persons||=[];next.history||=[];
+ let seq=0;
+ const log=(table,entityId,before,after,reason)=>next.history.push({change_id:seq++?id+'-'+seq:id,entity_type:table,entity_id:entityId,actor_id:actor,before,after,reason,result:'applied',applied_at:now});
+ const touch=(table,key,row,values,reason)=>{const old=structuredClone(row);Object.assign(row,values,{version:(row.version||1)+1});log(table,row[key],old,structuredClone(row),reason);};
+ const before=next.persons.find(p=>p.person_id===input.id);
+ if(!before)fail('not_found',404);
+ if(before.merged_into)fail('person_merged',409);
+ if(!Number.isSafeInteger(input.version)||input.version!==(before.version||1))fail('version_conflict',409);
+ const aliasesOf=p=>Array.isArray(p.aliases)?p.aliases:[];
+ if(op==='update'){
+  // A connected person's name comes from the member profile on every read.
+  if(connectedPerson(next,before.person_id))fail('person_connected',409);
+  const name=fields.name.trim();
+  const aliases=aliasesOf(before).filter(a=>fold(a)!==fold(name));
+  if(fold(before.display_name)&&fold(before.display_name)!==fold(name)&&!aliases.some(a=>fold(a)===fold(before.display_name)))aliases.push(before.display_name);
+  touch('persons','person_id',before,{display_name:name,aliases},'human person update');
+  return {dataset:next,result:{ok:true,id:input.id,version:before.version}};
+ }
+ if(!fields.into)fail('required_field');
+ let into=fields.into;
+ for(let hop=0;hop<8;hop++){const p=next.persons.find(r=>r.person_id===into);if(!p?.merged_into)break;into=p.merged_into;}
+ let dst=next.persons.find(p=>p.person_id===into),src=before;
+ if(!dst)fail('merge_target_missing',404);
+ if(into===input.id)fail('merge_into_self');
+ if(connectedPerson(next,src.person_id)&&!connectedPerson(next,dst.person_id))[src,dst]=[dst,src];
+ const from=src.person_id,to=dst.person_id,reason='human person merge';
+ const swap=v=>v===from?to:v;
+ for(const t of next.tasks||[]){
+  const people=Array.isArray(t.assigned_person_ids)?t.assigned_person_ids:[];
+  const values={};
+  if(t.assignee_id===from)values.assignee_id=to;
+  if(people.includes(from))values.assigned_person_ids=[...new Set(people.map(swap))];
+  if(Object.keys(values).length)touch('tasks','task_id',t,values,reason);
+ }
+ for(const w of next.worklogs||[])if(w.performer_id===from)touch('worklogs','worklog_id',w,{performer_id:to},reason);
+ for(const m of next.workspacePersons||[])m.person_id=swap(m.person_id);
+ const aliases=[];
+ for(const name of [...aliasesOf(dst),src.display_name,...aliasesOf(src)].map(v=>String(v??'').trim()))
+  if(name&&fold(name)!==fold(dst.display_name)&&!aliases.some(a=>fold(a)===fold(name)))aliases.push(name);
+ touch('persons','person_id',dst,{aliases},reason);
+ touch('persons','person_id',src,{merged_into:to},reason);
+ return {dataset:next,result:{ok:true,id:from,version:src.version,into:to}};
+}
 function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
  if(!object(input)||Object.keys(input).some(k=>!['entity','op','id','version','task_version','fields'].includes(k))||!object(input.fields)||!actor||actor==='system')fail('invalid_correction');
  if(input.entity==='project')return correctProject(dataset,input,actor,id,now,role);
+ if(input.entity==='person')return correctPerson(dataset,input,actor,id,now,role);
  if(!['task','worklog','review'].includes(input.entity)||!['update','create','remove','decide','reopen'].includes(input.op))fail('invalid_correction');
  const {entity,op,fields}=input,table={task:'tasks',worklog:'worklogs',review:'reviews'}[entity],key=entity+'_id';
  if(op==='create'&&input.id!==undefined)fail('invalid_create_id');

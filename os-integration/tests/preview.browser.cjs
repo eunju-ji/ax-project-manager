@@ -331,7 +331,7 @@ async function adminPage(page) {
   const admin = page.locator(".admin-view");
   await admin.waitFor();
   const groups = () => admin.locator(".admin-group").evaluateAll((s) => s.map((x) => x.dataset.kind));
-  check(JSON.stringify(await groups()) === JSON.stringify(["hq", "core", "ops"]), "관리 화면 묶음이 다릅니다");
+  check(JSON.stringify(await groups()) === JSON.stringify(["hq", "core", "ops", "people"]), "관리 화면 묶음이 다릅니다");
   const form = admin.locator("#admin-add");
   await form.locator('[name="name"]').fill("합성 본부 과제");
   await form.locator('[name="goal"]').fill("합성 목표");
@@ -356,8 +356,26 @@ async function adminPage(page) {
   page.once("dialog", (d) => d.accept());
   await admin.locator(`[data-admin-merge="${id}"]`).selectOption("P-manager");
   await page.waitForFunction((pid) => !projects.some((p) => p.id === pid), id);
+  // People: 이서준 (p-lee) merged into 김하늘 (p-kim) leaves the 담당 filter; the tasks show 김하늘.
+  const people = admin.locator('.admin-group[data-kind="people"] .admin-person');
+  check((await people.count()) === 3, "관리 화면 사람 수가 다릅니다");
+  check(/태스크 \d+ · 작업 \d+/.test(await people.first().innerText()), "사람 건수가 없습니다");
+  page.once("dialog", (d) => d.accept());
+  await admin.locator('[data-admin-person-merge="p-lee"]').selectOption("p-kim");
+  await page.waitForFunction(() => !correctionData.persons.some((p) => p.id === "p-lee"));
+  const kim = admin.locator('.admin-person[data-person="p-kim"]');
+  check((await kim.locator(".admin-person-aliases").innerText()).includes("이서준"), "합친 이름이 별칭에 없습니다");
+  await page.screenshot({ path: path.join(evidence, "admin-people-sample.png"), fullPage: true });
   await admin.locator('[data-action="admin-close"]').click();
   await page.locator(".weekly-report-section").waitFor();
+  const owners = await page.locator("#ownerFilter option").allInnerTexts();
+  check(!owners.includes("이서준") && owners.includes("김하늘"), "합친 사람이 담당 필터에 남아 있습니다: " + owners);
+  const sheetOwner = await page.locator('#report-this .summary-task-row[data-task="T-mgr-sheet"] .layout-person').innerText();
+  check(sheetOwner.includes("김하늘") && !sheetOwner.includes("이서준"), "합친 사람의 태스크 담당이 바뀌지 않았습니다: " + sheetOwner);
+  check(
+    await page.evaluate(() => projects.flatMap((p) => p.tasks).filter((t) => ["T-search-index", "T-mgr-sheet"].includes(t.id)).every((t) => t.owner === "p-kim")),
+    "합친 사람의 태스크가 남은 사람에게 옮겨지지 않았습니다",
+  );
   console.log("local 관리 화면 검증 통과");
 }
 async function memberHasNoAdmin(browser) {

@@ -122,7 +122,9 @@ export async function workspaceData(
   const dataset = {
     ...raw,
     ...(raw.projects && { projects: raw.projects.map(({ display_owner: _label, ...p }) => p) }),
-    persons: [...new Map([...(raw.persons ?? []), ...connected].map(p => [p.person_id, p])).values()],
+    // The profile name wins; a stored record keeps its aliases, version and merge.
+    persons: [...[...(raw.persons ?? []), ...connected].reduce((all, p) =>
+      all.set(p.person_id, { ...all.get(p.person_id), ...p }), new Map<string, object>()).values()],
     workspacePersons,
   };
   const rosterVersion = createHash('sha256').update(JSON.stringify(row.members)).digest('hex');

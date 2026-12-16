@@ -71,6 +71,7 @@ interface Cursor {
   since?: string;
   historyStart?: string;
   tasks: Task[];
+  lastGoogleSource?: GoogleSource;
   // Commits seen during this scan, per repository day, so branch pages only ever grow a day record.
   commitDays?: Record<string, CommitLine[]>;
 }
@@ -786,7 +787,7 @@ async function googlePage(
   if (task.kind === 'sheetTabs' || task.kind === 'sheetRows')
     return sheetPage(task, state, access, excluded);
   const next = (token?: string) => {
-    if (token) state.tasks.unshift({ ...task, token });
+    if (token) state.tasks.push({ ...task, token });
   };
   if (task.kind === 'drive') {
     if (!task.driveId) {
@@ -798,8 +799,8 @@ async function googlePage(
         })
       ).json();
       if (page.nextPageToken)
-        state.tasks.unshift({ kind: 'drive', catalog: true, token: page.nextPageToken });
-      state.tasks.unshift(
+        state.tasks.push({ kind: 'drive', catalog: true, token: page.nextPageToken });
+      state.tasks.push(
         ...(page.drives ?? [])
           .filter((drive) => googleId.test(drive.id))
           .map((drive) => ({ kind: 'drive' as const, driveId: drive.id })),
@@ -831,14 +832,14 @@ async function googlePage(
     if (data.incompleteSearch)
       throw new Error('Google Drive가 전체 검색 결과를 반환하지 않았습니다.');
     if (data.nextPageToken)
-      state.tasks.unshift({ ...task, filesOnly: filesOnly || undefined, token: data.nextPageToken });
+      state.tasks.push({ ...task, filesOnly: filesOnly || undefined, token: data.nextPageToken });
     const sharedFiles = (data.files ?? []).filter((file) => file.driveId === task.driveId);
     const perFile = await Promise.all(sharedFiles.map((file) => driveFile(file, access, excluded)));
     for (const [i, file] of sharedFiles.entries()) {
       const record = perFile[i][0];
       if (record && file.mimeType === 'application/vnd.google-apps.spreadsheet' &&
           file.capabilities?.canDownload !== false) {
-        state.tasks.unshift({
+        state.tasks.push({
           kind: 'sheetTabs',
           file: file.id,
           driveId: task.driveId,
@@ -849,6 +850,8 @@ async function googlePage(
     }
     return perFile.flat();
   }
+  // Daily paging emits finished groups in reverse order for insertion at one position.
+  const dailyTail = state.tasks.length;
   if (task.kind === 'gmail') {
     return collectDailyPages<MailLine>(
       task,
@@ -863,7 +866,7 @@ async function googlePage(
         const lines = (await Promise.all((data.messages ?? []).map((m) => mailMessage(m.id, access)))).flat();
         return { lines: lines.filter((m) => !state.historyStart || m.date >= state.historyStart), next: data.nextPageToken };
       },
-      (page) => state.tasks.unshift({ ...task, ...page }),
+      (page) => state.tasks.splice(dailyTail, 0, { ...task, ...page }),
       (line) => line.threadId + ':' + kstDay(line.date),
       (lines) => mailDayRecords(lines).filter((r) => !state.since || r.date >= state.since),
     );
@@ -877,13 +880,13 @@ async function googlePage(
     const data: { spaces?: { name: string; spaceType: string }[]; nextPageToken?: string } =
       await res.json();
     next(data.nextPageToken);
-    for (const { name, spaceType } of (data.spaces ?? []).reverse()) {
+    for (const { name, spaceType } of data.spaces ?? []) {
       if (spaceType !== 'SPACE' || !allowedSpaces?.has(name)) continue;
       if (!/^spaces\/[\w-]+$/.test(name)) continue;
       const space = name.slice(7);
       const key = 'chat:space:' + space;
       collections.push(key);
-      state.tasks.unshift({
+      state.tasks.push({
         kind: 'messages',
         space,
         spaceType,
@@ -971,7 +974,7 @@ async function googlePage(
       ];
     });
     return { lines, next: nextToken };
-  }, (page) => state.tasks.unshift({ ...task, ...page }), (line) => kstDay(line.date),
+  }, (page) => state.tasks.splice(dailyTail, 0, { ...task, ...page }), (line) => kstDay(line.date),
   (lines) => chatDayRecords(spacePath, lines).filter((r) => !task.since || r.date >= task.since));
 }
 
@@ -1476,6 +1479,37 @@ async function githubPage(
   return records;
 }
 
+const googleSources = ['drive', 'gmail', 'chat', 'sheets'] as const;
+type GoogleSource = (typeof googleSources)[number];
+
+function googleSource(task: Task): GoogleSource | undefined {
+  switch (task.kind) {
+    case 'drive': case 'gmail': return task.kind;
+    case 'spaces': case 'messages': return 'chat';
+    case 'sheetTabs': case 'sheetRows': return 'sheets';
+  }
+}
+
+// Older v1 cursors can already contain thousands of sheet tasks before the first mail page.
+// Rotate source types, then take the oldest pending page within that source.
+function takeGoogleTask(state: Cursor) {
+  // A worker may be rechecking the evidence produced by an older cursor. Replay its
+  // original first choice once before persisting the new rotation.
+  const previous = state.lastGoogleSource;
+  const order: readonly GoogleSource[] = previous === undefined
+    ? ['drive', 'sheets', 'gmail', 'chat']
+    : googleSources;
+  const start = previous === undefined ? 0 : order.indexOf(previous) + 1;
+  for (let offset = 0; offset < order.length; offset++) {
+    const source = order[(start + offset) % order.length];
+    const index = state.tasks.findIndex(task => googleSource(task) === source);
+    if (index < 0) continue;
+    state.lastGoogleSource = source;
+    return state.tasks.splice(index, 1)[0];
+  }
+  return state.tasks.shift();
+}
+
 function start(provider: Provider, since?: string | null): Cursor {
   const stamp = since ? Date.parse(since) : NaN;
   return {
@@ -1524,13 +1558,8 @@ export async function collectSourcePage(
         return t.spaceType === 'SPACE' && allowedSpaces?.has('spaces/' + t.space);
       return true;
     });
-    // On a backfill, inspect direct evidence before expanding every spreadsheet into grid tiles.
-    const priority = (t: Task) =>
-      t.kind === 'drive' ? 0 : t.kind === 'sheetTabs' || t.kind === 'sheetRows' ? 1 :
-        t.kind === 'gmail' ? 2 : 3;
-    state.tasks.sort((a, b) => priority(a) - priority(b));
   }
-  const task = state.tasks.shift();
+  const task = provider === 'google' ? takeGoogleTask(state) : state.tasks.shift();
   if (!task) return { records: [], next: null };
   const google = ['drive', 'gmail', 'spaces', 'messages', 'sheetTabs', 'sheetRows'].includes(
     task.kind,
@@ -1572,9 +1601,11 @@ export async function collectSourcePage(
           (task.kind === 'messages' && queued.kind === 'messages' && queued.space === task.space)
         ));
       }
-      state.tasks.unshift(task.kind === 'gmail' || task.kind === 'messages'
+      const retry = task.kind === 'gmail' || task.kind === 'messages'
         ? { ...task, token: undefined, dayPages: undefined, group: undefined }
-        : { ...task, token: undefined });
+        : { ...task, token: undefined };
+      if (provider === 'google') state.tasks.push(retry);
+      else state.tasks.unshift(retry);
     } else if (
       !missing(e) &&
       !(task.kind === 'commits' && e instanceof SourceError && e.status === 409)

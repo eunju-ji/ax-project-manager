@@ -14,6 +14,7 @@
     'chatgpt.com',
   ];
   const safeUrl = (u) => {
+    if (!u) return '';
     try {
       const x = new URL(u);
       return x.protocol === 'https:' &&
@@ -24,17 +25,15 @@
       return '';
     }
   };
+  const koreaDate = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
+  });
   const kstDay = (v) =>
     typeof v !== 'string' || !Number.isFinite(Date.parse(v))
       ? ''
       : /^\d{4}-\d{2}-\d{2}$/.test(v)
         ? v
-        : new Intl.DateTimeFormat('sv-SE', {
-            timeZone: 'Asia/Seoul',
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-          }).format(new Date(v));
+        : koreaDate.format(new Date(v));
   // Execution facts are computed from worklogs, never stored (ADR 2026-12-14 §2–3).
   const execution = (t, taskLogs) => {
     const dated = taskLogs.filter((w) => w.performed_at_precision !== 'unknown' && kstDay(w.performed_at));
@@ -96,6 +95,23 @@
     const role = (l) => (roles.includes(l.role) ? roles.indexOf(l.role) : roles.length);
     const representative = (a, b) =>
       role(a) - role(b) || time(b.decided_at) - time(a.decided_at) || lexical(a.link_id, b.link_id);
+    const groupBy = (rows, keyOf) => {
+      const groups = new Map();
+      for (const row of rows) {
+        const key = keyOf(row);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(row);
+      }
+      return groups;
+    };
+    const logsByTask = groupBy(logs, (log) => log.task_id);
+    const linksByProject = groupBy(links, (link) => taskMap.get(link.taskId).project_id);
+    const bestWorklogLink = new Map();
+    for (const link of links) {
+      if (link.target_type !== 'worklog') continue;
+      const best = bestWorklogLink.get(link.target_id);
+      if (!best || representative(link, best) < 0) bestWorklogLink.set(link.target_id, link);
+    }
     const projects = unique(data.projects, 'project_id')
       .filter(
         (p) =>
@@ -105,12 +121,12 @@
       )
       .map((p) => {
         const projectTasks = tasks.filter((t) => t.project_id === p.project_id);
-        const projectLinks = links.filter((l) => projectTasks.some((t) => t.task_id === l.taskId));
-        const files = [...new Set(projectLinks.map((l) => l.sourceKey))]
+        const projectLinks = linksByProject.get(p.project_id) || [];
+        const bySource = groupBy(projectLinks, (link) => link.sourceKey);
+        const files = [...bySource.keys()]
           .sort(lexical)
           .map((key) => {
-            const candidates = projectLinks
-              .filter((l) => l.sourceKey === key)
+            const candidates = bySource.get(key)
               .sort(
                 (a, b) =>
                   time(b.decided_at) - time(a.decided_at) ||
@@ -191,7 +207,7 @@
             completionBasis: t.completion_basis || undefined,
             ...(kstDay(t.eta) ? { eta: kstDay(t.eta) } : {}),
             ...(typeof t.eta_basis === 'string' && t.eta_basis ? { etaBasis: t.eta_basis } : {}),
-            ...execution(t, logs.filter((w) => w.task_id === t.task_id)),
+            ...execution(t, logsByTask.get(t.task_id) || []),
             title: t.title,
             description: t.description || undefined,
             topic: t.category,
@@ -203,12 +219,9 @@
             ownerId: owner(t.assignee_id) ? t.assignee_id : '',
             assignedPersonIds: (t.assigned_person_ids || []).filter(id => owner(id)),
             createdAt: t.created_at || '',
-            subtasks: logs
-              .filter((w) => w.task_id === t.task_id)
+            subtasks: (logsByTask.get(t.task_id) || [])
               .map((w) => {
-                const link = projectLinks
-                  .filter((l) => l.target_type === 'worklog' && l.target_id === w.worklog_id)
-                  .sort(representative)[0];
+                const link = bestWorklogLink.get(w.worklog_id);
                 const precision = w.performed_at_precision;
                 const performedAt =
                   precision === 'unknown'

@@ -480,9 +480,9 @@ function taskDetailOwners(task) {
 function periodTasks() {
   return M.periodTasks(historyProjects(), week(), state.weekOwner);
 }
-function summaryTasks() {
-  const all = periodTasks(),
-    rows = all.filter((r) => matchesStatus(r.task, state.summaryStatus));
+function summaryTasks(all) {
+  const rows = state.summaryOpen ? all.filter((r) => matchesStatus(r.task, state.summaryStatus)) : [];
+  const range = week();
   let previous = '';
   return `<section class="summary-tasks" aria-labelledby="summary-tasks-heading"><div class="section-top"><h2 id="summary-tasks-heading"><button data-action="summary-toggle" data-source="heading" aria-expanded="${state.summaryOpen}" aria-controls="summary-tasks-panel"><span class="expand-chevron" aria-hidden="true" style="transform:rotate(${state.summaryOpen ? 0 : -90}deg)">${icon('chevron', 12)}</span>태스크 상세</button></h2>${
     state.summaryOpen
@@ -502,7 +502,7 @@ function summaryTasks() {
         previous = project.id;
         return (
           group +
-          `<tr class="summary-task-row" role="button" tabindex="0" data-action="summary-task" data-task="${esc(t.id)}" aria-haspopup="dialog" aria-label="${esc(t.title)} 열기"><td><span class="summary-task-name">${esc(cleanWbs(t.title))}</span><span class="row-open">열기</span></td><td>${esc(taskDetailOwners(t).join(', ') || '작성자 확인 필요')}</td><td>${esc(t.topic || '분류 기록 없음')}</td><td>${planStatus(t, true)}</td><td>${esc(plannedLabel(t))}</td><td>${esc(actualLabel(t))}</td><td>${esc(expectedLabel(t))}</td><td>${t.subtasks.filter((s) => s.performedAtPrecision !== 'unknown' && M.day(s.performedAt) >= week().start && M.day(s.performedAt) <= week().end && (state.weekOwner === '전체' || s.owner === state.weekOwner)).length}</td></tr>`
+          `<tr class="summary-task-row" role="button" tabindex="0" data-action="summary-task" data-task="${esc(t.id)}" aria-haspopup="dialog" aria-label="${esc(t.title)} 열기"><td><span class="summary-task-name">${esc(cleanWbs(t.title))}</span><span class="row-open">열기</span></td><td>${esc(taskDetailOwners(t).join(', ') || '작성자 확인 필요')}</td><td>${esc(t.topic || '분류 기록 없음')}</td><td>${planStatus(t, true)}</td><td>${esc(plannedLabel(t))}</td><td>${esc(actualLabel(t))}</td><td>${esc(expectedLabel(t))}</td><td>${t.subtasks.filter((s) => s.performedAtPrecision !== 'unknown' && M.day(s.performedAt) >= range.start && M.day(s.performedAt) <= range.end && (state.weekOwner === '전체' || s.owner === state.weekOwner)).length}</td></tr>`
         );
       })
       .join('') || '<tr><td colspan="8">태스크 없음</td></tr>'
@@ -581,7 +581,7 @@ function taskChecks(t) {
   if (noOwner) add('work', '작업자', noOwner);
   return checks;
 }
-const taskById = (id) => anyProject().flatMap((p) => p.tasks).find((t) => t.id === id);
+const reportTasks = new Map();
 function checkTags(t) {
   const checks = taskChecks(t);
   return checks.length
@@ -629,7 +629,7 @@ function reportRows(list) {
       previous = r.projectId;
       return (
         group +
-        `<tr class="summary-task-row" role="button" tabindex="0" data-action="summary-task" data-task="${esc(r.taskId)}" aria-haspopup="dialog" aria-label="${esc(r.title)} 열기"><td><span class="summary-task-name">${esc(cleanWbs(r.title))}</span>${checkTags(taskById(r.taskId))}</td><td class="layout-person">${esc([...new Set(r.owners.map(ownerName))].join(', ') || '미정')}</td><td><ul class="report-logs">${r.worklogs.map((w) => `<li>${esc(w)}</li>`).join('')}${r.moreWorklogs ? `<li>외 ${r.moreWorklogs}건</li>` : ''}</ul></td>${reportPlanCell(r)}<td>${esc(M.periodText(r.actualStart, r.actualEnd) || '—')}</td>${reportExpectedCell(r)}</tr>`
+        `<tr class="summary-task-row" role="button" tabindex="0" data-action="summary-task" data-task="${esc(r.taskId)}" aria-haspopup="dialog" aria-label="${esc(r.title)} 열기"><td><span class="summary-task-name">${esc(cleanWbs(r.title))}</span>${checkTags(reportTasks.get(r.taskId))}</td><td class="layout-person">${esc([...new Set(r.owners.map(ownerName))].join(', ') || '미정')}</td><td><ul class="report-logs">${r.worklogs.map((w) => `<li>${esc(w)}</li>`).join('')}${r.moreWorklogs ? `<li>외 ${r.moreWorklogs}건</li>` : ''}</ul></td>${reportPlanCell(r)}<td>${esc(M.periodText(r.actualStart, r.actualEnd) || '—')}</td>${reportExpectedCell(r)}</tr>`
       );
     })
     .join('');
@@ -653,14 +653,14 @@ function reportTable(label, groups) {
 function reportNeedCount(groups) {
   const ids = new Set();
   for (const [, list] of groups)
-    for (const r of list) if (r.open && taskChecks(taskById(r.taskId)).length) ids.add(r.taskId);
+    for (const r of list) if (r.open && taskChecks(reportTasks.get(r.taskId)).length) ids.add(r.taskId);
   return ids.size;
 }
 function reportWeekBlock(key, title, range, groups) {
   const open = state.reportOpen.has(key),
     need = reportNeedCount(groups),
     counts = groups.map(([name, list]) => `${name.replace(/^(지난주|이번 주) /, '')} ${list.length}`);
-  return `<div class="report-week"><button class="report-week-toggle" data-action="report-toggle" data-value="${key}" aria-expanded="${open}" aria-controls="report-${key}"><span aria-hidden="true">${open ? '⌄' : '›'}</span><strong>${title}</strong><small>${range}</small><span class="report-counts">${counts.join(' · ')}${need ? ` · <em>확인 필요 ${need}</em>` : ''}</span></button><div id="report-${key}" ${open ? '' : 'hidden'}>${reportTable(title, groups)}</div></div>`;
+  return `<div class="report-week"><button class="report-week-toggle" data-action="report-toggle" data-value="${key}" aria-expanded="${open}" aria-controls="report-${key}"><span aria-hidden="true">${open ? '⌄' : '›'}</span><strong>${title}</strong><small>${range}</small><span class="report-counts">${counts.join(' · ')}${need ? ` · <em>확인 필요 ${need}</em>` : ''}</span></button><div id="report-${key}" ${open ? '' : 'hidden'}>${open ? reportTable(title, groups) : ''}</div></div>`;
 }
 function weeklyReportSection() {
   const report = currentWeeklyReport(),
@@ -683,7 +683,7 @@ function weeklyReportSection() {
     ['이번 주 시작', report.thisWeek.starting],
   ])}${
     report.stalled.length
-      ? `<section class="stalled-work"><button data-action="layout-stalled" data-value="report" aria-expanded="${open}" aria-controls="report-stalled">${open ? '⌄' : '›'} 멈춤 ${report.stalled.length}</button><div id="report-stalled" ${open ? '' : 'hidden'}>${reportTable('멈춤', [['멈춤', report.stalled]])}</div></section>`
+      ? `<section class="stalled-work"><button data-action="layout-stalled" data-value="report" aria-expanded="${open}" aria-controls="report-stalled">${open ? '⌄' : '›'} 멈춤 ${report.stalled.length}</button><div id="report-stalled" ${open ? '' : 'hidden'}>${open ? reportTable('멈춤', [['멈춤', report.stalled]]) : ''}</div></section>`
       : ''
   }</section>`;
 }
@@ -778,7 +778,7 @@ function weekly() {
       ).length;
       return `<tr><th title="${esc(ownerName(owner))}">${esc(ownerName(owner))}</th><td>${assigned.size}개</td><td class="${review ? 'has-review' : ''}">${review}건</td></tr>`;
     })
-    .join('')}${unknownTasks.size ? `<tr class="owner-unknown"><th><span class="check-tag">작업자 미상</span></th><td>${unknownTasks.size}개</td><td>—</td></tr>` : ''}</tbody></table></div></aside></div>${summaryTasks()}</section>`;
+    .join('')}${unknownTasks.size ? `<tr class="owner-unknown"><th><span class="check-tag">작업자 미상</span></th><td>${unknownTasks.size}개</td><td>—</td></tr>` : ''}</tbody></table></div></aside></div>${summaryTasks(tasks)}</section>`;
 }
 function projectToolbar() {
   return `<div class="project-toolbar">${linearTheme() ? '' : `<strong class="project-list-label">모든 프로젝트 <span>${projects.length}</span></strong>`}<div class="toolbar-filters"><label class="searchbox">${icon('search', 16)}<input id="homeSearch" aria-label="프로젝트·태스크 검색" placeholder="프로젝트·태스크 검색" value="${esc(state.query)}"><kbd>/</kbd></label><label class="select-filter"><span class="sr-only">담당자</span><select id="ownerFilter">${['전체', ...teamOwners()].map((x) => `<option ${state.owner === x ? 'selected' : ''} value="${esc(x)}">${x === '전체' ? '모든 담당자' : esc(ownerName(x))}</option>`).join('')}</select></label>${statusFilters(projectFilterTasks(), state.projectStatus, 'project-status')}</div></div>${linearTheme() ? '' : `<div class="project-sort-note">${icon('sort', 14)} 최근 순</div>`}`;
@@ -1735,7 +1735,7 @@ function layoutFold(title, kind, open, body) {
   );
 }
 function layoutHome() {
-  const history = layoutFold('지난 기록', 'history', state.historyOpen, weekly() + heatmap()),
+  const history = layoutFold('지난 기록', 'history', state.historyOpen, state.historyOpen ? weekly() + heatmap() : ''),
     schedule = projectArea();
   return (
     layoutProjects() +
@@ -2885,6 +2885,9 @@ async function loadLocal(background = false) {
   const split = M.splitClosed(data.projects);
   projects.splice(0, projects.length, ...split.open);
   closedProjects = split.closed;
+  reportTasks.clear();
+  for (const project of anyProject())
+    for (const task of project.tasks) if (!reportTasks.has(task.id)) reportTasks.set(task.id, task);
   AX_DATA.reviews = data.reviews;
   AX_DATA.classificationReviews = data.classificationReviews || [];
   AX_DATA.worklogReviewIds = data.worklogReviewIds || {};

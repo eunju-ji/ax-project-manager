@@ -74,6 +74,8 @@ async function main() {
               (await report.locator("#report-this").isHidden()),
             "지난주·이번 주가 처음부터 펼쳐져 있습니다",
           );
+          check(!(await report.locator("#report-last tbody tr, #report-this tbody tr").count()),
+            "Collapsed report tables must render their rows on demand");
           await report.locator('[data-action="report-toggle"][data-value="last"]').click();
           await report.locator("#report-last").waitFor({ state: "visible" });
           await report.locator('[data-action="report-toggle"][data-value="this"]').click();
@@ -107,7 +109,12 @@ async function main() {
             (await tags("T-drive-2")).includes("완료 확인"),
             "완료 확인 태그가 없습니다",
           );
+          const stalled = report.locator('[data-action="layout-stalled"][data-value="report"]');
+          check(await report.locator("#report-stalled").isHidden(), "Collapsed stalled report must be hidden");
+          check(!(await report.locator("#report-stalled tbody tr").count()), "Collapsed rows were rendered");
+          await stalled.click();
           const groups = await reportGroups(report);
+          await stalled.click();
           check(
             JSON.stringify(groups) === JSON.stringify(expectedGroups),
             "주간 보고 묶음이 다릅니다: " + JSON.stringify(groups),

@@ -1,17 +1,15 @@
 /* Shared, dependency-free date and resource calculations. */
 (function (root) {
   const categories = ['기획·설계', '조사·분석', '제작·구현', '검증', '운영·지원'];
+  const koreaDate = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
+  });
   const day = (value) =>
     !value || !Number.isFinite(Date.parse(value))
       ? ''
       : /^\d{4}-\d{2}-\d{2}$/.test(value)
         ? value
-        : new Intl.DateTimeFormat('sv-SE', {
-            timeZone: 'Asia/Seoul',
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-          }).format(new Date(value));
+        : koreaDate.format(new Date(value));
   const addDays = (date, count) =>
     new Date(Date.parse(date + 'T00:00:00Z') + count * 86400000).toISOString().slice(0, 10);
   const weekRange = (date, offset = 0) => {

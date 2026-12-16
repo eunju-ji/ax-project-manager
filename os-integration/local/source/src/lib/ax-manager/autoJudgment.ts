@@ -1725,12 +1725,17 @@ function applyDecision(
   // One wrong item fails only the records it names. Everything else in the batch applies.
   const fail = (refs: number[]) => refs.forEach((ref) => outcomes[ref] && (outcomes[ref].failed = true));
   const isolated = <T>(refs: number[], step: () => T): T | undefined => {
-    const saved = structuredClone(merge.data);
+    // Steps append audit entries, and reopening a project can replace the array.
+    // Retain its original reference and boundary so either path can roll back.
+    const { history, ...tables } = merge.data;
+    const historyLength = history.length;
+    const saved = { ...structuredClone(tables), history };
     try {
       return step();
     } catch (error) {
       if (!(error instanceof JudgmentRejected)) throw error;
       for (const key of Object.keys(merge.data)) if (!(key in saved)) delete (merge.data as Row)[key];
+      history.length = historyLength;
       Object.assign(merge.data, saved);
       fail(refs);
       return undefined;

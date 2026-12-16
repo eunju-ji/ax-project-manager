@@ -56,6 +56,34 @@ afterEach(() => vi.unstubAllGlobals());
 const mailKey = (messageId: string) => createHash('sha256').update(messageId).digest('hex');
 
 describe('automatic account sources', () => {
+  it('excludes folders and shortcuts on the Drive server while keeping binary file evidence', async () => {
+    const urls = mockFetch(url => url.pathname === '/drive/v3/files'
+      ? json({files: [{id: 'report', driveId: 'team', name: 'Report.pdf',
+          mimeType: 'application/pdf', size: '4096', modifiedTime: stamp}]})
+      : json({driveId: 'team', trashed: false}));
+    const page = await collectSourcePage('google', 'test', JSON.stringify({
+      version: 1, provider: 'google', since: stamp, tasks: [{kind: 'drive', driveId: 'team'}],
+    }));
+    expect(urls[0].searchParams.get('q')).toBe([
+      'trashed = false', "mimeType != 'application/vnd.google-apps.folder'",
+      "mimeType != 'application/vnd.google-apps.shortcut'", `modifiedTime >= '${stamp}'`,
+    ].join(' and '));
+    expect(page.records).toMatchObject([{key: 'drive:report', driveFileBytes: 4096}]);
+  });
+
+  it.each([undefined, 'old-page'])('keeps the listing filter consistent across Drive pages (%s)', async token => {
+    const urls = mockFetch(url => json({files: [], nextPageToken:
+      url.searchParams.get('pageToken') === 'next-page' ? undefined : 'next-page'}));
+    const first = await collectSourcePage('google', 'test', JSON.stringify({
+      version: 1, provider: 'google', tasks: [{kind: 'drive', driveId: 'team', token}],
+    }));
+    await collectSourcePage('google', 'test', first.next);
+    const queries = urls.map(url => url.searchParams.get('q'));
+    expect(queries).toHaveLength(2);
+    expect(queries[1]).toBe(queries[0]);
+    expect(queries[0]?.includes('mimeType')).toBe(!token);
+  });
+
   it('checks saved spreadsheet cursors before requesting any sheet contents', async () => {
     const urls = mockFetch((url) => {
       expect(url.pathname).toBe('/drive/v3/files/oldPersonalSheet');

@@ -681,6 +681,31 @@ it.skipIf(!process.env.AX_AUTO_TEST_DB)(
       const [google] = await linkAccount(a, 'first', 'alias@example.test', 'test', true);
       const [github] = await saveGithubAccount(a, { githubId: '1', login: 'alias' }, tokens, true);
       const view = await getWorkView(a, workspace);
+      // A cache hit must succeed even when the application cannot SELECT the ledger column.
+      await admin`REVOKE SELECT ON ax_manager_workspaces FROM app_rls`;
+      try {
+        await admin`GRANT SELECT (workspace_id,is_example,updated_at) ON ax_manager_workspaces TO app_rls`;
+        await expect(getWorkView(a, workspace, view.version)).resolves.toEqual({
+          version: view.version, unchanged: true,
+        });
+        await expect(getWorkView(b, workspace, view.version)).rejects.toMatchObject({status: 404});
+      } finally {
+        await admin`REVOKE SELECT (workspace_id,is_example,updated_at) ON ax_manager_workspaces FROM app_rls`;
+        await admin`GRANT SELECT ON ax_manager_workspaces TO app_rls`;
+      }
+      const privateFields = {
+        history: [{change_id: 'audit-marker'}], autoEvidence: [{key: 'receipt-marker'}],
+        autoProjectSignals: [{name: 'private-candidate'}],
+      };
+      await admin`UPDATE ax_manager_workspaces SET dataset=dataset || ${admin.json(privateFields)}::jsonb,
+        updated_at=clock_timestamp() WHERE workspace_id=${workspace}`;
+      const refreshed = await getWorkView(a, workspace, view.version);
+      expect(refreshed.version).not.toBe(view.version);
+      expect(refreshed).toEqual({...view, version: refreshed.version});
+      for (const write of [false, true]) {
+        const raw = await withUserScope(a, tx => workspaceData(tx, a, workspace, write));
+        expect(raw.dataset).toMatchObject(privateFields);
+      }
       expect(view.connectedPersonIds).toEqual([actor]);
       expect(view.correctionData).toMatchObject({
         persons: expect.arrayContaining([

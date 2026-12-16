@@ -861,6 +861,39 @@ describe('team evidence judgment', () => {
     expect(unsettledKeys(out)).toEqual([]);
   });
 
+  it.each(['active', 'closed'])('retains exact prior and successful audit entries after a late rejection (project state %s)', async state => {
+    const old = {change_id: 'past', actor_id: 'editor', before: {aliases: ['a']}, after: {aliases: ['b']}};
+    const initial = {
+      ...snap(), projects: [...snap().projects, {project_id: 'other', name: 'Other', kind: 'core', state}],
+      history: [old],
+    };
+    // Both decisions cite the same evidence. The invalid log ID is checked after task and link writes.
+    const lateFailure = {...action, projectId: 'other', title: 'Rejected task',
+      work: [{...action.work[0], worklogId: 'unknown-log'}]};
+    vi.useFakeTimers({toFake: ['Date']});
+    vi.setSystemTime(new Date(monday));
+    try {
+      const runWith = async (actions: TaskDecision[]) => {
+        reply(response(actions));
+        const out = await judgeTeam(initial, [evidence]) as {
+          runs: {run_id: string}[]; history: {change_id: string}[];
+        };
+        expect(out.history[0]).toEqual(old);
+        // Each independent judgment allocates a new run ID and new audit IDs.
+        return JSON.stringify({...out, history: out.history.map((entry, i) =>
+          i ? {...entry, change_id: 'generated'} : entry)}).replaceAll(out.runs[0].run_id, 'test-run');
+      };
+      const accepted = await runWith([action]);
+      expect(accepted).toContain(action.work[0].title);
+      const validSibling = {...lateFailure, work: action.work};
+      expect(await runWith([action, validSibling])).toContain(lateFailure.title);
+      expect(JSON.parse(await runWith([action, lateFailure]))).toEqual(JSON.parse(accepted));
+      expect(initial.history).toEqual([old]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('retains applied siblings when feedback returns invalid JSON', async () => {
     const other = { ...evidence, key: 'drive:456' };
     reply({tasks:[action], ignored:[]});

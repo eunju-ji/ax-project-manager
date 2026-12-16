@@ -42,7 +42,7 @@ type SheetTask = { file: string; title: string; date: string; driveId?: string }
     }
 );
 type Task =
-  | { kind: 'drive'; driveId?: string; catalog?: true; token?: string }
+  | { kind: 'drive'; driveId?: string; catalog?: true; filesOnly?: true; token?: string }
   | { kind: 'spaces'; token?: string }
   | ({ kind: 'gmail' } & DailyPaging)
   | ({ kind: 'messages'; space: string; spaceType?: string; since?: string } & DailyPaging)
@@ -807,6 +807,12 @@ async function googlePage(
       return [];
     }
     const query = ['trashed = false'];
+    // A saved continuation must use the same query that produced its page token.
+    const filesOnly = !task.token || task.filesOnly;
+    if (filesOnly) query.push(
+      "mimeType != 'application/vnd.google-apps.folder'",
+      "mimeType != 'application/vnd.google-apps.shortcut'",
+    );
     if (state.since) query.push(`modifiedTime >= '${state.since}'`);
     const res = await get('drive', 'files', access, {
       q: query.join(' and '),
@@ -824,7 +830,8 @@ async function googlePage(
       await res.json();
     if (data.incompleteSearch)
       throw new Error('Google Drive가 전체 검색 결과를 반환하지 않았습니다.');
-    next(data.nextPageToken);
+    if (data.nextPageToken)
+      state.tasks.unshift({ ...task, filesOnly: filesOnly || undefined, token: data.nextPageToken });
     const sharedFiles = (data.files ?? []).filter((file) => file.driveId === task.driveId);
     const perFile = await Promise.all(sharedFiles.map((file) => driveFile(file, access, excluded)));
     for (const [i, file] of sharedFiles.entries()) {

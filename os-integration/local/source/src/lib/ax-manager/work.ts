@@ -76,12 +76,17 @@ export function listWorkspaces(userId: string) {
   );
 }
 
-export async function workspaceData(
+async function readWorkspace(
   tx: UserScopedTx,
   userId: string,
   workspaceId: string,
-  write: boolean,
+  mode: 'write' | 'full' | 'view' | 'version',
 ) {
+  const write = mode === 'write';
+  // Leave the audit trail and collection receipts in PostgreSQL on screen reads.
+  // Removing absent keys also works for snapshots from before automatic collection.
+  const datasetColumn = mode === 'version' ? sql`'{}'::jsonb` :
+    mode === 'view' ? sql`d.dataset - ARRAY['history','autoEvidence','autoProjectSignals']::text[]` : sql`d.dataset`;
   const [row] = await tx.execute<{
     dataset: object;
     isExample: boolean;
@@ -91,7 +96,7 @@ export async function workspaceData(
     role: 'admin' | 'member';
     members: { id: string; name: string }[];
   }>(sql`
-    SELECT d.dataset, d.is_example AS "isExample", d.updated_at::text AS revision, w.name,w.description,
+    SELECT ${datasetColumn} AS dataset, d.is_example AS "isExample", d.updated_at::text AS revision, w.name,w.description,
       m.role, roster.members
     FROM ax_manager_workspaces d JOIN workspaces w ON w.id=d.workspace_id
     JOIN workspace_members m ON m.workspace_id = d.workspace_id
@@ -109,6 +114,9 @@ export async function workspaceData(
     ${write ? sql`FOR UPDATE OF d FOR SHARE OF m` : sql``}`);
   if (!row) throw Object.assign(new Error('workspace_not_found'), { status: 404 });
   if (row.isExample) return row;
+  const rosterVersion = createHash('sha256').update(JSON.stringify(row.members)).digest('hex');
+  const revision = row.revision + '/' + rosterVersion;
+  if (mode === 'version') return { ...row, revision };
   const raw = row.dataset as { projects?: { display_owner?: string }[]; persons?: {person_id: string; display_name: string}[] };
   const connected = row.members.filter(m => connectedPersonId(raw.persons ?? [], m.id) === 'person-os-' + m.id).map((m) => ({
     person_id: 'person-os-' + m.id,
@@ -128,8 +136,11 @@ export async function workspaceData(
       all.set(p.person_id, { ...all.get(p.person_id), ...p }), new Map<string, object>()).values()],
     workspacePersons,
   };
-  const rosterVersion = createHash('sha256').update(JSON.stringify(row.members)).digest('hex');
-  return { ...row, dataset, revision: row.revision + '/' + rosterVersion };
+  return { ...row, dataset, revision };
+}
+
+export function workspaceData(tx: UserScopedTx, userId: string, workspaceId: string, write: boolean) {
+  return readWorkspace(tx, userId, workspaceId, write ? 'write' : 'full');
 }
 
 type WorkView = ReturnType<typeof makeView> & {
@@ -166,10 +177,16 @@ export function getWorkView(
 ): Promise<WorkView | { version: string; unchanged: true }>;
 export function getWorkView(userId: string, workspaceId: string, etag?: string | null): Promise<WorkView | {version: string; unchanged: true}> {
   return withUserScope(userId, async (tx) => {
-    const { dataset, isExample, revision, members, role } = await workspaceData(tx, userId, workspaceId, false);
-    // The role is part of the ETag so a role change is not hidden by a cached view.
-    const version = '"' + workspaceId + '/' + revision + '/' + role + '"';
-    if (etag === version) return { version, unchanged: true as const };
+    const versionOf = (row: {revision: string; role: string}) =>
+      '"' + workspaceId + '/' + row.revision + '/' + row.role + '"';
+    if (etag) {
+      const version = versionOf(await readWorkspace(tx, userId, workspaceId, 'version'));
+      if (etag === version) return { version, unchanged: true as const };
+    }
+    // Read current permissions, roster and data together, including after a stale ETag.
+    const row = await readWorkspace(tx, userId, workspaceId, 'view');
+    const { dataset, isExample, members, role } = row;
+    const version = versionOf(row);
     // The legacy view echoes full decided completion reviews. Classification evidence is private.
     const reviews = ((dataset as { reviews?: { kind?: string }[] }).reviews ?? []).filter(
       (r) => r.kind !== 'classification',

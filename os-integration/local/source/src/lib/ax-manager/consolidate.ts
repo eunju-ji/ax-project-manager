@@ -75,13 +75,50 @@ const openQuestion = (data: Snapshot, kind: QuestionKind, subject: string) =>
     (r) => r.status === 'open' && r.question_kind === kind && r.subject_id === subject,
   );
 
+const TASK_LIMIT = 60;
+const ROTATING_TASKS = 20;
+
+function selectTasks(data: Snapshot, projectId: string, tasks: Row[]) {
+  if (tasks.length <= TASK_LIMIT) return { rows: tasks, nextCursor: undefined };
+  const previous = [...data.runs].reverse().find((r) =>
+    r.trigger === 'consolidate' && Object.prototype.hasOwnProperty.call(r.task_cursors ?? {}, projectId));
+  const offset = Number((previous?.task_cursors as Row)?.[projectId] ?? 0) % tasks.length;
+  const rotate = tasks.concat(tasks.slice(0, ROTATING_TASKS)).slice(offset, offset + ROTATING_TASKS);
+  const byId = new Map(tasks.map((t) => [t.task_id, t]));
+  const work = new Map(data.worklogs.map((w) => [w.worklog_id, w.task_id]));
+  const selected = new Set<Row>();
+  for (let i = data.history.length - 1; i >= 0 && selected.size < 20; i--) {
+    const h = data.history[i];
+    if (h.result === 'rejected') continue;
+    const id = h.entity_type === 'tasks' ? h.entity_id :
+      h.entity_type === 'worklogs' ? work.get(h.entity_id) : undefined;
+    const t = byId.get(id);
+    if (t) selected.add(t);
+  }
+  for (const t of rotate) selected.add(t);
+  // Rare shared title words retrieve peers. Similarity alone never decides a merge.
+  const terms = (t: Row) => new Set(str(t.title).normalize('NFKC').toLowerCase()
+    .match(/[\p{L}\p{N}]{2,}/gu) ?? []);
+  const focus = new Set([...selected].flatMap((t) => [...terms(t)]));
+  const candidates = tasks.filter((t) => !selected.has(t)).map((t) => ({
+    t, terms: [...terms(t)].filter((w) => focus.has(w)),
+  }));
+  const counts = new Map<string, number>();
+  for (const c of candidates) for (const w of c.terms) counts.set(w, (counts.get(w) ?? 0) + 1);
+  const scored = candidates.map((c) => ({
+    t: c.t, score: c.terms.reduce((n, w) => n + 1 / counts.get(w)!, 0),
+  })).sort((a, b) => b.score - a.score);
+  return { rows: [...selected, ...scored.slice(0, TASK_LIMIT - selected.size).map((c) => c.t)],
+    nextCursor: (offset + ROTATING_TASKS) % tasks.length };
+}
+
 // Stored summaries only. Source bodies never enter the consolidation prompt.
-export function consolidationInput(data: Snapshot, projectIds: string[]): object {
+export function consolidationInput(data: Snapshot, projectIds: string[]) {
   const ids = new Set(projectIds.map((id) => finalProject(data, id)));
   const scoped = data.projects.filter((p) => ids.has(str(p.project_id)) && liveProject(data, p));
   return {
     projects: scoped.map((p) => {
-      const tasks = tasksOf(data, str(p.project_id));
+      const { rows: tasks, nextCursor } = selectTasks(data, str(p.project_id), tasksOf(data, str(p.project_id)));
       const taskIds = new Set(tasks.map((t) => t.task_id));
       return {
         id: p.project_id,
@@ -90,7 +127,9 @@ export function consolidationInput(data: Snapshot, projectIds: string[]): object
         lifecycle: p.lifecycle,
         state: p.state,
         goal: str(p.description).slice(0, 200) || undefined,
-        tasks: tasks.slice(0, 60).map((t) => ({
+        partial: nextCursor !== undefined,
+        nextCursor,
+        tasks: tasks.map((t) => ({
           id: t.task_id,
           title: str(t.title).slice(0, 120),
           summary: str(t.summary).slice(0, 160),
@@ -125,28 +164,34 @@ export function consolidationInput(data: Snapshot, projectIds: string[]): object
 }
 
 // Only ids that were in this project's prompt can be acted on.
-function valid(data: Snapshot, a: ConsolidationAction, projectId: string) {
+function valid(data: Snapshot, a: ConsolidationAction, projectId: string, input: ReturnType<typeof consolidationInput>) {
+  const scope = input.projects.find((p) => p.id === projectId);
+  if (!scope) return null;
+  const shown = new Set(scope.tasks.map((t) => t.id));
+  const projects = new Set([projectId, ...input.otherProjects.map((p) => p.id)]);
   const inProject = new Set(tasksOf(data, projectId).map((t) => str(t.task_id)));
   const ids = a.ids.filter((id) => id !== a.into);
   const text = [a.title, a.summary, a.reason].filter(Boolean).join('\n');
   if (!ids.length || secret.test(text)) return null;
-  const tasksOk = ids.every((id) => inProject.has(id));
-  const project = (id?: string) => !!id && !!projectRow(data, id);
+  const tasksOk = ids.every((id) => shown.has(id) && inProject.has(id));
+  const project = (id?: string) => !!id && projects.has(id) && !!projectRow(data, id);
   const hq = (id: string) => projectRow(data, id)?.kind === 'hq';
   switch (a.type) {
     case 'merge_tasks':
-      return tasksOk && !!a.into && inProject.has(a.into) ? ids : null;
+      return tasksOk && !!a.into && shown.has(a.into) && inProject.has(a.into) ? ids : null;
     case 'move_task':
       return tasksOk && project(a.into) && a.into !== projectId ? ids : null;
     case 'rename_task':
       return tasksOk && ids.length === 1 && a.title && a.summary ? ids : null;
     // An admin's 본부 프로젝트 can absorb others but is never merged away or closed automatically.
     case 'merge_projects':
-      return ids.every(project) && !ids.some(hq) && project(a.into) && [...ids, a.into].includes(projectId)
+      return !scope.partial && ids.every(project) && !ids.some(hq) && project(a.into) &&
+        [...ids, a.into!].includes(projectId) &&
+        [...ids, a.into!].every((id) => id === projectId || tasksOf(data, id).length <= TASK_LIMIT)
         ? ids
         : null;
     case 'close_project':
-      return ids.length === 1 && project(ids[0]) && !hq(ids[0]) ? ids : null;
+      return !scope.partial && ids.length === 1 && ids[0] === projectId && project(projectId) && !hq(ids[0]) ? ids : null;
   }
 }
 
@@ -321,14 +366,32 @@ export function applyConsolidation(
   projectId: string,
   now: string,
   run?: string,
+  input = consolidationInput(data, [projectId]),
 ): Snapshot {
+  const partial = input.projects.some((p) => p.id === projectId && p.partial);
+  const projectTaskIds = new Set(data.tasks.filter((t) => t.project_id === projectId).map((t) => t.task_id));
+  let slots = 3 - data.reviews.filter((r) => r.status === 'open' && r.proposed_action &&
+    projectTaskIds.has(r.subject_id)).length;
   let next = data;
   for (const a of actions) {
-    const ids = valid(next, a, projectId);
+    const ids = valid(next, a, projectId, input);
     if (!ids) continue;
-    const automatic = a.type !== 'close_project' && a.confidence >= AUTO_APPLY_CONFIDENCE;
+    if (a.type === 'merge_tasks') {
+      const members = new Set([...ids, a.into!]);
+      const overlaps = next.reviews.some((r) => {
+        const prior = r.proposed_action as ConsolidationAction | undefined;
+        return prior?.type === 'merge_tasks' && [prior.into, ...prior.ids]
+          .filter((id) => id && members.has(id)).length >= 2;
+      });
+      if (overlaps) continue;
+      if (next.tasks.some((t) => members.has(str(t.task_id)) &&
+        Object.keys(t).some((field) => guarded(next, t, 'tasks', field)))) continue;
+    }
+    if (partial && (slots <= 0 || a.confidence < AUTO_APPLY_CONFIDENCE)) continue;
+    const automatic = !partial && a.type !== 'close_project' && a.confidence >= AUTO_APPLY_CONFIDENCE;
     // A proposal already asked (open or answered) waits for, or keeps, the person's answer.
     if (automatic && next.reviews.some((r) => r.review_id === proposalKey(a, ids))) continue;
+    if (partial) slots--;
     next = automatic ? apply(next, a, ids, now) : askAbout(next, a, ids, now, run);
   }
   return next;
@@ -466,11 +529,18 @@ export function roundProjects(data: Snapshot, since: string | null): string[] {
       .map((r) => r.run_id),
   );
   const ids = new Set<string>();
+  const taskProjects = new Map((data.tasks ?? []).map((t) => [t.task_id, t.project_id]));
+  const workProjects = new Map((data.worklogs ?? []).map((w) =>
+    [w.worklog_id, taskProjects.get(w.task_id) ?? w.project_id]));
   for (const h of data.history ?? []) {
-    if (!runs.has(h.run_id)) continue;
+    if (!runs.has(h.run_id) || h.result === 'rejected') continue;
+    if (h.entity_type === 'worklogs') {
+      const project = str(workProjects.get(h.entity_id));
+      if (project) ids.add(project);
+    }
     if (h.entity_type === 'projects') ids.add(str(h.entity_id));
     if (h.entity_type === 'tasks') {
-      const project = str(data.tasks?.find((t) => t.task_id === h.entity_id)?.project_id);
+      const project = str(taskProjects.get(h.entity_id));
       if (project) ids.add(project);
     }
   }
@@ -488,15 +558,19 @@ export async function consolidate(
   const start = withTables(data);
   let next = structuredClone(start);
   let model: 'applied' | 'unavailable' | 'partial' = 'applied';
+  const cursors: Record<string, number> = Object.create(null);
   for (const projectId of new Set(projectIds.map((id) => finalProject(start, id)))) {
     if (!projectRow(next, projectId)) continue;
     try {
+      const input = consolidationInput(next, [projectId]);
       const result = await requestModel(
         'consolidate',
-        consolidationInput(next, [projectId]),
+        input,
         consolidation,
       );
-      next = applyConsolidation(next, result.actions, projectId, now, run);
+      next = applyConsolidation(next, result.actions, projectId, now, run, input);
+      const cursor = input.projects[0].nextCursor;
+      if (cursor !== undefined) cursors[projectId] = cursor;
     } catch (error) {
       console.warn('[ax-manager] 회차 끝 정리 AI 제안 건너뜀', projectId, String(error));
       if (error instanceof JudgmentRejected) {
@@ -508,13 +582,14 @@ export async function consolidate(
     }
   }
   next = stalePlans(closeCandidates(next, now, run), now, backfillDone, run);
-  if (isDeepStrictEqual(next, start)) return data;
+  if (!Object.keys(cursors).length && isDeepStrictEqual(next, start)) return data;
   next.runs.push({
     run_id: run,
     state: 'complete',
     trigger: 'consolidate',
     collected_at: now,
     consolidation: model,
+    ...(Object.keys(cursors).length > 0 && { task_cursors: cursors }),
     model_provider: process.env.AX_MANAGER_AI_PROVIDER || 'ollama',
     rules_version: 'ax-team-v7',
   });

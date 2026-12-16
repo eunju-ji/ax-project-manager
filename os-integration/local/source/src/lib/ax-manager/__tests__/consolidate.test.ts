@@ -361,6 +361,9 @@ describe('round scope', () => {
       { entity_type: 'projects', entity_id: 'A', run_id: 'new' },
     );
     expect(roundProjects(data, daysAgo(1))).toEqual(['A']);
+    data.worklogs.push({ worklog_id: 'recent', task_id: 't3' });
+    data.history.push({ entity_type: 'worklogs', entity_id: 'recent', run_id: 'new' });
+    expect(roundProjects(data, daysAgo(1))).toEqual(['A', 'B']);
     expect(roundProjects(data, null)).toEqual([]);
   });
 
@@ -370,5 +373,69 @@ describe('round scope', () => {
     model.mockResolvedValue({ actions: [] });
     const data = base();
     expect(await consolidate(data, ['A'], now, true)).toBe(data);
+  });
+});
+
+describe('large project consolidation', () => {
+  function large() {
+    const data = base();
+    data.tasks = Array.from({ length: 620 }, (_, i) => ({
+      task_id: 't' + i, project_id: 'A', title: '항목' + i, status: 'in_progress',
+    }));
+    data.tasks[619].title = '온도계 검수 초안';
+    data.tasks[410].title = '온도계 검수';
+    data.worklogs.push({ worklog_id: 'active', task_id: 't619' });
+    data.history.push({ entity_type: 'worklogs', entity_id: 'active' });
+    return data;
+  }
+
+  it('includes changed work and a relevant peer, rotates even on empty responses', async () => {
+    let data = large();
+    const seen = new Set<string>();
+    model.mockResolvedValue({ actions: [] });
+    for (let i = 0; i < 31; i++) {
+      data = await consolidate(data, ['A'], now, false);
+      const project = model.mock.lastCall![1].projects[0];
+      const ids: string[] = project.tasks.map((t: { id: string }) => t.id);
+      expect(ids).toHaveLength(60);
+      expect(ids).toContain('t619');
+      expect(ids).toContain('t410');
+      for (const id of ids) seen.add(id);
+    }
+    expect(seen.size).toBe(620);
+    expect(model).toHaveBeenCalledTimes(31);
+  });
+
+  it('only asks about visible, confident groups and caps pending questions', async () => {
+    model.mockResolvedValue({ actions: [
+      action({ type: 'merge_tasks', ids: ['t619'], into: 't401' }),
+      action({ type: 'merge_tasks', ids: ['t401'], into: 't619' }),
+      action({ type: 'merge_projects', ids: ['A'], into: 'B' }),
+      action({ type: 'merge_tasks', ids: ['t2'], into: 't1', confidence: 0.6 }),
+      ...[3, 5, 7, 9].map((i) => action({ type: 'merge_tasks', ids: ['t'+i], into: 't'+(i+1) })),
+    ] });
+    const data = large();
+    const out = await consolidate(data, ['A'], now, false);
+    expect(out.tasks).toEqual(data.tasks);
+    expect(out.projects).toEqual(data.projects);
+    expect(out.reviews.map((r) => r.subject_id)).toEqual(['t3', 't5', 't7']);
+    expect((await consolidate(out, ['A'], now, false)).reviews).toEqual(out.reviews);
+  });
+
+  it('rejects both directions of a project merge with a large project seen only by name', async () => {
+    const data = large();
+    data.tasks.push({ task_id: 'small', project_id: 'B', status: 'in_progress' });
+    for (const [from, into] of [['A', 'B'], ['B', 'A']]) {
+      model.mockResolvedValue({ actions: [action({ type: 'merge_projects', ids: [from], into })] });
+      expect(await consolidate(data, ['B'], now, false)).toEqual(data);
+    }
+  });
+
+  it('preserves a human-edited task and its linked work even on a confident merge', async () => {
+    const data = base();
+    data.history.push({ entity_type: 'tasks', entity_id: 't1', actor_id: 'person',
+      before: { title: '자료' }, after: { title: '연말 리뷰 자료' } });
+    model.mockResolvedValue({ actions: [action({ type: 'merge_tasks', ids: ['t1'], into: 't2' })] });
+    expect(await consolidate(data, ['A'], now, false)).toEqual(data);
   });
 });

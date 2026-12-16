@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Evidence } from '../autoSources';
-import { judgeTeam, type Snapshot } from '../autoJudgment';
+import { judgeTeam, unsettledKeys, type Snapshot } from '../autoJudgment';
 import type { TaskDecision, TeamDecision } from '../autoJudgmentModel';
 import { mergeProjects, mergeTasks, moveTask, renameTask, setProjectState } from '../projectOps';
 
@@ -160,6 +160,39 @@ describe('project ops with judgment', () => {
     expect(out.projects[1]).toMatchObject({ state: 'active' });
     expect(out.projects[0].reopened_at).toBeUndefined();
   });
+
+  it('accepts a moved task together with its former project ID', async () => {
+    const data = mergeProjects(base(), 'A', 'B', 'person-1', now);
+    reply([{ ...action, taskId: 't1' }]);
+    const out = await judgeTeam(data, [evidence]) as Snapshot;
+    expect(unsettledKeys(out)).toEqual([]);
+    expect(out.worklogs[0].task_id).toBe('t1');
+  });
+
+  it.each(['excluded source', 'excluded target', 'cycle', 'missing target', 'different task project', 'outside context'])(
+    'rejects a former project ID with %s', async (reason) => {
+      const data = mergeProjects(base(), 'A', 'B', 'person-1', now);
+      const decision = { ...action };
+      if (reason === 'excluded source') data.excluded = { projects: ['A'] };
+      if (reason === 'excluded target') data.excluded = { projects: ['B'] };
+      if (reason === 'cycle') data.projects[1].merged_into = 'A';
+      if (reason === 'missing target') data.projects[0].merged_into = 'missing';
+      if (reason === 'different task project') {
+        data.projects.push({ project_id: 'C', name: '별도 사업' });
+        data.tasks[0].project_id = 'C';
+        decision.taskId = 't1';
+      }
+      if (reason === 'outside context') {
+        data.tasks = [];
+        data.projects.unshift(...Array.from({ length: 101 }, (_, i) => ({ project_id: 'other-' + i, name: '다른 사업' })));
+      }
+      reply([decision]);
+      reply([decision]);
+      const out = await judgeTeam(data, [evidence]) as Snapshot;
+      expect(unsettledKeys(out)).toEqual([evidence.key]);
+      expect(out.worklogs).toHaveLength(0);
+    },
+  );
 
   it('closed project reopens on new evidence', async () => {
     const closed = setProjectState(base(), 'A', 'closed', 'person-1', now, '완료');

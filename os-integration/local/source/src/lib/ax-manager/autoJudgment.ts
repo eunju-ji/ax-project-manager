@@ -961,14 +961,17 @@ class Merge {
   }
 
   // Follow project merges to the surviving project.
-  mergedProject(key: string) {
+  mergedProject(key: string, explicit = false) {
+    const seen = new Set<string>();
     let current = key;
-    for (let hop = 0; hop < 8; hop++) {
-      const next = this.data.projects.find((p) => p.project_id === current)?.merged_into;
-      if (!next) break;
-      current = str(next);
+    while (!seen.has(current)) {
+      seen.add(current);
+      const project = this.data.projects.find((p) => p.project_id === current);
+      if (!project || (explicit && this.data.excluded?.projects?.includes(current))) throw invalid();
+      if (!project.merged_into) return current;
+      current = str(project.merged_into);
     }
-    return current;
+    throw invalid();
   }
 
   // Follow merges to the surviving task, wherever it now lives.
@@ -1297,6 +1300,8 @@ class Merge {
       );
       if (linked.length === 1) task = linked[0];
     }
+    const requestedProject = action.projectId ? this.mergedProject(action.projectId, true) : undefined;
+    if (requestedProject && !context.projects.some((p) => p.id === requestedProject)) throw invalid();
     const humanTargets = new Set(
       this.data.links
         .filter(
@@ -1312,19 +1317,15 @@ class Merge {
       // A person already connected this source. Their link stands as its outcome.
       if (humanTargets.size !== 1 || (task && !humanTargets.has(task.task_id))) return attached;
       task = this.data.tasks.find((t) => humanTargets.has(t.task_id) && activeTask(this.data, t));
-      if (!task || (action.projectId && action.projectId !== task.project_id)) return attached;
+      if (!task || (requestedProject && requestedProject !== task.project_id)) return attached;
     }
     // Records from one location that only one project uses belong to that project
     // when the model named none.
     const hinted = [...new Set(records.map((r) => projectHint(this.data, r.location)))];
     const locationProject =
       !task && !action.projectId && !action.project && hinted.length === 1 ? hinted[0] : undefined;
-    let projectKey = str(task?.project_id) || action.projectId || locationProject;
-    if (
-      action.projectId &&
-      (!context.projects.some((p) => p.id === action.projectId) || action.projectId !== projectKey)
-    )
-      throw invalid();
+    let projectKey = str(task?.project_id) || requestedProject || locationProject;
+    if (requestedProject && requestedProject !== projectKey) throw invalid();
     // Moderate evidence can attach to a known task, or establish a deliverable
     // in a known project when the source proves a plan or work actually done.
     const groundedInProject =
@@ -1400,7 +1401,7 @@ class Merge {
       }
     }
     if (!projectKey) return ask('new-project');
-    projectKey = this.mergedProject(projectKey);
+    if (!newProject) projectKey = this.mergedProject(projectKey);
     if (this.data.excluded?.projects?.includes(projectKey))
       return { outcome: 'ignored', reason: 'not-team' };
     if (!task) {

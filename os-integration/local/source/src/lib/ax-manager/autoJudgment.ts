@@ -1397,7 +1397,12 @@ class Merge {
         }
         for (const key of previous.map((s) => s.key)) if (!basis.includes(key)) basis.push(key);
         projectKey = id('PR', norm(p.name));
-        newProject = true;
+        newProject = !this.data.projects.some((row) => row.project_id === projectKey);
+        if (!newProject) {
+          // A rename or merge can retire a project's name, but never its generated ID.
+          projectKey = this.mergedProject(projectKey, true);
+          if (!context.projects.some((project) => project.id === projectKey)) throw invalid();
+        }
       }
     }
     if (!projectKey) return ask('new-project');

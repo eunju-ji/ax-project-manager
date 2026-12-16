@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Evidence } from '../autoSources';
 import { judgeTeam, unsettledKeys, type Snapshot } from '../autoJudgment';
 import type { TaskDecision, TeamDecision } from '../autoJudgmentModel';
+import { digest } from '../judgmentChecks';
 import { mergeProjects, mergeTasks, moveTask, renameTask, setProjectState } from '../projectOps';
 
 const now = '2026-12-09T00:00:00Z';
@@ -159,6 +160,36 @@ describe('project ops with judgment', () => {
     expect(out.tasks.find((t) => t.title === '팀 공지 게시')?.project_id).toBe('B');
     expect(out.projects[1]).toMatchObject({ state: 'active' });
     expect(out.projects[0].reopened_at).toBeUndefined();
+  });
+
+  it.each([false, true])('preserves a retired generated ID when its old name is proposed again (excluded %s)', async (excluded) => {
+    const name = '원래 명칭';
+    const oldId = 'PR-auto-' + digest(JSON.stringify([name]));
+    const data = base();
+    data.projects[0].project_id = oldId;
+    data.projects[0].name = '수동 변경';
+    data.tasks.forEach((task) => { task.project_id = oldId; });
+    const merged = mergeProjects(data, oldId, 'B', 'person-1', now);
+    merged.projects[1].aliases = [];
+    if (excluded) merged.excluded = { projects: ['B'] };
+    const proposal: TaskDecision = { ...action, projectId: undefined, project: {
+      name, kind: 'core', signals: [{ ref: 0, type: 'assignment', quote: '마감은 2026-12-09로 합의' }],
+    } };
+    reply([proposal]);
+    if (excluded) reply([proposal]);
+    const out = await judgeTeam(merged, [evidence]) as Snapshot;
+    expect(out.projects).toHaveLength(2);
+    expect(out.projects[0]).toEqual(merged.projects[0]);
+    expect(out.projects[1].name).toBe('새 이름');
+    expect(out.projects[1].aliases).toEqual([]);
+    expect(out.tasks.some((t) => t.project_id === oldId)).toBe(false);
+    if (excluded) {
+      expect(unsettledKeys(out)).toEqual([evidence.key]);
+      expect(out.worklogs).toHaveLength(0);
+    } else {
+      expect(out.tasks.find((t) => t.title === action.title)?.project_id).toBe('B');
+      expect(out.worklogs).toHaveLength(1);
+    }
   });
 
   it('accepts a moved task together with its former project ID', async () => {

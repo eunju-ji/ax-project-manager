@@ -1,5 +1,6 @@
 ﻿const {test}=require('node:test');const assert=require('node:assert/strict');const fixture=require('./fixtures/ops-synthetic.json');const M=require('../src/model.js');
 const adapt=d=>require('../src/adapter.js').adapt(d);const clone=()=>structuredClone(fixture);const all=v=>v.projects.flatMap(p=>p.tasks.flatMap(t=>t.subtasks));
+test('kind defaults to core and stage survives projection',()=>{const d=clone();d.projects[0].kind='ops';d.tasks[0].stage='기획';let v=adapt(d);assert.equal(v.projects.find(p=>p.id===d.projects[0].project_id).kind,'ops');assert.equal(v.projects.flatMap(p=>p.tasks).find(t=>t.id===d.tasks[0].task_id).stage,'기획');delete d.projects[0].kind;assert.equal(adapt(d).projects[0].kind,'core');});
 
 test('merged tasks, logs, files and reviews never enter the screen projection',()=>{
  const d=clone(),id=d.tasks[0].task_id;d.tasks[0].merged_into=d.tasks[1].task_id;const before=structuredClone(d),v=adapt(d);
@@ -38,4 +39,7 @@ test('adapter passes WBS group paths and defaults absent or null paths to empty 
  const d=clone();d.tasks[0].wbs_groups=['2 플랫폼','2.1 비교'];d.tasks[1].wbs_groups=null;
  const tasks=adapt(d).projects.flatMap(p=>p.tasks);assert.deepEqual(tasks.find(t=>t.id===d.tasks[0].task_id).wbsGroups,d.tasks[0].wbs_groups);assert.deepEqual(tasks.find(t=>t.id===d.tasks[1].task_id).wbsGroups,[]);
  delete d.tasks[0].wbs_groups;assert.deepEqual(adapt(d).projects.flatMap(p=>p.tasks).find(t=>t.id===d.tasks[0].task_id).wbsGroups,[]);
+});
+for(const host of ['github.com','claude.ai','chatgpt.com'])test('source URL permits exact host '+host,()=>{
+ const d=clone(),s=d.sources.find(s=>d.links.some(l=>l.evidence_key===s.source_key));s.kind='ai_chat';s.uri='https://'+host+'/test';delete s.folder_path;delete s.availability;const files=adapt(d).projects.flatMap(p=>p.files).filter(f=>f.id===s.source_key);assert.ok(files.length);assert.ok(files.every(f=>f.kind==='ai_chat'&&f.url===s.uri&&f.previewable));s.uri='https://'+host+'.evil.invalid/test';assert.ok(adapt(d).projects.flatMap(p=>p.files).filter(f=>f.id===s.source_key).every(f=>!f.url));
 });

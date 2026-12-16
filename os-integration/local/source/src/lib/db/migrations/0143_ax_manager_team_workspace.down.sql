@@ -1,0 +1,1 @@
+DROP INDEX public.ax_manager_one_team_workspace;

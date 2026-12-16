@@ -6,219 +6,183 @@
   "files": [
     {
       "name": "linear-notion-1440x900-home.png",
-      "sha256": "a27f7918c485de9110cb5abe911e774ec260b90e84d7f9a2525e2ad4dda15d51"
+      "sha256": "982f2c143e375c70f20e3eb57f799f6d64207c8f7276e3e3fbc97cd0f9abacf1"
+    },
+    {
+      "name": "linear-notion-1440x900-summary.png",
+      "sha256": "19badee42bb0b23fe126bd8018327eed00d910245d446974ba5ba026ddde3347"
     },
     {
       "name": "linear-notion-1440x900-project.png",
-      "sha256": "b8b53ae47a53d65b7e914e1d44cfe194bf5fa8b6398f4ec2940e96c67e6f59c3"
+      "sha256": "d74f49f9415ec52295da862ae4d1b2e25e62c6e8df356de5ee4d1ef70e3ca2f9"
     },
     {
       "name": "linear-notion-1440x900-episode.png",
-      "sha256": "cd7ab8755df8585a75c7b18a293013507a8c3ded7d56d41d3b6eafe2df8fa299"
+      "sha256": "bee9b7cd18d5f1c1213c91df6b0f077ac39ef902d09de72c1cefb1b749270e5f"
     },
     {
       "name": "linear-notion-1440x900-sources-bottom.png",
-      "sha256": "fcb0667d30ea3f8f9f8380e3a1f4d4cdb9d0142b5e72a085afbeac4ee3d10983"
+      "sha256": "760a9c5c865467315cea91afd3cfb1aa4b44e52982b7dc8b978bb92564dd6979"
     },
     {
       "name": "linear-notion-1440x900-empty.png",
-      "sha256": "d6704700d02c33f1627b3624ba731eeaaea400254ac3e7056244bf2c9626ba3a"
+      "sha256": "9e513aa217c7c83512b050fd28a2ec10611a4c86f037ba482477f717f9c85732"
     },
     {
       "name": "linear-notion-1440x900-review.png",
-      "sha256": "99e6cb714469715de905d368a271285413f8fe3f2db85b0a896c49a7495793aa"
+      "sha256": "3638915ffa6b89c983c0fa69722f902c5e3036e948adaef5b0a23102a9acd1d9"
     },
     {
       "name": "linear-notion-1440x900-settings.png",
-      "sha256": "74107c73b9577aee1df2a49c455627b245c68cd441bae81d754ab90478f07bd7"
+      "sha256": "f4e4566f184382eef38d492e9721fac91ba57d998cd50f759adbffc34a173bb7"
     },
     {
       "name": "linear-notion-1440x900-image.png",
-      "sha256": "3885e78c05a872e0a7bfdd24803b1f055d57fca4725293a9c06d05704c9a7245"
+      "sha256": "6eded81ed607fdb6bedb5d2a6623db0b18e30a8bf5968748de6d34ef52aa73bd"
     },
     {
       "name": "linear-1440x900-home.png",
-      "sha256": "74acf317ab08efb0adeacdb8ca62e44c26969e7f9dc56ac1c3e35a67cbd470c6"
+      "sha256": "9a5a41f1b0bd371ec4b654e065b80a0b161bbf6ea946ecafd382c0f997d86804"
     },
     {
       "name": "linear-1440x900-project.png",
-      "sha256": "451fac248143074a9cad828354a9d356f358b0192a1e6e5e6c1f6f9b53da088b"
+      "sha256": "6e1027373e986a5acdb709e0d9a416b9ed87e8aaa0bb8d54ff8fa5ef0ad351ea"
     },
     {
-      "name": "notion-1440x900-home.png",
-      "sha256": "9a29a2fd97aea097cba0d7d8e36a2c783126862945bd427c52e1cbd59947d4e4"
+      "name": "layout-2-1440x900-home.png",
+      "sha256": "e0a8e7c2560103c3154475e689f8d31c7ecd8ed3b5a3dd35a8efb88ce269c519"
     },
     {
-      "name": "notion-1440x900-project.png",
-      "sha256": "c58e2a1b9c3e7d0cb066e4a3e8bd6ce2a8ffaf6ad3ce7582d36bf3e4eb6febe9"
+      "name": "layout-2-1440x900-project.png",
+      "sha256": "d713ceebd85541634911d52af3f17057bb6da95305fa7b7c0db67e35abed59da"
     },
     {
-      "name": "attio-1440x900-home.png",
-      "sha256": "64ad43c85c933a18d012dca64df50bde8ba592a4318d847d6e64957307c0de1f"
+      "name": "layout-3-1440x900-home.png",
+      "sha256": "c3522171d4e1d67979c98a418f8a789c0bbf4e30cf54e2e69dd404dc15264fcf"
     },
     {
-      "name": "attio-1440x900-project.png",
-      "sha256": "63282af2528f7ae2e10f76675b829a1461b7676272666293037b76eb344b0a7f"
-    },
-    {
-      "name": "airtable-1440x900-home.png",
-      "sha256": "0dc559de065b1dd64e07ac5b899b08d73c2373ed9f18e5e4fb19d28882cb7268"
-    },
-    {
-      "name": "airtable-1440x900-project.png",
-      "sha256": "4f3f1d106451c1ac325baccde6c1f95a1e38be7cf88fd595791052302d7c0b6f"
-    },
-    {
-      "name": "clickup-1440x900-home.png",
-      "sha256": "e6afe13aafd41689ab455d78f68495bf3da83a1c2b570111b3ca6acb4996dd1c"
-    },
-    {
-      "name": "clickup-1440x900-project.png",
-      "sha256": "0abee3e8bebf6f9ba8d0e4c4c95f6be29dc6b881796598c0231225e4e4e2ec4f"
+      "name": "layout-3-1440x900-project.png",
+      "sha256": "1613180b81be61b8a97811f9459b8d6a0f61805bed4836d0a4524eaf8587a086"
     },
     {
       "name": "linear-notion-834x1112-home.png",
-      "sha256": "13fb6477cd8565c0ecbb05b3105aaffcf5689f3407453b57fcf637f146643cb0"
+      "sha256": "6aafc8bfc5d2454642e4b14a441eb06f49f0388be54df5e3fdacd2e66a924faa"
+    },
+    {
+      "name": "linear-notion-834x1112-summary.png",
+      "sha256": "66cf489b91254fa784d762d5ab028accf8e9c8bfd93b0b9ba6b6af210ad01c39"
     },
     {
       "name": "linear-notion-834x1112-project.png",
-      "sha256": "eb10c89aec111edaac863bee406ab1eb45d2af3ec5083bf4ff9d502c3fbea395"
+      "sha256": "5135dad73b6051102ec496bd3345582cbedd58191cf988e818cbf6ead69f44cd"
     },
     {
       "name": "linear-notion-834x1112-episode.png",
-      "sha256": "7041e68633619310895f0b75b8bd594b7e53aaa87daadbb371f890bef5a2a823"
+      "sha256": "5d7dd3d8b44320eb63e17f5adf8c09bdba06b9bad546ccfdce4743e78096d08f"
     },
     {
       "name": "linear-notion-834x1112-sources-bottom.png",
-      "sha256": "7b0d9b317a2f3b141ee67584e8db0d7ce6f473fa3bd11f82187e32c69fd08da1"
+      "sha256": "34e215615615f8530a56a3c0183aa03a1ce67581d3d466eab7ac16b89b8c1daf"
     },
     {
       "name": "linear-notion-834x1112-empty.png",
-      "sha256": "ab4ca0119a29849750fe91ad7b32c706e3bc84fe0daa6c76cdb1a0a12852ccd3"
+      "sha256": "7600c2f88bf5ffdc1b638e6b7c80ccb10ea91e7f00e654877ad337e1c189d5e7"
     },
     {
       "name": "linear-notion-834x1112-review.png",
-      "sha256": "dbe4a62becb3a23e2ab894f444e26967bb4bbe0b86e4dbfb98a2b9fca298daf6"
+      "sha256": "926bf68858d0187752b306469f6586f8c66653d38498caf6f28699de8f4f5934"
     },
     {
       "name": "linear-notion-834x1112-settings.png",
-      "sha256": "e75dc6b4ce0570822e5f1a95e65a2b28310aadae8542f153de7bff970208e4cd"
+      "sha256": "3c8293c93c082dbf5cedbc49f80ae0ef5dc497032fc2921d22506de3c8f917d6"
     },
     {
       "name": "linear-notion-834x1112-image.png",
-      "sha256": "38ba2514b34269cbcb2723cdf4f2fe9b0781d8ccd8f91f93d852c1f4356d2e61"
+      "sha256": "b86f4b06b6586fa519736570535d6a2acd2c4e140c4f67eb8d4df6129c30bd80"
     },
     {
       "name": "linear-834x1112-home.png",
-      "sha256": "71d4c50ffc6c42fa741569bd473d2b147e881753a52960b87718c1d92c53d877"
+      "sha256": "7cc945c5e7a79dea54ebda313b42ac77467cf0746c2ecdfe22eb0f8c5d59e847"
     },
     {
       "name": "linear-834x1112-project.png",
-      "sha256": "30b083c50d98d6eed1fa98d000e34bf8da6c05f5880d67980ed87c715930339e"
+      "sha256": "666e284632ab2e0fdbe49bc0a62698ef79e118d5fcf584a3e769f5c25ccd3382"
     },
     {
-      "name": "notion-834x1112-home.png",
-      "sha256": "ccbc08a65769ffbccf123baf3c06fcbcdb431e40b4f2ceb37054a24080ef820f"
+      "name": "layout-2-834x1112-home.png",
+      "sha256": "e83585d47ac4d10811487e242f9d1f6293a13e6ca56c7fcb8ebf23146afb466b"
     },
     {
-      "name": "notion-834x1112-project.png",
-      "sha256": "ff232ec4b63d533a3b8cb43a08c4efb7192350a7e4fb34353f8f2c06125bd498"
+      "name": "layout-2-834x1112-project.png",
+      "sha256": "180b09df9ef63abe7dd358c013aedf26ee61ce271f7aba6e35ba101fdd69af1f"
     },
     {
-      "name": "attio-834x1112-home.png",
-      "sha256": "a09af30a7b153210577d97780f843bffaabdf1b351ef7772446bcd10c477ab90"
+      "name": "layout-3-834x1112-home.png",
+      "sha256": "c02450287c34013b4fbde84396fdd93f9303c42e1786e1a35451fc9aa0fa03c3"
     },
     {
-      "name": "attio-834x1112-project.png",
-      "sha256": "fc741f650cd8c2ef395b4ec86e469f4d929a884597bc57623e00b5e24916c6e5"
-    },
-    {
-      "name": "airtable-834x1112-home.png",
-      "sha256": "91b358a7b39b2d0683514080c9f2ee9bb7868d472daccf97998f901010ea140a"
-    },
-    {
-      "name": "airtable-834x1112-project.png",
-      "sha256": "e4c2a8a5dbae2e8a6bdcbb18fb12f7e43b12eee0963d6e4d34c1f5bfa5cc30fa"
-    },
-    {
-      "name": "clickup-834x1112-home.png",
-      "sha256": "60d538bbe925c9f0c273473de7a83c3b0f8c6e25e218d97042ef014d303d9d1b"
-    },
-    {
-      "name": "clickup-834x1112-project.png",
-      "sha256": "8d0a5af93c07742e5b3d901a2550aa91b5a1b9b61d848d6cf27a968f491074ca"
+      "name": "layout-3-834x1112-project.png",
+      "sha256": "9a3274823b70d6798414504070e891ae1e214bc8661653b0207fad10d15854d3"
     },
     {
       "name": "linear-notion-390x844-home.png",
-      "sha256": "5fedf4743d28a298472ad0992be1b748d36af0c737f5afb65866e9dffd62890f"
+      "sha256": "ae4d5bea211a4f01e6e3c2a7814262f7fa8aa702fa3398a9d383a5e9cacae42a"
+    },
+    {
+      "name": "linear-notion-390x844-summary.png",
+      "sha256": "3e3661074a9bd357ba3e2b8a4a22bd2324801bdd72b1676960e54be12b94fc14"
     },
     {
       "name": "linear-notion-390x844-project.png",
-      "sha256": "2cc7eecfff1b55947765fde053c42d01a76fd5c35ef6577ccac5223263e236ad"
+      "sha256": "f8465f3c47a397fed85992235823cb8594ffa748b3cefbaaceecce7d6a92b27f"
     },
     {
       "name": "linear-notion-390x844-episode.png",
-      "sha256": "2c9a2715e72f2199b5e69d2a3adc6ba9bc4d4dc353daa6963d94c17c7f84aadc"
+      "sha256": "52176c10b5af9127993744b7fa97be164b5b560813941fd570fd09bcf861b578"
     },
     {
       "name": "linear-notion-390x844-sources-bottom.png",
-      "sha256": "346326f067c6f8e221ead1f4d7dcf36054d8e184ec028f2945b71cff5b54f859"
+      "sha256": "fa991faab76d702ff720b7909391f098f7d830bbddeeca5aa1cf7c5ebccd2550"
     },
     {
       "name": "linear-notion-390x844-empty.png",
-      "sha256": "0a51a303ba448ebc81f9d54430b92344f9c50953e62e516fb9b095bfc5332a46"
+      "sha256": "b5fdc414884347d62f575f057ba562554e7c2b065bdbd085834a8ebb33eb6888"
     },
     {
       "name": "linear-notion-390x844-review.png",
-      "sha256": "0112249a26fdada69086315f7eaa6f71390fd59789fc0d87058be884ded90eb6"
+      "sha256": "636fce4a20b35d2ef092cbd4d8a4ef2f7b9dab0b3f6ee6e7298e862195a0a906"
     },
     {
       "name": "linear-notion-390x844-settings.png",
-      "sha256": "1d173ee06dcc8e4e038ae34ee339cd892db75a07b04b5beb3df13a0a4dd31117"
+      "sha256": "97c1a4472760aac99a41897fcd62819b8bef092aa6daa2217cc06ca9c7c89ac5"
     },
     {
       "name": "linear-notion-390x844-image.png",
-      "sha256": "282c5a77affc520025bb6b6005a69790a42735887afe0e1ca0c1005655e6164b"
+      "sha256": "6444a17486425f07d28e7ae1e57b6bf4932c1e2d153ff27f7b84b116768761d9"
     },
     {
       "name": "linear-390x844-home.png",
-      "sha256": "ef5e3af35df50691dea9ebad82a497b37f8f4ac11fd2180fce7ac995be1e2017"
+      "sha256": "fc7881e45f09d29902f6a177dde6e33dacda86a53e0245b06272d3adee9176d4"
     },
     {
       "name": "linear-390x844-project.png",
-      "sha256": "dedc336cb37b57d981be80836b928b365b47e3c57153ca0bcae61925e6ba01f3"
+      "sha256": "d380025387976263bdd7bbf729e05836f215f65b68e5c733f39d05608e1a7e29"
     },
     {
-      "name": "notion-390x844-home.png",
-      "sha256": "4f5edb2972370602d6a5d10cc9a9fe255230cd1a8f61292eff328a0f0a2d3c4d"
+      "name": "layout-2-390x844-home.png",
+      "sha256": "498df17878a3fe511c6b942a8b812c285604e21b2a84cc63551b57cc1eea3590"
     },
     {
-      "name": "notion-390x844-project.png",
-      "sha256": "dd945ebf538927ed1d6a9d678b6e33b7c89be6391f561d205ca3b9d864bebf98"
+      "name": "layout-2-390x844-project.png",
+      "sha256": "3095b0a35030afd95f053b5453d2330ab244a1bf4876dc4e96e9c90d44533dd8"
     },
     {
-      "name": "attio-390x844-home.png",
-      "sha256": "abc1e1c5600f0151356e822f81a09a87d702b1d054104ade212c5c130ce4fd86"
+      "name": "layout-3-390x844-home.png",
+      "sha256": "e5a5f70d3e11c7e760dec852196c809a77ac1007ee28390f36f1cba0c481da65"
     },
     {
-      "name": "attio-390x844-project.png",
-      "sha256": "01007e6f53af9e92b4c2de6a819a2a3697f9214bf268fbf82d4806d9414085f8"
-    },
-    {
-      "name": "airtable-390x844-home.png",
-      "sha256": "459ac369f2cfc57f387131c0777ec047be81bfb49a3d8206085fdb8efbd05a61"
-    },
-    {
-      "name": "airtable-390x844-project.png",
-      "sha256": "583ba630fbf939fd0cbb9f3aee9ea953791c2ffcd02d590d50019d9c7920b436"
-    },
-    {
-      "name": "clickup-390x844-home.png",
-      "sha256": "cbd6ba2ccf2ef014373dad2d374952baf5e4a9e80fc5a02b37f4849330ac53b7"
-    },
-    {
-      "name": "clickup-390x844-project.png",
-      "sha256": "2e9b2ffdddd78b56ea7ea67e8b1a14868dea1354dda63b03d84e4ff29c96c84e"
+      "name": "layout-3-390x844-project.png",
+      "sha256": "024808df8d0d0ead514bbebb6fef6bf4633e10b42b6e1e9768887a74c7e5cc70"
     }
   ]
 }

@@ -1,0 +1,9 @@
+# 이 프로젝트에서 켤 workbench kit (Codex). 원본: C:\Users\EunjuJi\Projects\workbench
+[plugins."plan-kit@workbench"]
+enabled = true
+
+[plugins."dev-kit@workbench"]
+enabled = true
+
+[plugins."doc-kit@workbench"]
+enabled = true

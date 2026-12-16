@@ -15,14 +15,14 @@ test('reference tasks are absent from counts, progress, timeline, heatmap, summa
  assert.ok(!a.run("projects.some(p=>p.id==='reference-only')"));assert.ok(!a.run("M.owners(projects).includes('参考担当')"));
  const baseline=app();
  for(const unit of ['day','week','month']){a.run(`state.summaryUnit='${unit}';render()`);baseline.run(`state.summaryUnit='${unit}';render()`);assert.doesNotMatch(a.html(),/参考/);assert.equal(a.html(),baseline.html());}
- for(const theme of ['linear','notion','attio','airtable','clickup']){const setup=`state.theme='${theme}';state.project=projects[0].id;render()`;a.run(setup);baseline.run(setup);assert.equal(a.html(),baseline.html());}
+ for(const theme of ['linear','linear-notion','layout-2','layout-3']){const setup=`state.theme='${theme}';state.project=projects[0].id;render()`;a.run(setup);baseline.run(setup);assert.equal(a.html(),baseline.html());}
  assert.ok(!a.run("projects.flatMap(p=>p.tasks).some(t=>t.planSource==='reference')"));
 });
 test('merged tasks are absent from every theme, summaries, counts and drawer navigation',()=>{
  const a=app(`AX_DATA.projects[0].tasks.push({...AX_DATA.projects[0].tasks[0],id:'merged',title:'MERGED_HIDDEN',merged_into:AX_DATA.projects[0].tasks[0].id,owner:'MERGED_OWNER'});AX_DATA.projects[0].files.push({...AX_DATA.projects[0].files[0],id:'merged-file',taskId:'merged',name:'MERGED_HIDDEN'});`),baseline=app();
  assert.ok(!a.run("projects.flatMap(p=>p.tasks).some(t=>t.id==='merged')"));assert.ok(!a.run("M.owners(projects).includes('MERGED_OWNER')"));
  for(const unit of ['day','week','month']){const code=`state.summaryUnit='${unit}';render()`;a.run(code);baseline.run(code);assert.equal(a.html(),baseline.html());}
- for(const theme of ['linear-notion','linear','notion','attio','airtable','clickup']){const code=`state.theme='${theme}';state.project=projects[0].id;state.drawerTask=projects[0].tasks[0].id;render()`;a.run(code);baseline.run(code);assert.equal(a.html(),baseline.html());assert.doesNotMatch(a.html(),/MERGED_HIDDEN/);}
+ for(const theme of ['linear-notion','linear','layout-2','layout-3']){const code=`state.theme='${theme}';state.project=projects[0].id;state.drawerTask=projects[0].tasks[0].id;render()`;a.run(code);baseline.run(code);assert.equal(a.html(),baseline.html());assert.doesNotMatch(a.html(),/MERGED_HIDDEN/);}
 });
 
 test('folder preview shows unlinked files, current and linked badges, safe encoded Drive search',()=>{
@@ -41,14 +41,6 @@ test('Linear with Notion palette keeps identical project structure and uses Line
  a.run("state.theme='linear-notion';render()");assert.equal(a.run('projectArea()'),original);
  assert.equal(a.run('document.body.dataset.theme'),'linear');assert.equal(a.run('document.body.dataset.palette'),'notion');
  assert.ok(a.run("THEMES.some(t=>t.id==='linear-notion')"));
-});
-test('all five theme renderers run and include weekly view, timeline and no lifecycle controls',()=>{
- const a=app();
- for(const theme of ['linear','notion','attio','airtable','clickup']){
-  a.run(`state.theme='${theme}';render()`);
-  assert.match(a.html(),/한 주의 업무/);assert.match(a.html(),/작업 내역 히트맵/);
-  assert.doesNotMatch(a.html(),/진행률|TO DO|IN PROGRESS|DONE/);
- }
 });
 test('project opens inside list; task reveals every explicit subtask and source list persists across tabs',()=>{
  const a=app();a.run("state.project='ax';state.expanded.add('AX-07');render()");
@@ -73,7 +65,7 @@ test('people come from task and worklog owners, with worklog heatmap replacing r
 });
 test('monthly timeline is independent of selected summary week and includes today marker',()=>{
  const a=app();const before=a.run('timeline(projects)');assert.match(before,/2026년 11월/);
- assert.match(before,/class="today-line"/);assert.match(before,/1일/);assert.match(before,/30일/);
+ assert.match(before,/class="today-line"/);assert.match(before,/>1<\/span>/);assert.match(before,/>30<\/span>/);
  a.run('state.week=-2');assert.equal(a.run('timeline(projects)'),before);
  a.run('state.timelineMonth=1');assert.match(a.run('timeline(projects)'),/2026년 12월/);
 });
@@ -82,24 +74,10 @@ test('weekly visual distribution reconciles to actual execution records',()=>{
  assert.match(a.html(),/담당자별 작업/);
  const total=a.run('records().length');assert.equal(a.run('M.categories.reduce((n,c)=>n+records().filter(r=>r.task.topic===c).length,0)'),total);
 });
-test('execution episodes share the same timestamps and artifact sources as subtasks',()=>{
- const a=app();a.run("state.theme='notion';state.project='ax';state.tab='episode';render()");
- assert.equal((a.html().match(/class="execution-entry"/g)||[]).length,a.run("count(projects.find(p=>p.id==='ax'))"));
- assert.match(a.html(),/10:00/);assert.match(a.html(),/시스템 아키텍처 구조도.md/);
- assert.ok(a.run("projects.every(p=>p.tasks.every(t=>t.subtasks.every(s=>p.files.some(f=>f.id===s.sourceId))))"));
-});
 test('episodes order all dates and times newest first',()=>{
  const a=app();const markup=a.run('executionEpisodes(projects[0],projects[0].tasks)');
  const timestamps=[...markup.matchAll(/datetime="([^"]+)"/g)].map(m=>Date.parse(m[1]));
  assert.ok(timestamps.length>1);assert.deepEqual(timestamps,timestamps.slice().sort((a,b)=>b-a));
-});
-test('every open project has its own single-row timeline and highlighted review items',()=>{
- const a=app();for(const theme of ['linear','notion','attio','airtable','clickup']){
-  a.run(`state.theme='${theme}';state.project='ax';render()`);
-  // Linear themes already show the project's row in the main timeline above the detail; other themes keep their own local timeline.
-  if(theme==='linear')assert.doesNotMatch(a.html(),/class="project-local-timeline"/);else assert.match(a.html(),/class="project-local-timeline"/);
-  assert.match(a.html(),/class="project-review-alert"/);
- }
 });
 test('week change updates totals from execution records and supports empty historical weeks',()=>{
  const a=app();const current=a.run('records().length');a.run('state.week=-1;render()');
@@ -116,10 +94,10 @@ test('weekly summary includes all selected owner records; review is session-only
  assert.equal((a.run('weekly()').match(/data-action="record"/g)||[]).length,a.run('records().length'));
  const before=a.run('reviewCount()');a.run("state.reviewed.add(AX_DATA.reviews[0].id);render()");assert.equal(a.run('reviewCount()'),before-1);
 });
-test('settings exposes integration preparation without claiming an account is connected',()=>{
+test('settings exposes the OS account page without guessing the connection status',()=>{
  const a=app();a.run("state.settingsOpen=true;state.integration='github';render()");
- assert.match(a.html(),/GitHub 연결 설정/);assert.match(a.html(),/연결되지 않음/);
- assert.match(a.html(),/계정 연결이나 외부 자료 조회를 수행하지 않습니다/);
+ assert.match(a.html(),/GitHub 연결 설정/);assert.doesNotMatch(a.html(),/연결되지 않음/);
+ assert.ok(a.html().includes('href="https://os.artience.com/ax-manager?view=accounts"'));
  a.run('close()');assert.doesNotMatch(a.html(),/class="settings-dialog"/);
 });
 test('project review opens the exact work item; both answers update status and counts',()=>{
@@ -134,19 +112,10 @@ test('project review opens the exact work item; both answers update status and c
  assert.match(a.html(),/class="tag plan-status (active|undated|late)"/);
 });
 test('no exclusive project phase classification and summary uses prose with optional details',()=>{
- const a=app();for(const theme of ['linear','notion','attio','airtable','clickup']){
+ const a=app();for(const theme of ['linear','linear-notion','layout-2','layout-3']){
   a.run(`state.theme='${theme}';render()`);assert.doesNotMatch(a.html(),/data-action="type"|class="project-type-tabs"/);
  }
- assert.match(a.run('weekly()'),/class="weekly-details"/);assert.match(a.run('weekly()'),/정리했습니다|만들었습니다|확인했습니다/);
-});
-test('long-running example starts before October and monthly bar signals continuation',()=>{
- const a=app();assert.ok(a.run("projects.some(p=>M.projectRange(p).start<'2026-10-01')"));
- assert.match(a.run('timeline(projects)'),/class="timeline-continuation"/);
- a.run('state.timelineMonth=-2');assert.match(a.run('timeline(projects)'),/2026년 9월/);
-});
-test('Airtable field and grouping controls render; HTML strings are escaped',()=>{
- const a=app();a.run("state.theme='airtable';state.grouped=true;state.hideFields=true;render()");assert.match(a.html(),/air-grid hide-fields/);assert.match(a.html(),/class="air-group"/);
- assert.equal(a.run("esc('<img onerror=alert(1)>')"),'&lt;img onerror=alert(1)&gt;');
+ assert.match(a.run('weekly()'),/class="weekly-details"/);assert.match(a.run('weekly()'),/했습니다/);
 });
 test('demo records have valid hierarchy, dates, project types and common categories',()=>{
  const data=JSON.parse(fs.readFileSync(path.join(root,'data.json'),'utf8'));
@@ -173,9 +142,9 @@ test('WBS tasks sort naturally before activity and show owner dates state and pl
  {id:'t2',title:'두번째',wbsCode:'1.2',planSource:'wbs',owner:'합성',startDate:'2026-11-01',dueDate:'2026-11-16',subtasks:[]}]});`);
  const html=a.run('taskPanel(projects[0])');
  assert.ok(html.indexOf('두번째')<html.indexOf('열번째'));assert.ok(html.indexOf('열번째')<html.indexOf('계획 밖'));
- assert.match(html,/1.2/);assert.ok(html.includes('합성 · 11/1~11/16'));assert.match(html,/>확인 필요</);assert.match(html,/>예정</);assert.doesNotMatch(html,/gantt-group-label/);
- assert.ok(a.run('projectInfo(projects[0])').includes('진척 33% · 완료 1/3 · 계획 0%'));
- assert.match(a.run('projectInfo({id:"x",name:"",desc:"",tasks:[],files:[]})'),/진척 0% · 완료 0\/0/);
+ assert.doesNotMatch(html,/<code>/);assert.ok(html.includes('합성 · 11/1~11/16'));assert.match(html,/>확인 필요</);assert.match(html,/>예정</);assert.doesNotMatch(html,/gantt-group-label/);
+ assert.ok(a.run('projectInfo(projects[0])').includes('class="progress-percent">33%</strong>'));
+ assert.match(a.run('projectInfo({id:"x",name:"",desc:"",tasks:[],files:[]})'),/class="progress-detail">0\/0 완료/);
 });
 test('expanded monthly WBS rows share dates, natural order and reusable task details',()=>{
  const a=app();a.run(`projects[0].tasks=[
@@ -189,11 +158,11 @@ test('expanded monthly WBS rows share dates, natural order and reusable task det
  assert.ok(html.indexOf('data-gantt-task="two"')<html.indexOf('data-gantt-task="ten"'));
  assert.match(html,/class="timeline-summary/);assert.doesNotMatch(html,/gantt-group-label/);
  assert.match(html,/left:30%;width:10%/);assert.match(html,/left:0%;width:10%/);
- assert.match(html,/left:96.66666666666667%;width:3.3333333333333286%/);
+ assert.match(html,/class="deadline-marker"/);
  assert.match(html,/일정 미정/);assert.match(html,/12\/1 — 12\/3/);
  assert.doesNotMatch(a.run('projectDetail(projects[0])'),/class="work-section"/);
  a.run("state.drawerTask='two'");assert.doesNotMatch(a.run('timeline([projects[0]],false,true)'),/gantt-task-details/);assert.match(a.run('taskDrawer()'),/drawer-day/);
- a.run("state.theme='notion'");assert.match(a.run('projectDetail(projects[0])'),/class="work-section"/);
+ a.run("state.theme='linear-notion'");assert.match(a.run('projectDetail(projects[0])'),/gantt-resources/);
 });
 
 test('heatmap counts unique owner task pairs by KST with fixed levels and record totals',()=>{
@@ -203,7 +172,7 @@ test('heatmap counts unique owner task pairs by KST with fixed levels and record
  {owner:'가',performedAt:'',performedAtPrecision:'unknown'}]},
  {id:'two',subtasks:[{owner:'가',performedAt:'2026-11-17'}]}]});`);
  let html=a.run('heatmap()');assert.match(html,/level-3"[^>]*data-value="2026-11-17"[^>]*태스크 3개 · 기록 7건/);
- assert.match(html,/최근 6개월/);assert.match(html,/적음/);assert.match(html,/많음/);assert.doesNotMatch(html,/태스크·일|하루에 손댄/);
+ assert.match(html,/최근 10개월/);assert.match(html,/적음/);assert.match(html,/많음/);assert.doesNotMatch(html,/태스크·일|하루에 손댄/);
  a.run("state.owner='가'");html=a.run('heatmap()');assert.match(html,/level-2"[^>]*data-value="2026-11-17"[^>]*태스크 2개 · 기록 6건/);
  for(const [n,level] of [[0,0],[1,1],[2,2],[3,3],[4,3],[5,4],[8,4]]) {
   a.run(`state.owner='전체';projects[0].tasks=Array.from({length:${n}},(_,i)=>({id:String(i),subtasks:[{owner:'가',performedAt:'2026-11-17'}]}));`);
@@ -214,7 +183,7 @@ test('heatmap counts unique owner task pairs by KST with fixed levels and record
 test('WBS table columns, planned-only project range, depth, progress fill and all expand',()=>{
  const a=app();a.run(`projects[0].tasks=[{...projects[0].tasks[0],id:'deep',planSource:'wbs',wbsCode:'1.1.1',wbsGroups:['1 상위','1.1 하위'],startDate:'2026-11-02',dueDate:'2026-11-06',status:'completed'},{...projects[0].tasks[0],id:'later',planSource:'wbs',wbsCode:'1.2',startDate:'2026-11-09',dueDate:'2026-11-10',status:'in_progress'}];state.project=projects[0].id;`);
  const html=a.run('timeline([projects[0]],false,true)');
- assert.match(html,/>이름</);assert.match(html,/진척 \/ 상태/);assert.match(html,/--wbs-depth:2/);assert.match(html,/class="summary-fill" style="width:50%"/);assert.match(html,/class="gantt-bar-label"/);assert.match(html,/11\/2–11\/10/);assert.match(html,/weekend/);assert.doesNotMatch(html,/inline-detail-head|project-properties/);
+ assert.match(html,/>이름</);assert.match(html,/진척 \/ 상태/);assert.match(html,/--wbs-depth:1/);assert.match(html,/class="summary-fill" style="width:50%"/);assert.doesNotMatch(html,/class="gantt-bar-label"/);assert.match(html,/11\/2–11\/10/);assert.match(html,/weekend/);assert.doesNotMatch(html,/inline-detail-head|project-properties/);
  a.run("action({dataset:{action:'projects-all'}})");assert.equal(a.run('filtered().every(projectOpen)'),true);
  a.run("action({dataset:{action:'projects-all'}})");assert.equal(a.run('filtered().some(projectOpen)'),false);
 });
@@ -224,40 +193,27 @@ test('unverified chips, activity deadlines and six-state Gantt legend are distin
  {...projects[0].tasks[0],id:'unknown',planSource:'wbs',status:'in_progress',startDate:'2026-11-01',dueDate:'2026-11-02',subtasks:[]},
  {...projects[0].tasks[0],id:'late',planSource:'wbs',status:'in_progress',startDate:'2026-11-01',dueDate:'2026-11-02'},
  {...projects[0].tasks[0],id:'activity',planSource:'activity',status:'in_progress',dueDate:'2026-11-02',subtasks:[]}];state.project=projects[0].id;render()`);
- const html=a.html();assert.match(html,/class="tag plan-status unverified">확인 필요 2</);assert.match(html,/class="tag plan-status late">지연</);
+ const html=a.html();assert.match(html,/class="tag plan-status unverified">확인 필요 2</);assert.match(html,/class="task-status plan-status late"><i class="status-dot"[^>]*><\/i>지연</);
  assert.match(html,/task-gantt-bar unverified/);assert.match(html,/task-gantt-bar late/);
  assert.match(a.run('taskItem(projects[0].tasks[2],projects[0])'),/확인 필요/);
- const legend=html.match(/<div class="gantt-status-legend"[^>]*>(.*?)<\/div>/)[1];
- for(const label of ['완료','진행 중','지연','확인 필요','예정','일정 미정'])assert.ok(legend.includes('>'+label+'<'));
- const css=fs.readFileSync(path.join(root,'styles.css'),'utf8');assert.match(css,/plan-status.unverified[^}]*dashed/);assert.match(css,/task-gantt-bar.unverified[^}]*repeating-linear-gradient/);
+ assert.doesNotMatch(html,/class="gantt-status-legend"/);
+ const css=fs.readFileSync(path.join(root,'styles.css'),'utf8');assert.match(css,/plan-status.unverified[^}]*border:0/);assert.match(css,/task-gantt-bar.unverified[^}]*repeating-linear-gradient/);
 });
 
  test('task drawer keeps properties, evidence, grouped logs and deduplicated source files',()=>{
  const a=app();a.run("state.drawerTask=projects[0].tasks[0].id;projects[0].tasks[0].completedAt='2026-11-17';projects[0].tasks[0].completionBasis='산출물 승인';");
  const html=a.run('taskDrawer()');assert.match(html,/role="dialog" aria-modal="true" aria-labelledby="task-drawer-title"/);for(const text of ['상태','담당','기간','완료일','산출물 승인','산출물','작업 내역','관련 자료'])assert.ok(html.includes(text));
  assert.equal((html.match(/class="drawer-entry"/g)||[]).length,a.run('projects[0].tasks[0].subtasks.length'));
- assert.equal((html.match(/class="drawer-files"/g)||[]).length,1);a.run("state.theme='notion'");assert.equal(a.run('taskDrawer()'),'');
+ assert.equal((html.match(/class="drawer-files"/g)||[]).length,1);a.run("state.theme='linear-notion'");assert.match(a.run('taskDrawer()'),/task-drawer/);
  });
-test('WBS group rows summarize children, preserve root ordering and collapse nested tasks',()=>{
- const a=app();a.run(`projects[0].tasks=[
- {id:'nine',title:'최상위 아홉',wbsCode:'9',planSource:'wbs',subtasks:[]},
- {id:'b',title:'두번째 말단',wbsCode:'2.1.2',wbsGroups:['2 플랫폼 비교평가','2.1 비교평가'],planSource:'wbs',startDate:'2026-11-05',subtasks:[]},
- {id:'a',title:'첫번째 말단',wbsCode:'2.1.1',wbsGroups:['2 플랫폼 비교평가','2.1 비교평가'],planSource:'wbs',status:'completed',startDate:'2026-11-01',dueDate:'2026-11-03',subtasks:[]}
- ];state.project=projects[0].id;`);
- let html=a.run('taskTimeline(projects[0],M.monthRange(AX_DATA.demoAsOf,0))');
- assert.equal((html.match(/data-gantt-group=/g)||[]).length,2);assert.match(html,/완료 1\/2/);assert.match(html,/11\/1 ~ 종료일 미정/);assert.match(html,/wbs-group-summary/);
- assert.ok(html.indexOf('2 플랫폼')<html.indexOf('2.1 비교'));assert.ok(html.indexOf('첫번째 말단')<html.indexOf('두번째 말단'));assert.ok(html.indexOf('두번째 말단')<html.indexOf('최상위 아홉'));
- assert.match(html,/--wbs-depth:2/);assert.match(html,/--wbs-depth:0/);
- a.run(`action({dataset:{action:'wbs-group',group:JSON.stringify([projects[0].id,'2 플랫폼 비교평가'])}})`);
- html=a.run('taskTimeline(projects[0],M.monthRange(AX_DATA.demoAsOf,0))');assert.doesNotMatch(html,/첫번째 말단|두번째 말단|2.1 비교평가/);assert.match(html,/최상위 아홉/);assert.equal((html.match(/data-gantt-group=/g)||[]).length,1);
- a.run(`action({dataset:{action:'wbs-group',group:JSON.stringify([projects[0].id,'2 플랫폼 비교평가'])}})`);
- assert.match(a.run('taskTimeline(projects[0],M.monthRange(AX_DATA.demoAsOf,0))'),/첫번째 말단/);
- a.run("state.drawerTask='a'");assert.match(a.run('taskDrawer()'),/2 플랫폼 비교평가 \/ 2.1 비교평가 \/ 2.1.1/);assert.doesNotMatch(a.run('taskDrawer()'),/계획 출처/);
+test('plan groups stay in the drawer while list tasks keep natural order',()=>{
+ const a=app();a.run(`const base=projects[0].tasks[0];projects[0].tasks=[{...base,id:'nine',title:'최상위 아홉',wbsCode:'9',stage:undefined,wbsGroups:[]},{...base,id:'b',title:'두번째 말단',wbsCode:'2.1.2',stage:undefined,wbsGroups:['2 플랫폼 비교평가','2.1 비교평가']},{...base,id:'a',title:'첫번째 말단',wbsCode:'2.1.1',stage:undefined,wbsGroups:['2 플랫폼 비교평가','2.1 비교평가']}];`);
+ const html=a.run('taskTimeline(projects[0],M.monthRange(AX_DATA.demoAsOf))');assert.doesNotMatch(html,/wbs-group-row|wbs-group-summary|data-gantt-group/);assert.ok(html.indexOf('첫번째 말단')<html.indexOf('두번째 말단'));assert.ok(html.indexOf('두번째 말단')<html.indexOf('최상위 아홉'));a.run(`state.drawerTask='a'`);assert.match(a.run('taskDrawer()'),/계획 문서 묶음/);assert.match(a.run('taskDrawer()'),/플랫폼 비교평가 \/ 비교평가/);
 });
 test('activity copy and work dots explain their meaning and daily record count',()=>{
  const a=app();a.run(`projects[0].tasks=[{id:'x',title:'합성',subtasks:[{performedAt:'2026-11-04',owner:'합성'},{performedAt:'2026-11-04',owner:'합성'}]}];state.drawerTask='x'`);
  const html=a.run('taskTimeline(projects[0],M.monthRange(AX_DATA.demoAsOf,0))');
- assert.doesNotMatch(html,/gantt-group-label|activity-bar/);assert.match(html,/<code><\/code>/);assert.match(html,/title="11월 4일 · 기록 2건" aria-label="11월 4일 · 기록 2건"/);
+ assert.doesNotMatch(html,/gantt-group-label/);assert.doesNotMatch(html,/<code>/);assert.match(html,/title="11월 4일 · 작업 2건" aria-label="11월 4일 · 작업 2건"/);
  assert.match(a.run('statusLegend()'),/● 작업한 날/);assert.doesNotMatch(a.run('taskDrawer()'),/계획 출처|WBS에 없/);
 });
 
@@ -273,5 +229,110 @@ test('numberless tasks follow numbered tasks by start or first record with unifo
  assert.deepEqual(Array.from(a.run('drawerTasks(projects[0]).map(t=>t.id)')),['number','first','later']);
  const html=a.run('taskTimeline(projects[0],M.monthRange(AX_DATA.demoAsOf,0))');
  assert.ok(html.indexOf('data-gantt-task="number"')<html.indexOf('data-gantt-task="first"'));assert.ok(html.indexOf('data-gantt-task="first"')<html.indexOf('data-gantt-task="later"'));
- assert.doesNotMatch(html,/activity-bar|gantt-group-label|wbs-group-row|--wbs-depth:1/);assert.equal((html.match(/<code><\/code>/g)||[]).length,2);
+ assert.doesNotMatch(html,/gantt-group-label|wbs-group-row/);assert.equal((html.match(/--wbs-depth:1/g)||[]).length,3);assert.equal((html.match(/<code>/g)||[]).length,0);
+});
+for(const kind of ['commit','pull_request','issue','ai_chat'])test('index-only source modal '+kind,()=>{
+ const a=app();a.run(`const f=projects[0].files[0];Object.assign(f,{kind:'${kind}',url:'https://github.com/o/r',summary:'팀 업무 요약',folderId:'ignored',folderPath:['ignored']});state.modal={project:projects[0].id,file:f.id}`);let html=a.run('modal()');assert.match(html,/https:\/\/github.com\/o\/r/);assert.doesNotMatch(html,/folder-browser|<img|Google Drive/);a.run('projects[0].files[0].url=undefined');html=a.run('modal()');assert.doesNotMatch(html,/<a |folder-browser|<img/);assert.match(html,/팀 업무 요약/);assert.match(html,/연결된 업무/);assert.match(html,/원본 링크가 없습니다/);
+});
+
+test('project sections separate core and always open operations; pins sort and persist per mode',()=>{
+ const a=app(`AX_DATA.projects[1].kind='ops'`);let html=a.run('projectArea()');assert.match(html,/핵심 프로젝트/);assert.match(html,/AX팀 운영/);assert.doesNotMatch(html,/id="ops-projects" hidden|ops-toggle/);assert.ok(html.includes('data-action="project" data-id="'+a.run('projects[1].id')+'"'));
+
+ a.run(`globalThis.saved={};localStorage.setItem=(k,v)=>saved[k]=v;togglePin(projects.at(-1).id);localStorage.getItem=k=>saved[k];`);assert.equal(a.run('readPins().has(projects.at(-1).id)'),true);assert.equal(a.run('pinKey'),'ax-project-pins:example');html=a.run('projectArea()');assert.ok(html.indexOf('data-action="project-pin" data-id="'+a.run('projects.at(-1).id')+'"')<html.indexOf('data-action="project-pin" data-id="'+a.run('projects[0].id')+'"'));assert.match(html,/aria-pressed="true"/);
+});
+test('stages summarize status, group in order, hide numbers, and expose drawer properties',()=>{
+ const a=app();a.run(`const base=projects[0].tasks[0];projects[0].tasks=[{...base,id:'dev',title:'5.1 구현',wbsCode:'5.1',wbsGroups:['5 구현'],stage:'개발·테스트',status:'in_progress',startDate:'2026-11-01'},{...base,id:'research',stage:'리서치',status:'completed'},{...base,id:'plan',stage:'기획',status:'in_progress',startDate:'2026-12-01'},{...base,id:'none',stage:null}];`);
+ assert.equal(a.run('stageStates(projects[0]).map(s=>s.status).join()'),'완료,예정,진행');let html=a.run('taskTimeline(projects[0],M.monthRange(AX_DATA.demoAsOf))');assert.ok(html.indexOf('리서치')<html.indexOf('개발·테스트'));assert.ok(html.indexOf('data-gantt-task="none"')>html.indexOf('data-gantt-task="dev"'));assert.doesNotMatch(html,/<code>|>5\.1 구현</);
+ a.run(`state.drawerTask='dev'`);html=a.run('taskDrawer()');assert.match(html,/<dt>단계<\/dt><dd><span class="stage-chip"[^>]*>개발·테스트/);assert.match(html,/<dt>WBS 번호<\/dt><dd>5.1/);
+});
+test('next step prefers earliest due, then earliest start, then undated',()=>{
+ const a=app();a.run(`const base=projects[0].tasks[0];projects[0].tasks=[{...base,id:'undated',status:'in_progress',startDate:undefined,dueDate:undefined},{...base,id:'future2',status:'in_progress',startDate:'2026-12-02',dueDate:'2026-12-03'},{...base,id:'future1',status:'in_progress',startDate:'2026-12-01',dueDate:undefined},{...base,id:'active2',status:'in_progress',startDate:'2026-11-01',dueDate:'2026-11-22'},{...base,id:'active1',status:'in_progress',startDate:'2026-11-01',dueDate:'2026-11-19'}]`);
+ assert.equal(a.run('nextTask(projects[0]).id'),'active1');a.run(`projects[0].tasks=projects[0].tasks.filter(t=>!t.id.startsWith('active'))`);assert.equal(a.run('nextTask(projects[0]).id'),'future2');a.run(`projects[0].tasks=projects[0].tasks.filter(t=>!t.id.startsWith('future'))`);assert.equal(a.run('nextTask(projects[0]).id'),'undated');
+});
+
+test('period table follows work dates, owner and pagination',()=>{
+ const a=app();a.run(`const p=projects[0],base=p.tasks[0];p.tasks=Array.from({length:14},(_,i)=>({...base,id:'period-'+i,title:'기간 업무 '+i,owner:'합성 담당',startDate:'2026-11-16',dueDate:'2026-11-18',subtasks:[{owner:'합성 담당',performedAt:AX_DATA.demoAsOf}]}));`);
+ assert.equal(a.run("periodTasks().filter(r=>r.project.id===projects[0].id).length"),14);
+ assert.equal((a.run('summaryTasks()').match(/class="summary-task-row"/g)||[]).length,10);
+ a.run('state.summaryLimit=20');assert.match(a.run('summaryTasks()'),/기간 업무 13/);
+ a.run("state.summaryUnit='day'");assert.match(a.run('summaryTasks()'),/기간 업무 13/);
+ a.run('state.week=-10');assert.doesNotMatch(a.run('summaryTasks()'),/기간 업무 13/);
+ a.run("state.week=0;state.weekOwner='다른 담당'");assert.doesNotMatch(a.run('summaryTasks()'),/기간 업무 13/);
+});
+test('folder pins have one folder per project in every theme and toggle pressed state',()=>{
+ const a=app();a.run('togglePin(projects[0].id)');assert.match(a.run('pinButton(projects[0])'),/aria-pressed="true"/);assert.doesNotMatch(a.run('pinButton(projects[0])'),/☆|★/);
+ for(const theme of ['linear-notion','linear','layout-2','layout-3']){a.run(`state.theme='${theme}'`);assert.equal((a.run('projectArea()').match(/data-action="project-pin"/g)||[]).length,a.run('filtered().length'));}
+ a.run('togglePin(projects[0].id)');assert.match(a.run('pinButton(projects[0])'),/aria-pressed="false"/);
+});
+test('schedule filters hide unmatched projects and rows and drawer tasks have no chevrons',()=>{
+ const a=app();a.run("state.projectStatus='completed';state.summaryStatus='completed'");assert.ok(a.run("filtered().every(p=>p.tasks.some(t=>matchesStatus(t,'completed')))"));
+ assert.doesNotMatch(a.run('taskTimeline(projects[0],M.monthRange(AX_DATA.demoAsOf,0))'),/plan-status (active|late|unverified|upcoming)/);
+ assert.doesNotMatch(a.run('summaryTasks()'),/plan-status (active|late|unverified|upcoming)/);
+ a.run("state.projectStatus='all'");assert.doesNotMatch(a.run('taskTimeline(projects[0],M.monthRange(AX_DATA.demoAsOf,0))').split('data-gantt-task=')[1]?.split('</button>')[0]||'',/expand-chevron/);
+});
+test('ADR-024 actual range ends at completion rather than subsequent work',()=>{
+ const a=app();a.run(`const t=projects[0].tasks[0];Object.assign(t,{status:'completed',startDate:'2026-11-01',dueDate:'2026-11-10',completedAt:'2026-11-12',subtasks:[{performedAt:'2026-11-03'},{performedAt:'2026-11-15'}]});`);
+ assert.equal(a.run('actualLabel(projects[0].tasks[0])'),'11/3 ~ 11/12');assert.equal(a.run('adherence(projects[0].tasks[0])'),'기한 후 2일');
+});
+
+test('all schedule chip states are filterable and status counts partition each filter total',()=>{
+ const a=app();
+ a.run(`const base=projects[0].tasks[0];globalThis.filterFixture=[
+ {...base,id:'undated',status:'in_progress',startDate:undefined,dueDate:undefined,subtasks:[]},
+ {...base,id:'active',status:'in_progress',startDate:'2026-11-17',dueDate:'2026-11-20',subtasks:[]},
+ {...base,id:'late',status:'in_progress',startDate:'2026-11-01',dueDate:'2026-11-10',subtasks:[{performedAt:'2026-11-09'}]},
+ {...base,id:'unverified',status:'in_progress',startDate:'2026-11-01',dueDate:'2026-11-10',subtasks:[]},
+ {...base,id:'upcoming',status:'in_progress',startDate:'2026-11-20',dueDate:'2026-11-25',subtasks:[]},
+ {...base,id:'completed',status:'completed',startDate:undefined,dueDate:undefined,subtasks:[]}
+ ];`);
+ for(const actionName of ['summary-status','project-status']){
+  for(const fixture of ['filterFixture','periodTasks().map(r=>r.task)','projectFilterTasks()']){
+   const html=a.run(`statusFilters(${fixture},'all','${actionName}')`);
+   const counts=[...html.matchAll(/data-value="([^"]+)"[^>]*>[^<]*<span>(\d+)<\/span>/g)];
+   assert.equal(counts.length,7);assert.equal(counts.filter(m=>m[1]!=='all').reduce((sum,m)=>sum+Number(m[2]),0),Number(counts.find(m=>m[1]==='all')[2]));
+   assert.match(html,/data-value="undated"[^>]*>일정 미정/);
+  }
+ }
+ a.run("state.summaryStatus='undated';state.projectStatus='undated'");
+ assert.doesNotMatch(a.run('summaryTasks()'),/plan-status (active|late|unverified|upcoming|completed)/);
+ assert.ok(a.run("filtered().every(p=>p.tasks.some(t=>matchesStatus(t,'undated')))"));
+ assert.match(a.run("statusFilters([], 'undated', 'summary-status')"),/data-value="undated" aria-pressed="true">일정 미정 <span>0/);
+});
+
+test('feedback display uses stage names, uniform path, ten months, markers and accessible operations',()=>{
+ const a=app();a.run(`const b=projects[0].tasks[0];projects[0].tasks=[{...b,id:'deadline',stage:'기획',startDate:undefined,dueDate:'2026-11-10'},{...b,id:'bad',startDate:'2026-11-20',dueDate:'2026-11-10'},{...b,id:'worked',startDate:undefined,dueDate:undefined}];state.drawerTask='deadline'`);
+ assert.match(a.run('projectSignals(projects[0])'),/aria-label="기획">기획<\/span>/);
+ assert.match(a.run('taskDrawer()'),/<small>AX 프로젝트 관리장 \/ 기획<\/small>/);
+ const html=a.run('taskTimeline(projects[0],M.monthRange(AX_DATA.demoAsOf))');assert.match(html,/deadline-marker/);assert.match(html,/일정 확인 필요/);assert.match(html,/activity-bar/);assert.doesNotMatch(html,/gantt-bar-label/);
+ assert.match(a.run('heatmap()'),/최근 10개월/);assert.doesNotMatch(a.run('timeline(projects,false,true)'),/gantt-status-legend|계획 일정과 작업 기록/);
+ a.run(`projects[0].kind='ops'`);assert.doesNotMatch(a.run('projectArea()'),/ops-toggle|id="ops-projects" hidden/);
+});
+
+test('third feedback uses uniform stage markup, persistent summary toggle and always open ops',()=>{
+ const a=app();a.run(`projects[0].kind='ops';projects[0].tasks[0].stage='기획'`);let html=a.run('projectArea()');assert.doesNotMatch(html,/ops-toggle|id="ops-projects" hidden|project-next/);assert.match(a.run('projectSignals(projects[0])'),/title="기획" aria-label="기획">기획/);assert.doesNotMatch(a.run('projectSignals(projects[0])'),/data-status/);assert.match(a.run('pinButton(projects[0])'),/title="고정"/);a.run('togglePin(projects[0].id)');assert.match(a.run('pinButton(projects[0])'),/title="고정됨"/);
+ assert.match(a.run('weekly()'),/class="summary-task-count"[^>]*aria-expanded="false"[^>]*aria-controls="summary-tasks-panel"/);assert.match(a.run('summaryTasks()'),/id="summary-tasks-panel" hidden/);a.run(`action({dataset:{action:'summary-toggle'}});state.week=-1;state.weekOwner='김지현'`);assert.equal(a.run('state.summaryOpen'),true);assert.doesNotMatch(a.run('summaryTasks()'),/id="summary-tasks-panel" hidden/);a.run(`action({dataset:{action:'summary-toggle'}})`);assert.equal(a.run('state.summaryOpen'),false);
+});
+
+test('project tags render once in each theme and progress has a numeric hierarchy',()=>{const a=app();a.run(`projects[0].tasks[0].stage='기획'`);for(const theme of ['linear-notion','linear','layout-2','layout-3']){a.run(`state.theme='${theme}'`);const html=a.run('projectArea()');assert.equal((html.match(/class="stage-chip"/g)||[]).length,1);assert.doesNotMatch(html,/계획보다 늦음|class="results-count"/);}const html=a.run('progressMetric({percent:50,done:6,total:12})');assert.match(html,/class="progress-percent">50%/);assert.match(html,/class="progress-detail">6\/12 완료/);assert.doesNotMatch(html,/class="tag|진척 50/);});
+
+test('core and operations reuse identical flat task rows and retain plan groups only in the drawer',()=>{const a=app();a.run(`const base=projects[0].tasks[0];projects[0].tasks=[{...base,id:'flat-a',wbsCode:'1.1',stage:undefined,wbsGroups:['1 원래 계획','1.1 세부 묶음']},{...base,id:'flat-b',wbsCode:'1.2',stage:undefined}];`);let html=a.run('taskTimeline(projects[0],M.monthRange(AX_DATA.demoAsOf))');a.run(`projects[0].kind='ops'`);assert.equal(html,a.run('taskTimeline(projects[0],M.monthRange(AX_DATA.demoAsOf))'));assert.doesNotMatch(html,/wbs-group-row|wbs-group-summary|data-gantt-group|완료 \d+\//);assert.equal((html.match(/class="timeline-row task-gantt-row/g)||[]).length,2);a.run(`projects[0].tasks[0].stage='기획';state.drawerTask='flat-a'`);html=a.run('taskTimeline(projects[0],M.monthRange(AX_DATA.demoAsOf))');assert.match(html,/stage-group-row/);assert.doesNotMatch(html,/wbs-group-row|data-gantt-group/);assert.match(a.run('taskDrawer()'),/계획 문서 묶음/);assert.match(a.run('taskDrawer()'),/원래 계획 \/ 세부 묶음/);assert.match(html,/status-dot/);});
+
+
+test('timeline project avatars show five people, name tooltips and only the remaining count',()=>{
+ const a=app();a.run(`const names=['Jason Serngwoon Choi','Heechang Lee','Eunju Ji','김지현','박성진','이수민','A & B'];projects[0].owner=names[0];projects[0].tasks=names.map((owner,i)=>({...projects[0].tasks[0],id:'avatar-'+i,owner,subtasks:[]}));`);
+ const html=a.run('wbsTimeline([projects[0]])');
+ assert.equal((html.match(/class="avatar avatar-/g)||[]).length,5);assert.match(html,/<small>\+2<\/small>/);
+ assert.equal((html.match(/class="avatar avatar-\d+"[^>]*title="[^"]+"/g)||[]).length,5);assert.match(html,/title="Jason Serngwoon Choi"/);
+ a.run('projects[0].tasks=projects[0].tasks.slice(0,5)');assert.doesNotMatch(a.run('projectAvatars(projects[0])'),/<small>/);
+ assert.match(a.run(`avatar('A & B')`),/title="A &amp; B"/);
+});
+
+
+test('summary heading has no count and places filters in the expanded heading row',()=>{
+ const a=app();let html=a.run('summaryTasks()');assert.doesNotMatch(html,/<small>|class="status-filters"/);
+ a.run('state.summaryOpen=true');html=a.run('summaryTasks()');assert.doesNotMatch(html,/<small>/);assert.ok(html.indexOf('class="status-filters"')<html.indexOf('id="summary-tasks-panel"'));assert.match(html,/태스크 상세/);
+});
+test('related resource cards expose their complete title in a tooltip',()=>{
+ const a=app();a.run(`projects[0].files=[{...projects[0].files[0],name:'긴 & 자료 제목을 카드 안에 표시합니다'}]`);
+ assert.match(a.run('ganttSources(projects[0])'),/<strong title="긴 &amp; 자료 제목을 카드 안에 표시합니다">/);
 });

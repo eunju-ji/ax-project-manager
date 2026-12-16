@@ -1,0 +1,16 @@
+{
+  "name": "ax-project-manager-development",
+  "private": true,
+  "scripts": {
+    "preview:local": "node scripts/manager-preview.cjs local",
+    "preview:production": "node scripts/manager-preview.cjs production",
+    "preview:standalone": "npm --prefix app run dev",
+    "integration:status": "node scripts/ontology-handoff.cjs status",
+    "integration:verify": "node scripts/ontology-handoff.cjs verify",
+    "integration:typecheck": "node scripts/manager-typecheck.cjs",
+    "integration:prepare": "node scripts/ontology-handoff.cjs prepare",
+    "test:integration": "node --test os-integration/tests/*.test.cjs",
+    "test:preview": "node os-integration/tests/preview.browser.cjs",
+    "preview:edit": "node scripts/manager-preview.cjs local --edit"
+  }
+}

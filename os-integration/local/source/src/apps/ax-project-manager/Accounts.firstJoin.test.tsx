@@ -1,0 +1,196 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import AxProjectManagerApp from './index';
+import { useOsStore } from '@/core/store/osStore';
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
+
+it('returns from the standalone app and minimizes the manager inside the OS', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ workspaces: [], accounts: [] })));
+  window.history.replaceState(null, '', '/ax-manager');
+  const old = useOsStore.getState();
+  const minimizeWindow = vi.fn();
+  try {
+    useOsStore.setState({ windows: [{ appId: 'ax-project-manager', windowId: 'manager-window' } as typeof old.windows[number]], minimizeWindow });
+    render(<AxProjectManagerApp />);
+    const back = screen.getByRole('link', { name: 'OS 바탕화면' });
+    expect(back).toHaveAttribute('href', '/');
+    window.history.replaceState(null, '', '/');
+    fireEvent.click(back);
+    expect(minimizeWindow).toHaveBeenCalledWith('manager-window');
+    await screen.findByRole('heading', { name: '프로젝트 현황' });
+  } finally {
+    useOsStore.setState({ windows: old.windows, minimizeWindow: old.minimizeWindow });
+  }
+});
+it('guides a first visitor through direct consent and refreshes invited membership on focus', async () => {
+  let joined = false;
+  const fetcher = vi.fn(async (url: string) => {
+    if (url === '/api/ax-manager/work')
+      return Response.json({
+        workspaces: joined ? [{ id: 'team', name: 'AX팀', role: 'member', isExample: false }] : [],
+      });
+    if (url === '/api/ax-manager/accounts')
+      return Response.json({
+        configured: true,
+        gwsConfigured: false,
+        osEmail: 'os@example.test',
+        accounts: [],
+      });
+    if (url === '/api/ax-manager/github') return Response.json({ configured: true, accounts: [] });
+    throw new Error('Unexpected URL ' + url);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<AxProjectManagerApp />);
+  await screen.findByRole('heading', { name: '프로젝트 현황' });
+  fireEvent.click(screen.getByRole('button', { name: '업무 계정 연결' }));
+  const join = await screen.findByRole('button', {
+    name: 'Google 연결',
+  });
+  expect(join.closest('form')).toHaveAttribute('action', '/api/ax-manager/accounts/connect');
+  expect(join.closest('form')).toHaveAttribute('method', 'post');
+  expect(screen.getByText(/팀 초대 후/)).toHaveTextContent('초대');
+  expect(screen.queryByRole('button', { name: '팀 공유 공간 설정' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'GitHub 연결' })).toBeNull();
+  joined = true;
+  fireEvent.focus(window);
+  expect(await screen.findByRole('button', { name: 'GitHub 연결' })).toBeTruthy();
+});
+
+it.each([false, true])('shows sheet settings only for a permitted account (%s) and keeps personal controls', async (canConfigureSheet) => {
+  window.history.replaceState(null, '', '/ax-manager?view=accounts&account=new');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url === '/api/ax-manager/work')
+        return Response.json({
+          workspaces: [
+            { id: 'team', name: 'AX팀', role: 'member', isExample: false, hasTeamAccount: true },
+          ],
+        });
+      if (url === '/api/ax-manager/accounts')
+        return Response.json({
+          configured: true,
+          gwsConfigured: false,
+          osEmail: 'os@example.test',
+          accounts: [
+            { id: 'old', email: 'private@example.test', provider: 'google', collection: null },
+            {
+              id: 'new',
+              email: 'work@example.test',
+              canConfigureSheet,
+              provider: 'google',
+              collection: '첫 수집 대기',
+            },
+          ],
+        });
+      if (url === '/api/ax-manager/github')
+        return Response.json({ configured: true, accounts: [] });
+      throw new Error('Unexpected URL ' + url);
+    }),
+  );
+  render(<AxProjectManagerApp />);
+  expect(await screen.findByRole('button', { name: /Chat.*공간 선택/ })).toBeTruthy();
+  const account = screen.getByRole('combobox', { name: /연결 계정/ });
+  expect(account).toHaveValue('new');
+  fireEvent.click(screen.getByText('계정 관리'));
+  expect(Boolean(screen.queryByText('공유 시트 편집 권한 설정'))).toBe(canConfigureSheet);
+  expect(screen.getByRole('button', { name: 'Google 연결 해제' })).toBeVisible();
+  fireEvent.change(account, { target: { value: 'old' } });
+  expect(screen.queryByRole('button', { name: /Chat.*공간 선택/ })).toBeNull();
+});
+
+it.each([false, true])(
+  'opens the right default panel for an invited member with GitHub enrollment %s',
+  async (enrolled) => {
+    if (!enrolled) window.history.replaceState(null, '', '/ax-manager?view=sheet');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/ax-manager/work')
+          return Response.json({
+            workspaces: [
+              {
+                id: 'team',
+                name: 'AX팀',
+                role: 'member',
+                isExample: false,
+                hasTeamAccount: enrolled,
+              },
+            ],
+          });
+        if (url === '/api/ax-manager/accounts')
+          return Response.json({
+            configured: true,
+            gwsConfigured: false,
+            osEmail: 'os@example.test',
+            accounts: [
+              {
+                id: 'private',
+                email: 'personal@example.test',
+                provider: 'google',
+                collection: null,
+              },
+            ],
+          });
+        if (url === '/api/ax-manager/github')
+          return Response.json({
+            configured: true,
+            accounts: enrolled ? [{ id: 'gh', login: 'work', collection: '첫 수집 대기' }] : [],
+          });
+        throw new Error('Unexpected URL ' + url);
+      }),
+    );
+    render(<AxProjectManagerApp />);
+    await screen.findByText('AX팀');
+    if (enrolled) {
+      expect(screen.getByTitle('AX팀 프로젝트 관리장 업무 화면')).toBeVisible();
+      expect(screen.getByRole('link', { name: '프로젝트 관리장' })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+    } else {
+      expect(await screen.findByRole('heading', { name: '관리장 시트' })).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: '내 업무 계정으로 시작' }));
+      expect(await screen.findByRole('button', { name: 'GitHub 연결' })).toBeVisible();
+      expect(screen.getByRole('button', { name: '업무 계정 연결' })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+      fireEvent.click(screen.getByRole('link', { name: '프로젝트 관리장' }));
+      expect(screen.getByRole('heading', { name: '프로젝트 현황' })).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: '관리장 시트' }));
+      expect(screen.getByRole('heading', { name: '관리장 시트' })).toBeVisible();
+      expect(screen.queryByTitle('AX팀 프로젝트 관리장 업무 화면')).toBeNull();
+      expect(fetch).not.toHaveBeenCalledWith(
+        expect.stringContaining('view=sheet'),
+        expect.anything(),
+      );
+    }
+  },
+);
+
+it('offers direct Google connection even if an older server advertises the retired provider', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      url === '/api/ax-manager/work'
+        ? Response.json({ workspaces: [] })
+        : Response.json({
+            configured: true,
+            gwsConfigured: true,
+            accounts: [],
+            osEmail: 'user@example.test',
+          }),
+    ),
+  );
+  render(<AxProjectManagerApp />);
+  fireEvent.click(await screen.findByRole('button', { name: '업무 계정 연결' }));
+  expect(await screen.findByRole('button', { name: 'Google 연결' })).toBeVisible();
+  expect(screen.queryByText(/gws-work/i)).toBeNull();
+  expect(screen.queryByText(/ChatGPT 구독/)).toBeNull();
+});

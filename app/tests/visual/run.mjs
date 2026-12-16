@@ -1,4 +1,8 @@
 import { chromium, expect } from '@playwright/test';
+import {checkWeeklyLayout} from './weekly-layout.mjs';
+import {checkTimelineColumns} from './timeline-columns.mjs';
+import {checkSummaryResources} from './summary-resources.mjs';
+import {checkSummaryBoundary} from './summary-boundary.mjs';
 import { PNG } from 'pngjs';
 import pixelmatch from 'pixelmatch';
 import { createServer } from 'node:http';
@@ -44,11 +48,13 @@ async function load(p, url, theme = 'linear-notion') {
   await p.evaluate(() => document.fonts.ready);
 }
 async function opened(p) {
+  if(await p.evaluate(()=>state.theme==='layout-3'&&!state.scheduleOpen)){await click(p,'layout-schedule');}
   await click(p, 'project');
   await p.locator('.project-detail').scrollIntoViewIfNeeded();
 }
 async function prepare(p, state) {
   if (['project', 'episode', 'sources-bottom', 'image'].includes(state)) await opened(p);
+  if (state === 'summary') {await p.locator('.summary-task-count').click();await p.locator('.summary-tasks').scrollIntoViewIfNeeded();}
   if (state === 'episode') await p.locator('.gantt-task-toggle').first().click();
   if (state === 'sources-bottom') {
     await click(p, 'project-files');
@@ -74,23 +80,32 @@ function diff(a, b) {
 }
 async function visual() {
   for (const [width, height] of [[1440,900], [834,1112], [390,844]]) {
-    for (const theme of ['linear-notion', 'linear', 'notion', 'attio', 'airtable', 'clickup']) {
-      const states = theme === 'linear-notion' ? ['home','project','episode','sources-bottom','empty','review','settings','image'] : ['home','project'];
+    for (const theme of ['linear-notion', 'linear', 'layout-2', 'layout-3']) {
+      const states = theme === 'linear-notion' ? ['home','summary','project','episode','sources-bottom','empty','review','settings','image'] : ['home','project'];
       for (const state of states) {
         const name = `${theme}-${width}x${height}-${state}.png`;
         const shots = [];
-        for (const [kind, url] of Object.entries(urls)) {
-          const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, locale: 'ko-KR', timezoneId: 'Asia/Seoul', reducedMotion: 'reduce' });
-          const p = await context.newPage();
-          p.on('pageerror', e => report.errors.push(`${name}/${kind}: ${e.message}`));
-          await p.route('**/*', route => /^(http:\/\/127\.0\.0\.1:8765\/|file:|data:)/.test(route.request().url()) ? route.continue() : route.abort());
-          await load(p, url, theme);
-          await prepare(p, state);
-          shots.push(await p.screenshot({ animations: 'disabled' }));
-          if(kind==='dev' && state==='project' && theme==='linear-notion') {await p.evaluate(()=>window.scrollTo(0,0));await p.screenshot({path:path.join(results,`wbs-table-${width}-project.png`),fullPage:true});}
-          await context.close();
+        // Avoid shared raster caches between independent screenshot pairs.
+        const captureBrowser = await chromium.launch();
+        try {
+          for (const [kind, url] of Object.entries(urls)) {
+            const context = await captureBrowser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, locale: 'ko-KR', timezoneId: 'Asia/Seoul', reducedMotion: 'reduce' });
+            const p = await context.newPage();
+            p.on('pageerror', e => report.errors.push(`${name}/${kind}: ${e.message}`));
+            await p.route('**/*', route => /^(http:\/\/127\.0\.0\.1:8765\/|file:|data:)/.test(route.request().url()) ? route.continue() : route.abort());
+            await load(p, url, theme);
+            await prepare(p, state);
+            shots.push(await p.screenshot({ animations: 'disabled' }));
+            if(kind==='dev' && state==='project' && theme==='linear-notion') {await p.evaluate(()=>window.scrollTo(0,0));await p.screenshot({path:path.join(results,`wbs-table-${width}-project.png`),fullPage:true});}
+            await context.close();
+          }
+        } finally { await captureBrowser.close(); }
+        if (update) {
+          // Replace existing PNGs atomically (Windows may reject in-place writes).
+          const target=path.join(baseline,name), temp=target+'.tmp';
+          await fs.writeFile(temp,shots[0]);
+          await fs.rename(temp,target);
         }
-        if (update) await fs.writeFile(path.join(baseline, name), shots[0]);
         const baselinePixels = diff(await fs.readFile(path.join(baseline, name)), shots[0]);
         const offlinePixels = diff(shots[0], shots[1]);
         report.checks.push({ name, baselinePixels, offlinePixels });
@@ -112,11 +127,106 @@ async function nav() {
       catch (e) { report.checks.push({ kind, name, status: 'fail', evidence: e.message }); console.log(e.message); }
       console.log(`${kind}: ${name}: ${report.checks.at(-1).status}`);
     }
+
+    await check('four themes, dashboard schedule, resource cards and collapsed panels',async()=>{
+      for(const theme of ['linear','linear-notion','layout-2','layout-3']){
+        await load(p,url,theme);await expect(p.locator('body')).toHaveAttribute('data-layout',theme);
+        await click(p,'themes');await expect(p.locator('[data-action="theme"]')).toHaveCount(4);await p.keyboard.press('Escape');await expect(p.locator('.task-drawer')).toHaveCount(0);
+      }
+      await load(p,url,'layout-2');await p.evaluate(()=>{const t=projects[0].tasks[0];t.dueDate=AX_DATA.demoAsOf;t.status='in_progress';render();});
+      await p.locator('.status-card [data-action="layout-project"]').first().focus();await p.keyboard.press('Enter');await expect(p.locator('.wbs-expanded').first()).toBeVisible();await expect(p.locator('#layout-schedule .unified-toggle').first()).toBeFocused();expect(await p.evaluate(()=>scrollY)).toBeGreaterThan(100);
+      await p.locator('.layout-todo [data-action="summary-task"]').first().click();await expect(p.locator('.task-drawer')).toBeVisible();await p.keyboard.press('Escape');await expect(p.locator('.task-drawer')).toHaveCount(0);
+      await expect(p.locator('#layout-history')).toBeHidden();await click(p,'layout-history');await expect(p.locator('#layout-history')).toBeVisible();await click(p,'layout-history');await expect(p.locator('#layout-history')).toBeHidden();
+      await load(p,url,'layout-3');await expect(p.locator('#layout-schedule')).toBeHidden();await p.locator('.week-board-card').first().click();await expect(p.locator('.task-drawer')).toBeVisible();await p.keyboard.press('Escape');await expect(p.locator('.task-drawer')).toHaveCount(0);
+      await p.locator('.status-rail [data-action="layout-project"]').first().click();await expect(p.locator('#layout-schedule')).toBeVisible();await expect(p.locator('#layout-schedule .unified-toggle').first()).toBeFocused();expect(await p.evaluate(()=>scrollY)).toBeGreaterThan(100);
+      await click(p,'layout-schedule');await expect(p.locator('#layout-schedule')).toBeHidden();
+      const date=await p.locator('.layout-period strong').textContent();await p.locator('[data-action="layout-week"][data-step="1"]').click();expect(await p.locator('.layout-period strong').textContent()).not.toBe(date);
+      await p.locator('[data-action="layout-owner"]').nth(1).click();await expect(p.locator('.resource-person')).toHaveCount(1);
+      for(const theme of ['layout-2','layout-3'])for(const width of [1440,834,390]){await p.setViewportSize({width,height:900});await load(p,url,theme);expect(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);await p.screenshot({path:path.join(results,theme+'-'+width+'-review.png'),fullPage:true});}
+      await p.setViewportSize({width:1440,height:900});
+    });
+
+    await check('resource date floor, stale work folds, five-card limits and undated deduplication',async()=>{
+      await load(p,url,'layout-3');await p.evaluate(()=>{AX_DATA.demoAsOf='2026-11-26';const base=projects[0],t=base.tasks[0],task=(id,fields)=>({...t,id,title:id,owner:'Synthetic A',status:'in_progress',startDate:undefined,dueDate:undefined,subtasks:[],...fields});projects.splice(0,projects.length,{...base,id:'resource-fixture',tasks:[...Array.from({length:6},(_,i)=>task('current-'+i,{dueDate:i===0?'2026-11-23':undefined,subtasks:[{owner:'Synthetic A',performedAt:'2026-11-26'}]})),...Array.from({length:6},(_,i)=>task('next-'+i,{startDate:'2026-11-30',dueDate:'2026-12-03'})),...Array.from({length:6},(_,i)=>task('planned-'+i,{startDate:'2026-12-07',dueDate:'2026-12-09'})),task('stopped',{dueDate:'2026-08-01'}),task('idle',{owner:'Synthetic B'})],files:[]});state.layoutOwner='Synthetic A';state.layoutWeek=0;render();});
+      const person=p.locator('.resource-person');await expect(person.locator('header')).toContainText('새 일 시작 가능: 12/4');await expect(person.locator('header')).toContainText('지연 1건');await expect(person.locator('header')).toContainText('일정 미정 5건');await expect(person.locator('header small').last()).toContainText(/11\/23\s*지연/);
+      for(const column of ['current','next','planned']){const list=p.locator('#resource-0-'+column);await expect(list.locator('.week-board-card')).toHaveCount(5);const more=p.locator('[data-action="layout-more"][data-value="Synthetic A/'+column+'"]');await expect(more).toHaveText('1개 더');await more.focus();await p.keyboard.press('Enter');await expect(list.locator('.week-board-card')).toHaveCount(6);await expect(more).toBeFocused();}
+      const stopped=p.locator('[data-action="layout-stalled"][data-value="Synthetic A"]');await expect(stopped).toContainText('멈춘 일 1');await stopped.click();await expect(p.locator('#stalled-0')).toBeVisible();await p.locator('#stalled-0 .week-board-card').click();await expect(p.locator('.task-drawer')).toBeVisible();await p.keyboard.press('Escape');await expect(p.locator('.task-drawer')).toHaveCount(0);
+      const size=await p.locator('#resource-0-current .week-board-card').first().evaluate(e=>({pad:getComputedStyle(e).padding,font:getComputedStyle(e.querySelector('strong')).fontSize,margin:getComputedStyle(e).marginBottom}));expect(size).toEqual({pad:'8px',font:'13px',margin:'6px'});
+      await p.evaluate(()=>{state.theme='layout-2';state.layoutOwner='전체';render();});await expect(p.locator('.project-participants')).not.toContainText('Synthetic B');await expect(p.locator('.layout-todo [data-task="current-1"]')).toHaveCount(1);await expect(p.locator('#week-stalled')).toBeHidden();await p.locator('[data-action="layout-stalled"][data-value="week"]').click();await expect(p.locator('#week-stalled [data-task="stopped"]')).toBeVisible();
+    });
+    await check('readable project hierarchy and centered Gantt survive wrapped rows',async()=>{
+      await load(p,url);await p.evaluate(()=>{const p=projects[0],base=p.tasks[0];p.name='긴 프로젝트 이름 '.repeat(8);p.tasks=[{...base,id:'long',title:'여러 줄로 펼쳐지는 긴 태스크 이름 '.repeat(8),stage:'기획',owner:'Long English Name '.repeat(4),status:'in_progress',startDate:'2026-11-01',dueDate:'2026-11-10'},{...base,id:'done',stage:'리서치',status:'completed',startDate:'2026-11-01',dueDate:'2026-11-10'}];state.pins.clear();state.pins.add(p.id);state.project=p.id;state.summaryOpen=true;render();});
+      const project=p.locator('.wbs-project-row').first();await expect(project.locator('.progress-percent')).toHaveText('50%');await expect(project.locator('.progress-detail')).toHaveText('1/2 완료');await expect(project.locator('.wbs-progress .tag')).toHaveCount(0);await expect(p.locator('.behind-chip,.results-count')).toHaveCount(0);expect(await project.locator('.wbs-project-name .stage-chip').count()).toBe(2);
+      for(const width of [1440,834,390]){await p.setViewportSize({width,height:1000});const geometry=await p.evaluate(()=>{const row=document.querySelector('.wbs-project-row'),bar=row.querySelector('.timeline-summary'),task=document.querySelector('[data-gantt-task="long"]'),taskBar=task.querySelector('.task-gantt-bar'),dot=task.querySelector('.task-work-tick'),center=e=>{const r=e.getBoundingClientRect();return r.top+r.height/2;};return [center(bar)-center(row),center(taskBar)-center(task),dot?center(dot)-center(task):8];});expect(Math.abs(geometry[0])).toBeLessThan(1);expect(Math.abs(geometry[1]+4)).toBeLessThan(1);expect(Math.abs(geometry[2]-8)).toBeLessThan(1);}
+      await p.setViewportSize({width:1440,height:900});const typography=await p.evaluate(()=>{const row=document.querySelector('.wbs-project-row'),font=s=>parseFloat(getComputedStyle(row.querySelector(s)).fontSize);const tiny=[...document.querySelectorAll('body *')].filter(e=>e instanceof HTMLElement&&!['SCRIPT','STYLE'].includes(e.tagName)&&e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'&&[...e.childNodes].some(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim())&&parseFloat(getComputedStyle(e).fontSize)<12&&!(parseFloat(getComputedStyle(e).fontSize)===0&&!['none','normal','\"\"'].includes(getComputedStyle(e,'::after').content)&&parseFloat(getComputedStyle(e,'::after').fontSize)>=12)).map(e=>e.className);return {tiny,name:font('.wbs-project-name strong'),percent:font('.progress-percent'),detail:font('.progress-detail'),table:parseFloat(getComputedStyle(document.querySelector('.summary-tasks td')).fontSize)};});expect(typography.tiny).toEqual([]);expect(typography.name).toBeGreaterThanOrEqual(15);expect(typography.percent).toBeGreaterThan(typography.name);expect(typography.detail).toBeGreaterThanOrEqual(12);expect(typography.table).toBeGreaterThanOrEqual(13);
+    });
+    await check('subordinate task panel toggles, preserves state and keeps focus',async()=>{
+      await load(p,url);const card=p.locator('.summary-task-count'),heading=p.locator('#summary-tasks-heading button'),panel=p.locator('#summary-tasks-panel');await expect(panel).toBeHidden();await expect(card).toHaveAttribute('aria-expanded','false');await card.focus();await p.keyboard.press('Enter');await expect(panel).toBeVisible();await expect(card).toBeFocused();await expect(heading).toHaveAttribute('aria-expanded','true');
+      await p.locator('[data-action="summary-unit"][data-value="day"]').click();await p.locator('[data-action="week-person"]').nth(1).click();await expect(panel).toBeVisible();await expect(card).toHaveAttribute('aria-expanded','true');await heading.focus();await p.keyboard.press('Space');await expect(panel).toBeHidden();await expect(heading).toBeFocused();await expect(card).toHaveAttribute('aria-expanded','false');
+      expect(await p.locator('.summary-tasks').evaluate(e=>e.parentElement.classList.contains('weekly-section')&&e.previousElementSibling.classList.contains('weekly-layout'))).toBe(true);
+    });
+    await check('stage and pin styles do not vary by state',async()=>{
+      await load(p,url);await p.evaluate(()=>{const p=projects[0],base=p.tasks[0];p.tasks=[{...base,id:'research',stage:'리서치',status:'completed'},{...base,id:'planning',stage:'기획',status:'in_progress',startDate:'2026-11-01'},{...base,id:'prototype',stage:'프로토타입',status:'in_progress',startDate:'2026-12-01'}];state.pins.clear();render();});
+      const styles=await p.locator('.project-signals .stage-chip').evaluateAll(els=>els.map(e=>{const c=getComputedStyle(e);return JSON.stringify([c.backgroundColor,c.color,c.borderWidth,c.opacity,c.padding]);}));expect(new Set(styles).size).toBe(1);await expect(p.locator('.stage-chip[data-status]')).toHaveCount(0);await expect(p.locator('.project-next')).toHaveCount(0);
+      const equal=await p.evaluate(()=>{const id=projects[0].id,read=()=>{const e=document.querySelector('.project-pin[data-id="'+id+'"]'),c=getComputedStyle(e);return JSON.stringify([e.innerHTML,c.backgroundColor,c.color,c.borderRadius]);};const before=read();togglePin(id);render();return before===read();});expect(equal).toBe(true);await expect(p.locator('.project-pin[aria-pressed="true"]').first()).toHaveAttribute('title','고정됨');
+      await p.evaluate(()=>{localStorage.removeItem(pinKey);state.pins.clear();render();});
+    });
+    await check('period table, folder pin and status filters', async () => {
+      await load(p,url);await p.locator('.summary-task-count').click();
+      for(const actionName of ['summary-status','project-status']){
+        const chips=p.locator('[data-action="'+actionName+'"]');
+        await expect(chips).toHaveCount(7);
+        const counts=await chips.evaluateAll(els=>els.map(el=>({value:el.dataset.value,count:Number(el.querySelector('span').textContent)})));
+        expect(counts.filter(c=>c.value!=='all').reduce((n,c)=>n+c.count,0)).toBe(counts.find(c=>c.value==='all').count);
+        await p.locator('[data-action="'+actionName+'"][data-value="undated"]').click();
+        await expect(p.locator('[data-action="'+actionName+'"][data-value="undated"]')).toHaveAttribute('aria-pressed','true');
+        await p.locator('[data-action="'+actionName+'"][data-value="all"]').click();
+      }
+      const id=await p.locator('.project-pin').first().getAttribute('data-id');
+      const pin=p.locator('.project-pin[data-id="'+id+'"]');
+      await pin.focus();await p.keyboard.press('Enter');await expect(pin).toHaveAttribute('aria-pressed','true');
+      await pin.click();await expect(pin).toHaveAttribute('aria-pressed','false');
+      await expect(p.locator('.summary-task-row').first()).toBeVisible();
+      await p.locator('.summary-task-row').first().focus();await p.keyboard.press('Enter');
+      await expect(p.locator('.task-drawer')).toBeVisible();
+      for(const label of ['계획 기간','실제 작업 기간','완료일','기한 준수'])await expect(p.locator('.task-properties dt').filter({hasText:label})).toHaveCount(1);
+      await p.locator('.task-drawer button[data-action="drawer-close"]').click();
+      for(const unit of ['day','week','month']){
+        await p.locator('[data-action="summary-unit"][data-value="'+unit+'"]').click();
+        const expected=await p.evaluate(()=>Math.min(periodTasks().length,state.summaryLimit));
+        await expect(p.locator('.summary-task-row')).toHaveCount(expected);
+      }
+      await p.evaluate(()=>{projects[0].tasks[0].status='completed';render();});
+      await p.locator('[data-action="summary-status"][data-value="completed"]').click();
+      await expect(p.locator('.summary-task-row .plan-status:not(.completed)')).toHaveCount(0);
+      await p.locator('[data-action="project-status"][data-value="completed"]').click();
+      await click(p,'projects-all');
+      await expect(p.locator('[data-gantt-task] .expand-chevron')).toHaveCount(0);
+      await expect(p.locator('[data-gantt-task] .plan-status:not(.completed)')).toHaveCount(0);
+    });
     await check('home timeline expands and preserves filter', async () => {
       await load(p,url); await expect(p.locator('.project-right-rail')).toHaveCount(0);
       const row=p.locator('.unified-toggle').first(); await row.click(); await expect(row).toHaveAttribute('aria-expanded','true');
       await expect(p.locator('.project-detail')).toBeVisible(); await row.click(); await expect(p.locator('.project-detail')).toHaveCount(0);
       await p.locator('.unified-timeline .timeline-summary').first().click(); await expect(p.locator('.project-detail')).toBeVisible();
+    });
+    await check('core and operations, pins and stages',async()=>{
+      await load(p,url);
+      await p.evaluate(()=>{projects[1].kind='ops';const base=projects[0].tasks[0];projects[0].tasks=[{...base,id:'stage-task',title:'5.1 단계 업무',wbsCode:'5.1',stage:'기획',status:'in_progress',startDate:'2026-11-01',dueDate:'2026-11-30'}];render();});
+      await expect(p.locator('[data-kind="core"] > h2')).toContainText('핵심 프로젝트');
+      await expect(p.locator('#ops-projects')).toBeVisible();
+      await expect(p.locator('[data-action="ops-toggle"]')).toHaveCount(0);
+      const pinned=await p.evaluate(()=>projects.at(-1).id);
+      await p.locator('[data-action="project-pin"][data-id="'+pinned+'"]').click();
+      await expect(p.locator('[data-kind="core"] .project-pin').first()).toHaveAttribute('data-id',pinned);
+      await expect(p.locator('.stage-chip').first()).toHaveText('기획');
+      const id=await p.evaluate(()=>projects[0].id);await p.locator('.unified-toggle[data-id="'+id+'"]').click();
+      await expect(p.locator('[data-gantt-task="stage-task"] .gantt-task-copy')).toHaveText('단계 업무');
+      await p.locator('[data-gantt-task="stage-task"] .gantt-task-toggle').click();
+      await expect(p.locator('.task-properties')).toContainText('단계기획');
+      await expect(p.locator('.task-properties')).toContainText('WBS 번호5.1');
+      await p.reload();await expect(p.locator('[data-action="project-pin"][data-id="'+pinned+'"]').first()).toHaveAttribute('aria-pressed','true');
+      await p.evaluate(()=>{localStorage.removeItem(pinKey);state.pins.clear();render();});
     });
     await check('monthly WBS rows align and expand at mobile width', async () => {
       await load(p,url); await p.setViewportSize({width:390,height:844});
@@ -129,13 +239,12 @@ async function nav() {
       expect(await p.locator('[data-gantt-task]').evaluateAll(rows=>rows.map(r=>r.dataset.ganttTask))).toEqual(['wbs-two','wbs-ten']);
       const projectId=await p.evaluate(()=>projects[0].id);
       expect(await p.locator(`.timeline-summary[data-id="${projectId}"] .summary-fill`).evaluate(e=>e.style.width)).toBe('50%');
-      expect(await p.locator('[data-gantt-task="wbs-two"] .gantt-task-copy').evaluate(e=>getComputedStyle(e).paddingLeft)).toBe('12px');
+      expect(await p.locator('[data-gantt-task="wbs-two"] .gantt-task-copy').evaluate(e=>getComputedStyle(e).paddingLeft)).toBe('4px');
       expect(await p.locator(`.unified-toggle[data-id="${projectId}"] .wbs-period`).textContent()).toBe('11/1–11/12');
       const bar=p.locator('[data-gantt-task="wbs-ten"] .task-gantt-bar');
       expect(await bar.evaluate(e=>({left:e.style.left,width:e.style.width}))).toEqual({left:'30%',width:'10%'});
-      const label=bar.locator('.gantt-bar-label');
-      expect(await label.evaluate(e=>getComputedStyle(e).position)).toBe('absolute');
-      expect(await label.evaluate(e=>e.getBoundingClientRect().left>=e.parentElement.getBoundingClientRect().right)).toBe(true);
+      await expect(bar).toHaveAttribute('title','계획 11/10–11/12');
+      await expect(bar.locator('.gantt-bar-label')).toHaveCount(0);
       await p.locator('[data-gantt-task="wbs-two"] .gantt-task-toggle').click();
       await expect(p.locator('.task-drawer .drawer-entry').first()).toBeVisible();
       await expect(p.locator('.project-detail .work-section')).toHaveCount(0);
@@ -144,28 +253,19 @@ async function nav() {
       await p.locator('[data-gantt-task="wbs-two"]').screenshot({path:path.join(results,'wbs-mobile-row.png')});
       await p.setViewportSize({width:1440,height:900});
     });
-    await check('WBS groups summarize, collapse and retain root leaves',async()=>{
-      await load(p,url);
-      await p.evaluate(()=>{
-        const p=projects[0],base=p.tasks[0];p.tasks=[
-          {...base,id:'root-nine',planSource:'wbs',wbsCode:'9',wbsGroups:[],title:'최상위 말단'},
-          {...base,id:'leaf',planSource:'wbs',wbsCode:'2.1.1',wbsGroups:['2 플랫폼','2.1 비교'],startDate:'2026-11-01',dueDate:undefined,status:'completed'}
-        ];state.project=p.id;render();
-      });
-      await expect(p.locator('[data-gantt-group]')).toHaveCount(2);
-      await expect(p.locator('[data-gantt-group]').first()).toContainText('완료 1/1');
-      await expect(p.locator('[data-gantt-group]').first().locator('.wbs-period')).toHaveText('11/1 ~ 종료일 미정');
-      expect(await p.locator('[data-gantt-group]').first().locator('.wbs-group-summary').evaluate(e=>e.style.left)).toBe('0%');
-      await p.locator('.timeline-grid').screenshot({path:path.join(results,`wbs-groups-${kind}.png`)});
-      await p.locator('[data-action="wbs-group"]').first().click();
-      await expect(p.locator('[data-gantt-group]')).toHaveCount(1);
-      await expect(p.locator('[data-gantt-task="leaf"]')).toHaveCount(0);
-      await expect(p.locator('[data-gantt-task="root-nine"]')).toBeVisible();
-      await p.locator('[data-action="wbs-group"]').first().click();
-      await expect(p.locator('[data-gantt-task="leaf"]')).toBeVisible();
-      await p.locator('[data-gantt-task="leaf"] .gantt-task-toggle').click();
-      await expect(p.locator('.task-drawer-toolbar small')).toContainText('2 플랫폼 / 2.1 비교 / 2.1.1');
-      await p.keyboard.press('Escape');
+    await check('core and operations share flat rows; plan hierarchy remains in the drawer',async()=>{
+      await load(p,url);const equal=await p.evaluate(()=>{const p=projects[0],base=p.tasks[0];p.tasks=[{...base,id:'root-nine',title:'최상위 말단',stage:undefined,wbsCode:'9',wbsGroups:[]},{...base,id:'leaf',title:'평평한 태스크',stage:undefined,wbsCode:'2.1.1',wbsGroups:['2 플랫폼','2.1 비교'],owner:'Jason Serngwoon Choi'}];p.kind='core';const first=taskTimeline(p,M.monthRange(AX_DATA.demoAsOf));p.kind='ops';const second=taskTimeline(p,M.monthRange(AX_DATA.demoAsOf));state.project=p.id;render();return first===second;});expect(equal).toBe(true);
+      await expect(p.locator('.wbs-group-row,.wbs-group-summary,[data-gantt-group]')).toHaveCount(0);await expect(p.locator('[data-gantt-task="leaf"]')).toBeVisible();expect(await p.locator('[data-gantt-task="leaf"]').evaluate(e=>e.getBoundingClientRect().height)).toBeLessThanOrEqual(44);await p.locator('[data-gantt-task="leaf"] .gantt-task-toggle').click();await expect(p.locator('.task-properties')).toContainText('계획 문서 묶음플랫폼 / 비교');await expect(p.locator('.task-properties')).toContainText('WBS 번호2.1.1');await p.keyboard.press('Escape');
+    });
+    await check('compact timeline columns fit long names and five named avatars',async()=>{await load(p,url);await checkTimelineColumns(p);});
+    await check('summary header and bounded resource cards remain readable',async()=>{await load(p,url);await checkSummaryResources(p);});
+    await check('original theme colors remain intact and the adjoining summary panel is separated',async()=>{await load(p,url);await checkSummaryBoundary(p);});
+    await check('shared design scale keeps names whole and the last owner row visible',async()=>{
+      await load(p,url);await p.evaluate(()=>{const names=['Heechang Lee','Jason Serngwoon Choi','Eunju Ji','박성진'];projects.forEach(p=>p.tasks.forEach((t,i)=>{t.owner=names[i%names.length];t.subtasks.forEach((w,j)=>w.owner=names[j%names.length]);}));state.project=projects[0].id;state.summaryOpen=true;render();});
+      await expect(p.locator('.weekly-owner-table tbody tr')).toHaveCount(4);
+      for(const width of [1440,834,390]){await p.setViewportSize({width,height:1000});await checkWeeklyLayout(p);const info=await p.evaluate(()=>{const owner=document.querySelector('.weekly-owner-table tbody th[title="Heechang Lee"]'),range=document.createRange();range.setStart(owner.firstChild,0);range.setEnd(owner.firstChild,8);const last=document.querySelector('.weekly-owner-table tbody tr:last-child'),visual=document.querySelector('.weekly-visual');return {rects:range.getClientRects().length,last:last.getBoundingClientRect().bottom,frame:visual.getBoundingClientRect().bottom,layout:visual.closest('.weekly-layout').getBoundingClientRect().bottom};});expect(info.rects).toBe(1);expect(info.last).toBeLessThanOrEqual(info.frame);}
+      await p.setViewportSize({width:1440,height:900});await expect(p.locator('[data-gantt-task] .task-status').first()).toBeVisible();const metrics=await p.evaluate(()=>{const row=document.querySelector('[data-gantt-task]'),dot=row.querySelector('.status-dot'),status=row.querySelector('.task-status'),title=row.querySelector('.gantt-task-copy strong'),owner=row.querySelector('.wbs-owner');return {dot:dot.getBoundingClientRect().width,title:getComputedStyle(title).fontSize,weight:getComputedStyle(title).fontWeight,owner:getComputedStyle(owner).whiteSpace,status:getComputedStyle(status).backgroundColor};});expect(metrics).toEqual({dot:8,title:'13px',weight:'400',owner:'nowrap',status:'rgba(0, 0, 0, 0)'});
+      for(const theme of ['linear-notion','linear','layout-2','layout-3']){await p.evaluate(theme=>{state.theme=theme;render();},theme);const style=await p.locator('.weekly-person-tabs button[aria-pressed="true"]').first().evaluate(e=>{const c=getComputedStyle(e);return [c.height,c.fontSize,c.fontWeight,c.backgroundColor,c.color];});expect(style).toEqual(['32px','14px','500','rgb(65, 70, 75)','rgb(255, 255, 255)']);}
     });
     await check('open-ended WBS and description remain clear',async()=>{
       await load(p,url);
@@ -176,7 +276,7 @@ async function nav() {
       const row=p.locator('[data-gantt-task="open-task"]');
       await expect(row.locator('.wbs-period')).toHaveText('11/4 ~ 종료일 미정');
       await expect(row.locator('.gantt-task-copy')).toHaveAttribute('title',/어떤 업무인지 설명/);
-      await expect(row.locator('.is-open-ended .gantt-bar-label')).toContainText('· 종료일 미정');
+      await expect(row.locator('.is-open-ended')).toHaveAttribute('title','계획 11/4–11/17');
       const projectId=await p.evaluate(()=>projects[0].id);
       await expect(p.locator('.unified-toggle[data-id="'+projectId+'"] .wbs-period')).toHaveText('11/4 ~ 진행 중');
       expect(await row.locator('.task-gantt-bar').evaluate(e=>parseFloat(e.style.width))).toBeCloseTo(14/30*100);
@@ -210,7 +310,7 @@ async function nav() {
       await load(p,url);await p.locator('[data-action="projects-all"]').click();
       expect(await p.locator('.wbs-project-row .unified-toggle[aria-expanded="true"]').count()).toBe(await p.evaluate(()=>filtered().length));
       expect(await p.locator('.wbs-column-head>span').allTextContents()).toEqual(['이름','담당','기간','진척 / 상태']);
-      expect(await p.locator('.wbs-project-row').first().evaluate(e=>e.getBoundingClientRect().height)).toBe(56);
+      expect(await p.locator('.wbs-project-row').first().evaluate(e=>e.getBoundingClientRect().height)).toBeGreaterThanOrEqual(56);
       await p.locator('[data-action="projects-all"]').click();await expect(p.locator('.wbs-expanded')).toHaveCount(0);
     });
     await check('top people filter derives from data', async () => {
@@ -295,29 +395,18 @@ async function nav() {
         await p.keyboard.press('Shift+Tab'); await expect(buttons.last()).toBeFocused();
       });
     }
-    await check('topic arrows both directions', async () => {
-      await load(p,url,'notion'); await opened(p); await p.locator('[role="tab"][data-value="topic"]').focus();
-      await p.keyboard.press('ArrowRight'); await expect(p.locator('[role="tab"][data-value="episode"]')).toBeFocused();
-      await expect(p.locator('.execution-episodes')).toBeVisible();
-      await p.keyboard.press('ArrowLeft'); await expect(p.locator('[role="tab"][data-value="topic"]')).toBeFocused();
-    });
+
     await check('browser back', async () => {
       await load(p,url); await opened(p); await expect(p.locator('.project-detail')).toBeVisible(); await p.goBack(); await expect(p.locator('.project-detail')).toHaveCount(0);
     });
-    await check('source scroll persists both views', async () => {
-      await load(p,url,'notion'); await opened(p);
-      const sources = p.locator('.source-scroll'); await sources.evaluate(e => { e.scrollTop = e.scrollHeight; });
-      const top = await sources.evaluate(e => e.scrollTop); expect(top).toBeGreaterThan(0);
-      for (const tab of ['episode','topic']) { await p.locator(`[data-action="tab"][data-value="${tab}"]`).click(); expect(await sources.evaluate(e => e.scrollTop)).toBe(top); }
-      return `scrollTop=${top}`;
-    });
+
     await check('theme survives reload', async () => {
-      await load(p,url,'notion'); await expect(p.locator('body')).toHaveAttribute('data-theme','notion');
-      expect(await p.evaluate(() => localStorage.getItem('ax_theme'))).toBe('notion');
-      await p.reload(); await expect(p.locator('body')).toHaveAttribute('data-theme','notion', { timeout: 1000 });
+      await load(p,url,'linear'); await expect(p.locator('body')).toHaveAttribute('data-theme','linear');
+      expect(await p.evaluate(() => localStorage.getItem('ax_theme'))).toBe('linear');
+      await p.reload(); await expect(p.locator('body')).toHaveAttribute('data-theme','linear', { timeout: 1000 });
     });
     await check('invalid / absent / inaccessible storage uses initial theme', async () => {
-      for (const value of [null, 'invalid-theme']) {
+      for (const value of [null, 'invalid-theme','notion','attio','airtable','clickup']) {
         await p.evaluate(value => value === null ? localStorage.removeItem('ax_theme') : localStorage.setItem('ax_theme', value), value);
         await p.reload();
         await expect(p.locator('body')).toHaveAttribute('data-theme', 'linear');
@@ -358,31 +447,23 @@ async function nav() {
       const owner = p.locator('[data-action="owner"]').first(); await owner.focus(); await p.keyboard.press('Space');
       await expect(owner).toBeFocused();
     });
-    await check('Airtable view / fields / grouping keyboard continuity', async () => {
-      await load(p, url, 'airtable');
-      for (const action of ['fields', 'group']) {
-        const control = p.locator(`[data-action="${action}"]`); await control.focus(); await p.keyboard.press('Space');
-        await expect(control).toHaveAttribute('aria-pressed', 'true'); await expect(control).toBeFocused();
-      }
-      for (const view of ['gallery', 'timeline', 'grid']) {
-        const control = p.locator(`[data-action="airview"][data-value="${view}"]`); await control.focus(); await p.keyboard.press('Enter');
-        await expect(control).toHaveClass(/active/); await expect(control).toBeFocused();
-      }
-    });
+
     for (const [width, height] of [[1440,900], [834,1112], [390,844]]) {
       await p.setViewportSize({ width, height });
-      for (const theme of ['linear-notion','linear','notion','attio','airtable','clickup']) {
+      for (const theme of ['linear-notion','linear','layout-2','layout-3']) {
         await check(`full Tab order / keyboard focus ${theme} ${width}x${height}`, async () => {
           // Reset storage explicitly: load() otherwise correctly preserves the last chosen theme.
           await p.evaluate(() => localStorage.removeItem('ax_theme'));
           await load(p, url, theme); await opened(p);
+          if(theme==='layout-2'||theme==='layout-3')await p.locator('#layout-schedule').scrollIntoViewIfNeeded();
           await p.locator('[data-action="task"]').first().focus(); await p.keyboard.press('Enter');
-          if (theme === 'linear' || theme === 'linear-notion') {
+          if (true) {
             await expect(p.locator('.task-drawer')).toBeVisible();
             await expect(p.locator('#task-drawer-title')).toBeFocused();
             await p.keyboard.press('Escape');await expect(p.locator('.task-drawer')).toHaveCount(0);
             await expect(p.locator('[data-action="task"]').first()).toBeFocused();
           } else await expect(p.locator('.task-expanded')).toBeVisible();
+          if(theme==='layout-2'||theme==='layout-3')await click(p,'layout-history');
           await p.locator('summary').first().focus(); await p.keyboard.press('Space');
           const candidates = p.locator('a[href],button,input,select,summary,[tabindex="0"]');
           const indices = await candidates.evaluateAll(els => els.flatMap((e, i) =>
@@ -433,3 +514,4 @@ finally {
 console.log(JSON.stringify({ checks: report.checks.length, failures: report.checks.filter(c => c.status === 'fail').length, errors: report.errors.length }));
 // Both navigation failures and visual mismatches fail the gate.
 if (report.errors.length || report.checks.some(c => c.status === 'fail')) process.exitCode = 1;
+if(navigation&&!process.exitCode)await import('./correction.mjs');

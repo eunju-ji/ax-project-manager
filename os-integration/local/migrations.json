@@ -1,0 +1,132 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 140,
+      "version": "7",
+      "when": 1779812200000,
+      "tag": "0140_ax_manager",
+      "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "7",
+      "when": 1779812300000,
+      "tag": "0141_ax_manager_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 142,
+      "version": "7",
+      "when": 1779812400000,
+      "tag": "0142_ax_manager_github_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 143,
+      "version": "7",
+      "when": 1779812500000,
+      "tag": "0143_ax_manager_team_workspace",
+      "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1779812600000,
+      "tag": "0144_ax_manager_auto",
+      "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "7",
+      "when": 1779812700000,
+      "tag": "0145_ax_manager_gws_work",
+      "breakpoints": true
+    },
+    {
+      "idx": 146,
+      "version": "7",
+      "when": 1779812800000,
+      "tag": "0146_ax_manager_chat_spaces",
+      "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "7",
+      "when": 1779812900000,
+      "tag": "0147_ax_manager_collection_schedule",
+      "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1779813000000,
+      "tag": "0148_ax_manager_connected_members",
+      "breakpoints": true
+    },
+    {
+      "idx": 149,
+      "version": "7",
+      "when": 1779813100000,
+      "tag": "0149_ax_manager_verified_join",
+      "breakpoints": true
+    },
+    {
+      "idx": 150,
+      "version": "7",
+      "when": 1779813200000,
+      "tag": "0150_ax_manager_sync_jobs_force_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 152,
+      "version": "7",
+      "when": 1779813400000,
+      "tag": "0152_ax_manager_status_overview",
+      "breakpoints": true
+    },
+    {
+      "idx": 153,
+      "version": "7",
+      "when": 1779813500000,
+      "tag": "0153_ax_manager_team_schedule",
+      "breakpoints": true
+    },
+    {
+      "idx": 154,
+      "version": "7",
+      "when": 1779813600000,
+      "tag": "0154_ax_manager_source_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 155,
+      "version": "7",
+      "when": 1779813700000,
+      "tag": "0155_ax_manager_backfill_done",
+      "breakpoints": true
+    },
+    {
+      "idx": 157,
+      "version": "7",
+      "when": 1779813900000,
+      "tag": "0157_ax_manager_pr_demos",
+      "breakpoints": true
+    },
+    {
+      "idx": 158,
+      "version": "7",
+      "when": 1779814000000,
+      "tag": "0158_ax_manager_ai_chat_inbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 159,
+      "version": "7",
+      "when": 1779814100000,
+      "tag": "0159_ax_manager_pr_demo_privileges",
+      "breakpoints": true
+    }
+  ]
+}

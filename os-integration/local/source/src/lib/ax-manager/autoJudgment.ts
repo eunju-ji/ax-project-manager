@@ -48,7 +48,7 @@ export type Snapshot = Record<
 };
 const id = (prefix: string, ...parts: string[]) =>
   prefix + '-auto-' + digest(JSON.stringify(parts));
-const rulesVersion = 'ax-team-v10';
+const rulesVersion = 'ax-team-v11';
 const { fillPlansFromWork } = require('./upstream/server/core/correction.cjs') as {
   fillPlansFromWork: <T extends object>(data: T, now: string) => T;
 };
@@ -171,12 +171,8 @@ function activeTask(data: Snapshot, t: Row) {
 type TeamIdentity = { name: string; description?: string | null; historyStart?: string };
 
 function modelContext(data: Snapshot, batch: Item[], team?: TeamIdentity) {
-  const words = new Set(
-    norm(batch.map((r) => r.title + ' ' + r.text.slice(0, 500)).join(' ')).match(
-      /[\p{L}\d_-]{2,}/gu,
-    ) ?? [],
-  );
-  const sourceKeys = new Set<unknown>(batch.map((r) => sourceFor(data, r)?.source_key ?? r.key));
+  const sourceKeys = batch.map((r) => sourceFor(data, r)?.source_key ?? r.key);
+  const hints = batch.map((r) => projectHint(data, r.location));
   const copies = batch.map((record) => {
     const fingerprint = reportFingerprint(record);
     if (!fingerprint) return [];
@@ -196,34 +192,66 @@ function modelContext(data: Snapshot, batch: Item[], team?: TeamIdentity) {
       ),
     ];
   });
-  const linked = new Set(
-    data.links
-      .filter((l) => l.status === 'confirmed' && sourceKeys.has(l.evidence_key))
-      .map((l) =>
-        l.target_type === 'worklog'
-          ? data.worklogs.find((w) => w.worklog_id === l.target_id)?.task_id
-          : l.target_id,
-      ),
-  );
-  const score = (r: Row) =>
-    (linked.has(r.task_id) || copies.some((ids) => ids.includes(str(r.task_id))) ? 10_000 : 0) +
-    (norm([r.title, r.name, r.summary].join(' ')).match(/[\p{L}\d_-]{2,}/gu) ?? []).filter((w) =>
-      words.has(w),
-    ).length;
-  const rank = (a: Row, b: Row) => score(b) - score(a);
-  const tasks = data.tasks
-    .filter((t) => activeTask(data, t))
-    .sort(rank)
-    .slice(0, 200);
-  const hints = batch.map((r) => projectHint(data, r.location));
+  const workTasks = new Map(data.worklogs.map((w) => [w.worklog_id, w.task_id]));
+  const confirmed = data.links.filter((l) => l.status === 'confirmed');
+  const linkedByRef = sourceKeys.map((key) => new Set(
+    confirmed.filter((l) => l.evidence_key === key).map((l) =>
+      l.target_type === 'worklog' ? workTasks.get(l.target_id) :
+        l.target_type === 'task' ? l.target_id : undefined),
+  ));
+  const linked = new Set(linkedByRef.flatMap((ids) => [...ids]));
+  const active = data.tasks.filter((t) => activeTask(data, t));
+  const recentLogs = new Map<unknown, Row[]>();
+  for (const log of data.worklogs) {
+    const logs = recentLogs.get(log.task_id) ?? [];
+    logs.push(log);
+    if (logs.length > 3) logs.shift();
+    recentLogs.set(log.task_id, logs);
+  }
+  const vocabulary = active.map((t) => profileTokens(t.title, t.summary,
+    (recentLogs.get(t.task_id) ?? []).map((w) => w.title)));
+  const frequency = new Map<string, number>();
+  for (const words of vocabulary)
+    for (const word of words) frequency.set(word, (frequency.get(word) ?? 0) + 1);
+
+  // Rank each source separately. A crowded project or a long record must not
+  // consume the shortlist before another source's best existing result is seen.
+  const rankings = batch.map((r, ref) => {
+    const words = profileTokens(r.title, r.text);
+    return active.map((task, i) => {
+      let overlap = 0;
+      for (const word of vocabulary[i])
+        if (words.has(word)) overlap += 1 + Math.log((active.length + 1) / frequency.get(word)!);
+      const direct = linkedByRef[ref].has(task.task_id) || copies[ref].includes(str(task.task_id));
+      const scope = hints[ref] === task.project_id;
+      return { task, direct, scope, overlap };
+    }).sort((a, b) => Number(b.direct) - Number(a.direct) ||
+      Number(b.scope && b.overlap > 0) - Number(a.scope && a.overlap > 0) ||
+      b.overlap - a.overlap || Number(b.scope) - Number(a.scope));
+  });
+  const selected = new Set<Row>();
+  for (let i = 0; i < active.length && selected.size < 200; i++)
+    for (const ranking of rankings) {
+      selected.add(ranking[i].task);
+      if (selected.size === 200) break;
+    }
+  const tasks = [...selected];
+  const projectRank = new Map<unknown, number>();
+  for (const [index, task] of tasks.entries())
+    if (!projectRank.has(task.project_id)) projectRank.set(task.project_id, index);
+  const directTasks = new Set<unknown>([...linked, ...copies.flat()]);
+  const directProjects = new Set(tasks.filter((t) => directTasks.has(t.task_id)).map((t) => t.project_id));
+  const words = profileTokens(batch.map((r) => r.title + ' ' + r.text));
+  const projectScore = (p: Row) => [...profileTokens(p.name, p.aliases, p.goal, p.purpose)]
+    .filter((w) => words.has(w)).length;
   const projects = data.projects
-    .filter((p) => !data.excluded?.projects?.includes(str(p.project_id)))
-    .sort(
-      (a, b) =>
-        Number(tasks.some((t) => t.project_id === b.project_id)) -
-          Number(tasks.some((t) => t.project_id === a.project_id)) || rank(a, b),
-    )
+    .filter((p) => !p.merged_into && !data.excluded?.projects?.includes(str(p.project_id)))
+    .sort((a, b) => Number(directProjects.has(b.project_id)) - Number(directProjects.has(a.project_id)) ||
+      Number(hints.includes(str(b.project_id))) - Number(hints.includes(str(a.project_id))) ||
+      (projectRank.get(a.project_id) ?? Infinity) - (projectRank.get(b.project_id) ?? Infinity) ||
+      projectScore(b) - projectScore(a))
     .slice(0, 100);
+  const admitted = new Set(projects.map((p) => p.project_id));
   const context = {
     historyStartKorea: team?.historyStart ? day(team.historyStart) : undefined,
     classificationPolicy:
@@ -250,7 +278,7 @@ function modelContext(data: Snapshot, batch: Item[], team?: TeamIdentity) {
           ]),
       ).values(),
     ].slice(0, 100),
-    tasks: tasks.map((t): Row => ({
+    tasks: tasks.filter((t) => admitted.has(t.project_id)).map((t): Row => ({
       id: t.task_id,
       project: t.project_id,
       title: str(t.title).slice(0, 120),
@@ -264,9 +292,7 @@ function modelContext(data: Snapshot, batch: Item[], team?: TeamIdentity) {
       eta: t.eta || undefined,
       completedAt: t.completed_at,
       sourceMatch: linked.has(t.task_id),
-      logs: data.worklogs
-        .filter((w) => w.task_id === t.task_id)
-        .slice(-3)
+      logs: (recentLogs.get(t.task_id) ?? [])
         .map((w) => ({
           id: str(w.worklog_id),
           title: str(w.title).slice(0, 100),
@@ -308,11 +334,24 @@ function modelContext(data: Snapshot, batch: Item[], team?: TeamIdentity) {
   while (entitySize() > ENTITY_BUDGET) {
     if (strip('logs') || strip('summary')) continue;
     if (context.candidateProjects.length) context.candidateProjects.shift();
-    else if (context.tasks.length > 1) context.tasks.pop();
-    else if (context.persons.length) context.persons.pop();
-    else if (context.projects.length > 1) context.projects.pop();
-    else break;
+    else {
+      // Keep the project of every surviving task. Recompute after dropping a task:
+      // its project may now be removable, freeing the next task's budget.
+      const needed = new Set(context.tasks.map((t) => t.project));
+      const spare = context.projects.findLastIndex((p) => !needed.has(p.id) && !hints.includes(str(p.id)));
+      if (spare >= 0 && context.projects.length > 1) context.projects.splice(spare, 1);
+      else if (context.tasks.length > Math.max(1, batch.length) && !directTasks.has(context.tasks.at(-1)!.id)) context.tasks.pop();
+      else if (context.persons.length) context.persons.pop();
+      else {
+        const unused = context.projects.findLastIndex((p) => !needed.has(p.id));
+        if (unused >= 0 && context.projects.length > 1) context.projects.splice(unused, 1);
+        else if (context.tasks.length > 1) context.tasks.pop();
+        else break;
+      }
+    }
   }
+  const sentIds = new Set(context.tasks.map((t) => t.id));
+  for (const record of context.records) record.sameReportTasks = record.sameReportTasks.filter((id) => sentIds.has(id));
   return context;
 }
 
@@ -393,8 +432,15 @@ export function projectHint(data: Snapshot, location: string | undefined) {
   return owners.length === 1 ? str(owners[0].project_id) : undefined;
 }
 
+// These suffixes describe work on the named result. Preserve every identity token
+// in the base, including the customer, team, reporting period and version.
+function phaseBase(value: unknown) {
+  return norm(value).replace(/(?:\s+(?:초안|수정본|최종본|초안 작성|초안 수정|최종 확인))+$/u, '').trim();
+}
+
+const TASK_ACTION_WORDS = new Set('작성 수정 점검 정리 검토 보고 보고서 초안 최종본 완료 처리'.split(' '));
 const titleTokens = (s: unknown) =>
-  new Set(norm(s).match(/[\p{L}\d]+/gu)?.filter((w) => w.length >= 2 || /\d/.test(w)) ?? []);
+  new Set(norm(s).match(/[\p{L}\d]+/gu) ?? []);
 
 // Token overlap between two task titles (0..1). Numbered words (1차, 2팀, v2) must agree,
 // so rounds and teams of the same kind of work stay separate deliverables.
@@ -408,6 +454,13 @@ export function titleSimilarity(a: unknown, b: unknown) {
   const ownNames = (a: Set<string>, b: Set<string>) =>
     [...a].some((w) => /^[a-z]/.test(w) && !b.has(w));
   if (ownNames(x, y) && ownNames(y, x)) return 0;
+  const base = phaseBase(a);
+  if (base === phaseBase(b) && profileTokens(base).size >= 2) return 1;
+  // A shared template must not substitute one named client/team for another.
+  const identityWords = (s: Set<string>) => [...s].filter((w) => !TASK_ACTION_WORDS.has(w));
+  if (identityWords(x).some((w) => !y.has(w)) && identityWords(y).some((w) => !x.has(w))) return 0;
+  const scopeWords = (s: Set<string>) => [...s].filter((w) => /(?:팀|본부|고객사|법인|센터|기관)$/.test(w)).sort().join(' ');
+  if (scopeWords(x) !== scopeWords(y)) return 0;
   let shared = 0;
   for (const w of x) if (y.has(w)) shared++;
   return shared / (x.size + y.size - shared);

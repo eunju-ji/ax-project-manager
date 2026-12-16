@@ -96,6 +96,20 @@ describe('task identity', () => {
     expect(titleSimilarity('Browser Use 실사용·E2E 점검', 'Computer Use 실사용·E2E 점검')).toBe(0);
   });
 
+  it('reuses an unchanged deliverable across draft steps while preserving clients and periods', () => {
+    expect(titleSimilarity('분기 안전보고', '분기 안전보고 초안 작성')).toBe(1);
+    expect(titleSimilarity('푸른 고객사 분기 안전 자료 정리', '초록 고객사 분기 안전 자료 정리')).toBe(0);
+    for (const [a, b] of [['A 고객사', 'B 고객사'], ['고객사 A', '고객사 B'], ['갑 고객사', '을 고객사']]) {
+      const title = (client: string) => client + ' 분기 안전 자료 정리';
+      expect(titleSimilarity(title(a), title(b))).toBe(0);
+      const data = ledger();
+      data.tasks.push({ task_id: 'client-a', project_id: 'mig', title: title(a) });
+      expect(similarTask(data, 'mig', title(b))).toBeUndefined();
+    }
+    expect(titleSimilarity('회계팀 분기 안전 자료 정리', '총무팀 분기 안전 자료 정리')).toBe(0);
+    expect(titleSimilarity('11월 안전보고 자료 정리', '12월 안전보고 자료 정리')).toBe(0);
+  });
+
   it('returns one clear match, nothing, or ambiguous', () => {
     const data = ledger();
     expect(similarTask(data, 'mig', '1·3팀 공유 드라이브 이관 완료 처리')).toMatchObject({
@@ -151,6 +165,47 @@ describe('project location', () => {
 });
 
 describe('model context budget', () => {
+  it('retrieves the right project result in successive attachment batches with 1,312 tasks', async () => {
+    const data = ledger();
+    const title = '분기 안전보고';
+    data.tasks.push(...Array.from({ length: 1309 }, (_, i) => ({
+      task_id: 'noise-' + i, project_id: 'lab', title, summary: '산업안전 증빙 자료 정리',
+    })));
+    data.tasks.push({ task_id: 'report', project_id: 'mig', title, summary: '산업안전 증빙 자료 정리' });
+    let current = data;
+    for (const [i, date] of ['2026-12-08', '2026-12-09'].entries()) {
+      const quote = date + ' 산업안전 증빙 자료 정리';
+      const file = record({ key: 'drive:attachment-' + i, title: quote, text: quote + ' 작업을 마쳤다.', url: 'https://example.test/file-' + i, date: date + 'T02:00:00Z' });
+      const proof = { ref: 0, quote };
+      reply({ tasks: [decision({ projectId: 'mig', title: title + ' 초안 작성', proofs: [proof],
+        work: [{ title: '첨부 증빙 확인 ' + date, summary: '분기 보고 첨부자료 정리', proof }] })], ignored: [] });
+      current = await judgeTeam(current, [file]) as Snapshot;
+      expect(input(i).tasks[0].id).toBe('report');
+    }
+    expect(current.tasks).toHaveLength(1312);
+    expect(current.worklogs.filter((w) => w.task_id === 'report')).toHaveLength(2);
+  });
+
+  it('keeps directly linked tasks and their project profiles together within the budget', async () => {
+    const data = ledger();
+    for (let i = 0; i < 102; i++) {
+      data.projects.push({ project_id: 'p' + i, name: '사업 ' + i, aliases: ['별'.repeat(100)], goal: '목'.repeat(160) });
+      data.tasks.push({ task_id: 's' + i, project_id: 'p' + i, title: '증빙자료 검수' });
+    }
+    const batch = [99, 101].map((i) => {
+      const key = 'drive:source-' + i;
+      data.links.push({ evidence_key: key, target_type: 'task', target_id: 's' + i, status: 'confirmed' });
+      return record({ key, location: undefined });
+    });
+    reply({ tasks: [], ignored: batch.map((_, ref) => ({ ref, reason: 'notice' })) });
+    await judgeTeam(data, batch);
+    const sent = input(0);
+    const ids = new Set(sent.projects.map((p: { id: string }) => p.id));
+    expect(sent.tasks.slice(0, 2).map((t: { id: string }) => t.id).sort()).toEqual(['s101', 's99']);
+    expect(sent.tasks.every((t: { project: string }) => ids.has(t.project))).toBe(true);
+    expect(JSON.stringify({ ...sent, records: undefined }).length).toBeLessThanOrEqual(16000);
+  });
+
   it('keeps every existing task title when evidence is large', async () => {
     const data = ledger();
     for (let i = 0; i < 80; i++)

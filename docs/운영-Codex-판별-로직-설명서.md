@@ -6,7 +6,7 @@
 
 ### 01. 어떤 자료를 먼저 읽나
 
-공유 드라이브와 시트, GitHub, Gmail, 선택한 Chat 순서로 대기 중인 작업을 가져온다. Drive 파일은 조회한 공유 드라이브 ID와 실제 소속이 일치해야 다음 단계로 간다. 새 파일 목록은 폴더와 바로가기를 건너뛴다. 기존에 발급된 페이지 토큰은 발급 당시의 검색 조건으로 이어서 읽는다. 내 드라이브 파일은 대상에서 제외된다. [작업 선택](https://github.com/eunju-ji/ax-project-manager/blob/d3afa7e9364c12d3d33fea7faf3892ba3ca35834/os-integration/local/source/src/lib/db/migrations/0154_ax_manager_source_order.sql#L1) · [Drive 소속 확인](https://github.com/eunju-ji/ax-project-manager/blob/d3afa7e9364c12d3d33fea7faf3892ba3ca35834/os-integration/local/source/src/lib/ax-manager/autoSources.ts#L835)
+운영 빌드 `4b952610`에서는 공유 드라이브와 시트가 Gmail과 선택한 Chat보다 먼저 처리된다. 수정본은 한 Google 계정에서 공유 드라이브 파일, Gmail, 선택한 Chat, 시트 본문을 한 페이지씩 번갈아 읽는다. 공유 드라이브가 여러 개면 한 드라이브의 다음 페이지는 이미 기다리던 다른 드라이브 뒤에 둔다. Gmail과 Chat은 날짜별 자료 묶음이 완성된 뒤 판별기로 보낸다. GitHub는 별도 수집 작업으로 실행된다. [수정본의 페이지 선택 코드](../os-integration/local/source/src/lib/ax-manager/autoSources.ts) Drive 파일은 조회한 공유 드라이브 ID와 실제 소속이 일치해야 다음 단계로 간다. 새 파일 목록은 폴더와 바로가기를 건너뛴다. 기존에 발급된 페이지 토큰은 발급 당시의 검색 조건으로 이어서 읽는다. 내 드라이브 파일은 대상에서 제외된다. [작업 선택](https://github.com/eunju-ji/ax-project-manager/blob/d3afa7e9364c12d3d33fea7faf3892ba3ca35834/os-integration/local/source/src/lib/db/migrations/0154_ax_manager_source_order.sql#L1) · [Drive 소속 확인](https://github.com/eunju-ji/ax-project-manager/blob/d3afa7e9364c12d3d33fea7faf3892ba3ca35834/os-integration/local/source/src/lib/ax-manager/autoSources.ts#L835)
 
 ### 02. Codex가 한 번에 받는 입력
 

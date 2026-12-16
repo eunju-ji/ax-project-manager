@@ -84,6 +84,89 @@ describe('automatic account sources', () => {
     expect(queries[0]?.includes('mimeType')).toBe(!token);
   });
 
+  it('rotates a saved v1 backlog across sources and advances independent drives before repeated pages', async () => {
+    const tasks = [
+      { kind: 'drive', driveId: 'first', token: 'old' },
+      { kind: 'drive', driveId: 'second' },
+      ...Array.from({ length: 2000 }, (_, i) => ({
+        kind: 'sheetTabs', file: 'sheet' + i, driveId: 'first', title: 'Sheet', date: stamp,
+      })),
+      { kind: 'gmail' },
+      { kind: 'messages', space: 'team', spaceType: 'SPACE' },
+    ];
+    const urls = mockFetch(url => {
+      if (url.pathname === '/drive/v3/files') return json({ files: [], nextPageToken: 'more' });
+      if (url.hostname === 'gmail.googleapis.com') return json({ messages: [], nextPageToken: 'older' });
+      if (url.hostname === 'chat.googleapis.com') return json({ messages: [] });
+      if (url.pathname === '/drive/v3/files/sheet0') return json({ trashed: true });
+      throw new Error(url.pathname);
+    });
+    const page = (cursor: string) => collectSourcePage('google', 'test', cursor, null, undefined,
+      undefined, new Set(['spaces/team']));
+    const initial = JSON.stringify({ version: 1, provider: 'google', tasks });
+    const first = await page(initial);
+    expect(await page(initial)).toEqual(first);
+    urls.length = 0;
+    let cursor = first.next!;
+    for (let i = 0; i < 4; i++) cursor = (await page(cursor)).next!;
+    expect(urls.map(url => url.pathname)).toEqual([
+      '/gmail/v1/users/me/messages', '/v1/spaces/team/messages', '/drive/v3/files/sheet0', '/drive/v3/files',
+    ]);
+    expect(urls.at(-1)?.searchParams.get('driveId')).toBe('second');
+    expect(JSON.parse(cursor).tasks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'drive', driveId: 'first', token: 'more' }),
+      expect.objectContaining({ kind: 'gmail', token: 'older', dayPages: {} }),
+    ]));
+  });
+
+  it('replays the original first task for an older recheck cursor before rotating', async () => {
+    const urls = mockFetch(url => url.hostname === 'gmail.googleapis.com'
+      ? json({ messages: [] }) : json({ trashed: true }));
+    const old = JSON.stringify({ version: 1, provider: 'google', tasks: [
+      { kind: 'gmail' },
+      ...['first', 'second'].map(file => ({ kind: 'sheetTabs', file, title: file, date: stamp })),
+    ] });
+    const first = await collectSourcePage('google', 'test', old);
+    expect(await collectSourcePage('google', 'test', old)).toEqual(first);
+    await collectSourcePage('google', 'test', first.next);
+    expect(urls.map(url => url.pathname)).toEqual([
+      '/drive/v3/files/first', '/drive/v3/files/first', '/gmail/v1/users/me/messages',
+    ]);
+  });
+
+  it('reads the first workbook rows before expanding other workbooks and yields to Drive and mail', async () => {
+    const urls = mockFetch(url => {
+      if (url.pathname === '/drive/v3/files') return json({ files: [], nextPageToken: 'more' });
+      if (url.hostname === 'gmail.googleapis.com') return json({ messages: [] });
+      if (url.pathname === '/drive/v3/files/book0') return json({ driveId: 'team', trashed: false });
+      if (url.pathname === '/v4/spreadsheets/book0') return json({ sheets: [{ properties: {
+        sheetId: 1, title: 'Report', gridProperties: { rowCount: 201, columnCount: 2 },
+      } }] });
+      if (url.pathname.endsWith('/values:batchGet')) return json({ valueRanges: [
+        { values: [['Task']] }, { values: [['Review']] },
+      ] });
+      throw new Error(url.pathname);
+    });
+    let cursor = JSON.stringify({ version: 1, provider: 'google', lastGoogleSource: 'chat', tasks: [
+      ...Array.from({ length: 2000 }, (_, i) => ({
+        kind: 'sheetTabs', file: 'book' + i, driveId: 'team', title: 'Report', date: stamp,
+      })),
+      { kind: 'drive', driveId: 'team' }, { kind: 'gmail' },
+    ] });
+    const sources = [];
+    let records: Evidence[] = [];
+    for (let i = 0; i < 4; i++) {
+      const result = await collectSourcePage('google', 'test', cursor);
+      cursor = result.next!;
+      sources.push(JSON.parse(cursor).lastGoogleSource);
+      records = result.records;
+    }
+    expect(sources).toEqual(['sheets', 'drive', 'gmail', 'sheets']);
+    expect(records).toMatchObject([{ key: 'drive:book0:tab:1:A1' }]);
+    expect(urls.filter(url => url.pathname.endsWith('/spreadsheets/book0'))).toHaveLength(1);
+    expect(JSON.parse(cursor).tasks[0]).toMatchObject({ kind: 'sheetRows', file: 'book0', first: 100 });
+  });
+
   it('checks saved spreadsheet cursors before requesting any sheet contents', async () => {
     const urls = mockFetch((url) => {
       expect(url.pathname).toBe('/drive/v3/files/oldPersonalSheet');
@@ -189,19 +272,16 @@ describe('automatic account sources', () => {
     });
     const allowed = new Set(['spaces/room123', 'spaces/empty', 'spaces/private']);
     const first = await run('google', undefined, undefined, allowed);
-    expect(first.records.map((r) => r.service)).toEqual(['Google Drive', 'Gmail', 'Google Chat']);
-    expect(first.records.map((r) => r.actor)).toEqual(['민지', '지현', '민선']);
-    expect(first.records[1].text).toBe('· 지현: 내일 검토 예정');
-    expect(first.records.map((r) => r.key)).toEqual([
-      'drive:doc',
-      'gmail:' + mailKey('<example@example.com>') + ':2024-08-13',
-      'chat:spaces/room123:2024-08-13',
-    ]);
-    expect(first.records.map((r) => r.location)).toEqual([
-      'drive:sharedDrive/folderA',
-      undefined,
-      'chat:spaces/room123',
-    ]);
+    expect(first.records).toHaveLength(3);
+    expect(first.records).toEqual(expect.arrayContaining([
+      expect.objectContaining({ service: 'Google Drive', actor: '민지', key: 'drive:doc',
+        location: 'drive:sharedDrive/folderA' }),
+      expect.objectContaining({ service: 'Gmail', actor: '지현', text: '· 지현: 내일 검토 예정',
+        key: 'gmail:' + mailKey('<example@example.com>') + ':2024-08-13' }),
+      expect.objectContaining({ service: 'Google Chat', actor: '민선',
+        key: 'chat:spaces/room123:2024-08-13', location: 'chat:spaces/room123' }),
+    ]));
+    expect(first.records.find(r => r.service === 'Gmail')?.location).toBeUndefined();
     expect(first.records.some((r) => r.key.includes('personal'))).toBe(false);
     expect(first.collections).toEqual(['chat:space:room123']);
     expect(urls.some((url) => url.pathname.includes('/spaces/private/'))).toBe(false);
@@ -354,18 +434,15 @@ describe('automatic account sources', () => {
         new Set(['spaces/room123']),
       );
     const catalog = await page(null);
-    const first = await page(catalog.next);
+    await expect(page(catalog.next)).rejects.toMatchObject({ status: 429 });
+    const gmail = await page(catalog.next);
+    const chat = await page(gmail.next);
+    expect(chat.warnings).toEqual([expect.stringContaining('spaces')]);
+    const first = await page(chat.next);
     const reset = await page(first.next);
     const replay = await page(reset.next);
     expect(replay).toEqual(first);
-    const gmail = await page(replay.next);
-    await expect(page(gmail.next)).rejects.toMatchObject({
-      status: 429,
-    });
-    const chat = await page(gmail.next);
-    const end = await page(chat.next);
-    expect(end.next).toBeNull();
-    expect(end.warnings?.length).toBe(1);
+    expect((await page(replay.next)).next).toBeNull();
   });
 
   it('does not fetch repository contents after an installation loses access', async () => {
@@ -702,8 +779,7 @@ describe('automatic account sources', () => {
     const { records } = await run('google');
     // Both messages share a thread and day, so they form one mail record.
     expect(records.map((r) => r.text.includes(late))).toEqual([true, true]);
-    expect(records[1].key).toBe('gmail:th:2024-08-13');
-    expect(records[1].text).toContain('도입부');
+    expect(records.find(r => r.key === 'gmail:th:2024-08-13')?.text).toContain('도입부');
     expect(records.every((r) => r.text.length <= 3200)).toBe(true);
     expect(urls.every((u) => !u.pathname.includes('/attachments/'))).toBe(true);
   });

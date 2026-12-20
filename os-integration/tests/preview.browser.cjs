@@ -199,6 +199,14 @@ async function connectedBoard(browser) {
   const page = await browser.newPage();
   const origin = "http://127.0.0.1:" + server.address().port;
   try {
+    await page.route("**/api/ax-manager/work?workspaceId=preview", async route => {
+      const response = await route.fetch();
+      if (response.status() !== 200) return route.fulfill({ response });
+      const view = await response.json();
+      const project = view.projects.find(p => p.id === "P-manager");
+      project.tasks.forEach(task => { task.topic = project.name; });
+      return route.fulfill({ response, json: view });
+    });
     await page.goto(origin + "/ax-manager/index.html?workspaceId=preview&view=admin");
     check(page.url() === origin + "/ax-manager?view=admin", "기존 링크가 관리자 메뉴로 연결되지 않았습니다");
     const frame = page.frameLocator('iframe[title*="관리자"]');
@@ -207,6 +215,14 @@ async function connectedBoard(browser) {
     await page.waitForURL("**/ax-manager?view=admin&project=P-manager");
     const back = frame.locator('[data-action="admin-board"]');
     await back.waitFor();
+    await frame.getByText("주간 보고 자료를 원장에서 만든다", { exact: true }).first().waitFor();
+    const scope = frame.getByRole("heading", { name: /^업무 범위/ }).locator("..");
+    check(await scope.getByRole("button").count() === 3, "업무 범위의 행 수와 원장의 태스크 수가 다릅니다");
+    for (const name of ["시트 주간 탭 정리", "주간 보고 화면", "AI 대화 연결 검토"])
+      await scope.getByRole("button", { name: new RegExp(name) }).waitFor();
+    const latest = frame.locator(".admin-log-row").first();
+    check(await latest.locator("strong").innerText() === "텍스트 복사 구현", "최근 작업의 시간 순서가 다릅니다");
+    check(!await latest.locator("span").count(), "작업 제목과 같은 요약이 중복 표시됐습니다");
     await page.reload();
     await back.waitFor();
     await page.goBack();

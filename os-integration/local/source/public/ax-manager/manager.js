@@ -1436,10 +1436,58 @@ let moveMessage = '';
 let moveNeedsRefresh = false;
 let moveFocus = '';
 
+function adminFileRow(p, file) {
+  return `<button class="admin-file-row" data-action="file" data-id="${esc(p.id)}" data-file="${esc(file.id)}">${icon('file', 16)} ${esc(file.name)}</button>`;
+}
+
+function adminTaskButton(taskId, origin) {
+  return `data-action="admin-task" data-task="${esc(taskId)}" data-origin="${esc(origin)}"`;
+}
+function adminLogRow({ task, log }) {
+  const comparable = text => (text || '').trim().replace(/[.。]+$/, '').trimEnd();
+  const summary = comparable(log.summary) && comparable(log.summary) !== comparable(log.title) ? log.summary : '';
+  return `<li><button class="admin-log-row" ${adminTaskButton(task.id, 'log-' + log.id)}>
+    <small><time>${esc(fullDate(log.performedAt))}</time> · ${esc(cleanWbs(task.title))}</small>
+    <strong>${esc(log.title)}</strong>${summary ? `<span>${esc(summary)}</span>` : ''}</button></li>`;
+}
+function adminProjectDetail(p) {
+  const tasks = drawerTasks(p);
+  const logs = tasks.flatMap(task => task.subtasks.map(log => ({ task, log })))
+    .sort((a, b) => (Date.parse(b.log.performedAt) || 0) - (Date.parse(a.log.performedAt) || 0));
+  const purpose = [...new Set([p.goal, p.desc].map(value => value?.trim()).filter(value =>
+    value && value !== p.name && !['설명 없음', '목표 미등록', '미정', '없음', '프로젝트 설명'].includes(value)))];
+  const sections = new Map();
+  for (const task of tasks) {
+    const topic = task.topic || '미분류';
+    if (!sections.has(topic)) sections.set(topic, []);
+    sections.get(topic).push(task);
+  }
+  const kind = KINDS.find(([key]) => key === projectKind(p))?.[1];
+  const projectState = { closed: '종료', closing: '종료 검토 중', active: p.reopenedAt ? '다시 열림' : '진행 중' }[p.state];
+  const files = M.sortedSources(p.files);
+  return `<section class="admin-view admin-detail">
+    <button class="admin-back" data-action="admin-board">${icon('back', 15)} 프로젝트 이동</button>
+    <header class="admin-detail-intro"><h1 id="admin-heading" tabindex="-1">${esc(p.name)}</h1>
+      ${purpose.map(line => `<p>${esc(line)}</p>`).join('')}
+      ${p.outcome && !purpose.includes(p.outcome) ? `<p><strong>결과</strong> ${esc(p.outcome)}</p>` : ''}
+      <dl>${[['담당', ownerName(p.owner) || '미정'], ['분류', kind], ['상태', projectState]].filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+    </header><div class="admin-detail-columns">
+    <section class="admin-detail-block"><h2>업무 범위 <small>태스크 ${tasks.length}개</small></h2>
+      ${[...sections].map(([topic, group]) => `${topic === p.name ? '' : `<h3>${esc(topic)}</h3>`}<ul>${group.map(task => `<li><button class="admin-scope-row" ${adminTaskButton(task.id, 'scope')}><strong>${esc(cleanWbs(task.title))}</strong>${planStatus(task)}</button></li>`).join('')}</ul>`).join('') || '<p>등록된 태스크가 없습니다.</p>'}
+    </section>
+    <section class="admin-detail-block admin-detail-logs"><h2>최근 작업 <small>${logs.length > 5 ? '최근 5건' : logs.length + '건'}</small></h2>
+      <ul>${logs.slice(0, 5).map(adminLogRow).join('')}</ul>${logs.length ? '' : '<p>기록된 작업이 없습니다.</p>'}
+    </section><section class="admin-detail-block admin-detail-files"><h2>관련 자료 <small>${files.length}개</small></h2>
+      ${files.slice(0, 3).map(f => adminFileRow(p, f)).join('')}
+      ${files.length > 3 ? `<button class="admin-back" data-action="project-files" data-id="${esc(p.id)}">자료 ${files.length}개 모두 보기 ${icon('arrow', 14)}</button>` : ''}
+      ${files.length ? '' : '<p>연결된 자료가 없습니다.</p>'}
+    </section></div></section>`;
+}
+
 function adminView() {
   const all = anyProject();
   const detail = all.find(p => location.hash === '#admin-project/' + encodeURIComponent(p.id));
-  if (detail) return `<section class="admin-view"><button class="admin-back" data-action="admin-board">${icon('back', 15)} 프로젝트 이동</button><h1 id="admin-heading" tabindex="-1">${esc(detail.name)}</h1>${detail.desc ? `<p>${esc(detail.desc)}</p>` : ''}${taskPanel(detail)}${projectDetail(detail)}</section>`;
+  if (detail) return adminProjectDetail(detail);
   const laneIcons = { hq: 'layers', core: 'folder', ops: 'settings' };
   const columns = Object.fromEntries(KINDS.map(([kind, label]) => {
     const list = all.filter(p => projectKind(p) === kind);
@@ -1963,7 +2011,7 @@ function modal() {
       '개</strong><button class="icon-button" data-action="close" aria-label="미리보기 닫기">' +
       icon('x', 18) +
       '</button></header>' +
-      sources(p) +
+      (state.admin ? `<div class="settings-body admin-detail-block">${M.sortedSources(p.files).map(f => adminFileRow(p, f)).join('')}</div>` : sources(p)) +
       '</section></div>'
     );
   }
@@ -2192,6 +2240,7 @@ function taskDrawer() {
       .join('') || (editable() ? '' : '<p class="drawer-empty">아직 작업 내역이 없습니다.</p>')
   }${adding ? `<div class="drawer-entry is-editing is-new">${worklogForm(correctionEditor, t, null)}</div>` : editButton('작업 추가', 'worklog', 'create', '', p.id, t.id)}</section><section class="drawer-files"><h3>관련 자료 <small>${files.length}개</small></h3>${files.map((f) => `<button class="artifact-link" data-action="file" data-id="${esc(p.id)}" data-file="${esc(f.id)}" >${icon('file', 16)}${esc(f.name)}${icon('external', 13)}</button>`).join('') || '<p class="drawer-empty">연결된 자료가 없습니다.</p>'}</section></div></section>`;
 }
+let adminTaskReturn = '';
 let drawerReturnTask = '';
 let drawerReturnSummary = false;
 let drawerClosing = false;
@@ -2202,6 +2251,11 @@ function closeTaskDrawer() {
     state.drawerTask = '';
     correctionEditor = null;
     render();
+    if (state.admin && adminTaskReturn) {
+      document.querySelector(adminTaskReturn)?.focus();
+      adminTaskReturn = '';
+      return;
+    }
     document
       .querySelector(
         `${drawerReturnSummary ? '.summary-task-row' : '.gantt-task-toggle'}[data-task="${CSS.escape(drawerReturnTask)}"]`,
@@ -2495,7 +2549,8 @@ function action(el) {
   }
   if (a === 'project-files') {
     state.modal = { project: id };
-    render();
+    if (state.admin) returnFocus = el;
+    render(state.admin ? '.file-dialog .icon-button' : '');
     return;
   }
   if (a === 'project') {
@@ -2524,6 +2579,12 @@ function action(el) {
       state.drawerTask = tasks[index + Number(el.dataset.step)]?.id || state.drawerTask;
       render('#task-drawer-title');
     }
+    return;
+  }
+  if (a === 'admin-task') {
+    adminTaskReturn = `[data-action="admin-task"][data-task="${CSS.escape(el.dataset.task)}"][data-origin="${CSS.escape(el.dataset.origin)}"]`;
+    state.drawerTask = el.dataset.task;
+    render('#task-drawer-title');
     return;
   }
   if (a === 'summary-task') {
@@ -2644,7 +2705,7 @@ function action(el) {
     return;
   }
   if (a === 'file' || a === 'artifact') {
-    returnFocus = el;
+    if (!(state.admin && state.modal)) returnFocus = el;
     state.modal = {
       project: id,
       file: el.dataset.file,
@@ -2717,6 +2778,7 @@ function renderAdminRoute(projectId) {
   state.drawerTask = '';
   correctionEditor = null;
   returnFocus = null;
+  adminTaskReturn = '';
   const focus = previous && !projectId
     ? `[data-action="admin-project"][data-id="${CSS.escape(previous)}"]`
     : '#admin-heading';

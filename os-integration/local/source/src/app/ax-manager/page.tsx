@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function AxManagerPage({ searchParams }: { searchParams: { view?: string } }) {
   if (!(await getSession())) {
-    const target = ['accounts', 'sheet'].includes(searchParams.view ?? '')
+    const target = ['accounts', 'sheet', 'admin'].includes(searchParams.view ?? '')
       ? '/ax-manager?view=' + searchParams.view
       : '/ax-manager';
     redirect('/signin?from=' + encodeURIComponent(target));

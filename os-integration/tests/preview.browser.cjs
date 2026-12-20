@@ -337,53 +337,49 @@ async function adminPage(page) {
   await page.locator('[data-action="admin"].admin-trigger').click();
   const admin = page.locator(".admin-view");
   await admin.waitFor();
-  const groups = () => admin.locator(".admin-group").evaluateAll((s) => s.map((x) => x.dataset.kind));
-  check(JSON.stringify(await groups()) === JSON.stringify(["hq", "core", "ops", "people"]), "관리 화면 묶음이 다릅니다");
-  const form = admin.locator("#admin-add");
-  await form.locator('[name="name"]').fill("합성 본부 과제");
-  await form.locator('[name="goal"]').fill("합성 목표");
-  await form.getByRole("button", { name: "추가" }).click();
-  const hq = admin.locator('.admin-group[data-kind="hq"] .admin-project');
-  await hq.first().waitFor({ timeout: 5000 });
-  const added = hq.filter({ has: page.locator('input[value="합성 본부 과제"]') });
-  check((await added.count()) === 1, "추가한 본부 프로젝트가 없습니다");
-  check((await added.locator('[data-admin-field="goal"]').inputValue()) === "합성 목표", "목표가 저장되지 않았습니다");
-  const id = await added.getAttribute("data-project");
-  await page.screenshot({ path: path.join(evidence, "admin.png"), fullPage: true });
-  const name = admin.locator(`[data-admin-field="name"][data-id="${id}"]`);
-  await name.fill("합성 본부 과제 2");
-  await name.dispatchEvent("change");
-  await page.waitForFunction((pid) => projects.find((p) => p.id === pid)?.name === "합성 본부 과제 2", id);
-  await admin.locator(`[data-admin-field="kind"][data-id="${id}"]`).selectOption("core");
-  await page.waitForFunction((pid) => projects.find((p) => p.id === pid)?.kind === "core", id);
-  check(
-    (await admin.locator(`.admin-group[data-kind="core"] [data-project="${id}"]`).count()) === 1,
-    "구분을 바꾼 프로젝트가 프로젝트 묶음으로 옮겨지지 않았습니다",
-  );
-  page.once("dialog", (d) => d.accept());
-  await admin.locator(`[data-admin-merge="${id}"]`).selectOption("P-manager");
-  await page.waitForFunction((pid) => !projects.some((p) => p.id === pid), id);
-  // People: 이서준 (p-lee) merged into 김하늘 (p-kim) leaves the 담당 filter; the tasks show 김하늘.
-  const people = admin.locator('.admin-group[data-kind="people"] .admin-person');
-  check((await people.count()) === 3, "관리 화면 사람 수가 다릅니다");
-  check(/태스크 \d+ · 작업 \d+/.test(await people.first().innerText()), "사람 건수가 없습니다");
-  page.once("dialog", (d) => d.accept());
-  await admin.locator('[data-admin-person-merge="p-lee"]').selectOption("p-kim");
-  await page.waitForFunction(() => !correctionData.persons.some((p) => p.id === "p-lee"));
-  const kim = admin.locator('.admin-person[data-person="p-kim"]');
-  check((await kim.locator(".admin-person-aliases").innerText()).includes("이서준"), "합친 이름이 별칭에 없습니다");
-  await page.screenshot({ path: path.join(evidence, "admin-people-sample.png"), fullPage: true });
+  const group = (kind) => admin.locator(`.admin-group[data-kind="${kind}"]`);
+  const card = (kind) => group(kind).locator('[data-project="P-manager"]');
+  const move = () => admin.locator('[data-admin-move="P-manager"]');
+  check(JSON.stringify(await admin.locator('.admin-group').evaluateAll(nodes => nodes.map(n => n.dataset.kind))) ===
+    JSON.stringify(['hq', 'core', 'ops']), '프로젝트 구분과 순서');
+  check(await admin.locator('[data-admin-merge], [data-admin-person-merge], #admin-add').count() === 0,
+    '이동 보드에 합치기 또는 생성 입력이 있습니다');
+  const sourceUrl = new URL(page.url());
+  const saved = async () => (await (await page.request.get(new URL('/api/ax-manager/work', sourceUrl).href)).json())
+    .projects.find(p => p.id === 'P-manager');
+  const before = await saved();
+  await card('core').dragTo(group('hq'));
+  await card('hq').waitFor();
+  const after = await saved();
+  check(after.kind === 'hq' && after.name === before.name && JSON.stringify(after.tasks) === JSON.stringify(before.tasks),
+    '이동 시 프로젝트 이름이나 태스크가 달라졌습니다');
+  await page.screenshot({path:path.join(evidence,'admin-project-board.png'),fullPage:true});
+  await page.reload();
+  await card('hq').waitFor();
+  await page.setViewportSize({width:390,height:844});
+  check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), '좁은 화면에서 보드가 잘립니다');
+  await page.screenshot({path:path.join(evidence,'admin-project-board-mobile.png'),fullPage:true});
+  const workUrl = new URL('/api/ax-manager/work', sourceUrl).href;
+  const concurrentMove = await page.request.post(workUrl, {data: {
+    entity: 'project', op: 'update', id: 'P-manager', version: after.version, fields: {kind:'core'},
+  }});
+  check(concurrentMove.ok(), '다른 관리자 분류 변경 저장 실패');
+  await move().selectOption('ops');
+  await admin.locator('[data-action="admin-refresh"]').waitFor();
+  check((await saved()).kind === 'core', '오래된 화면이 최근 변경을 덮어썼습니다');
+  await admin.locator('[data-action="admin-refresh"]').click();
+  await card('core').waitFor();
+  await move().focus();
+  await move().press('Home');
+  await move().press('End');
+  await move().press('Enter');
+  await card('ops').waitFor();
+  await move().selectOption('core');
+  await card('core').waitFor();
+  await page.setViewportSize({width:1440,height:960});
   await admin.locator('[data-action="admin-close"]').click();
   await page.locator(".weekly-report-section").waitFor();
-  const owners = await page.locator("#ownerFilter option").allInnerTexts();
-  check(!owners.includes("이서준") && owners.includes("김하늘"), "합친 사람이 담당 필터에 남아 있습니다: " + owners);
-  const sheetOwner = await page.locator('#report-this .summary-task-row[data-task="T-mgr-sheet"] .layout-person').innerText();
-  check(sheetOwner.includes("김하늘") && !sheetOwner.includes("이서준"), "합친 사람의 태스크 담당이 바뀌지 않았습니다: " + sheetOwner);
-  check(
-    await page.evaluate(() => projects.flatMap((p) => p.tasks).filter((t) => ["T-search-index", "T-mgr-sheet"].includes(t.id)).every((t) => t.owner === "p-kim")),
-    "합친 사람의 태스크가 남은 사람에게 옮겨지지 않았습니다",
-  );
-  console.log("local 관리 화면 검증 통과");
+  console.log("local 관리자 보드 드래그·이동·새로고침·모바일 검증 통과");
 }
 async function memberHasNoAdmin(browser) {
   const server = createPreview("local", { editable: true, role: "member" });
@@ -395,7 +391,15 @@ async function memberHasNoAdmin(browser) {
     check(!(await page.locator('[data-action="admin"]').count()), "멤버 화면에 관리 버튼이 있습니다");
     const kinds = await page.locator(".project-kind").evaluateAll((s) => s.map((x) => x.dataset.kind));
     check(JSON.stringify(kinds) === JSON.stringify(["core", "ops"]), "멤버 화면에 빈 본부 묶음이 보입니다: " + kinds);
-    console.log("local 멤버 화면 관리 버튼 없음 확인");
+    const direct = new URL(page.url());
+    direct.searchParams.set('view', 'admin');
+    await page.goto(direct.href);
+    await page.locator('.weekly-report-section').waitFor();
+    check(await page.locator('.admin-view').count() === 0, '일반 팀원이 관리자 보드로 진입했습니다');
+    const denied = await page.request.post(new URL('/api/ax-manager/work', direct).href,
+      {data:{entity:'project',op:'update',id:'P-manager',version:1,fields:{kind:'hq'}}});
+    check(denied.status() === 403, '일반 팀원의 분류 변경을 서버가 허용했습니다');
+    console.log("local 멤버 접근 제한 및 서버 권한 검증 통과");
   } finally {
     await page.close();
     await new Promise((resolve) => server.close(resolve));

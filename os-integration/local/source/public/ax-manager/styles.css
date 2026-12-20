@@ -9071,126 +9071,73 @@ body {
   font-size: var(--t2);
   cursor: pointer;
 }
-.admin-trigger[aria-pressed="true"] {
-  background: var(--soft);
-}
-.admin-view {
-  display: grid;
-  gap: 20px;
-  margin: 8px 0 32px;
-}
-.admin-top {
-  display: flex;
+.admin-view { margin: 18px 0 36px; color: var(--ink); }
+.admin-view h1 { margin: 16px 0 4px; font-size: clamp(22px, 3vw, 32px); }
+.admin-view > p, .admin-status { color: var(--muted); font-size: 14px; }
+.admin-back, .kind-empty button {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-}
-.admin-top h2 {
-  margin: 0;
-  font-size: var(--t5, 18px);
-}
-.admin-back,
-.admin-add button,
-.kind-empty button {
-  padding: 5px 10px;
+  gap: 5px;
+  min-height: 32px;
+  padding: 4px 10px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
   font: inherit;
-  font-size: var(--t2);
   cursor: pointer;
 }
-.admin-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.admin-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 14px;
+  margin: 22px 0 12px;
 }
-.admin-add {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 14px;
+.admin-group {
+  min-height: 160px;
+  padding: 14px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 10px;
+  background: var(--soft);
 }
-.admin-add strong {
-  font-size: var(--t3, 14px);
-}
-.admin-add button {
-  background: var(--ink);
-  color: var(--surface);
-}
-.admin-group h3 {
-  margin: 0 0 8px;
-  font-size: var(--t4, 15px);
-}
-.admin-group h3 span {
-  color: var(--muted);
-  font-weight: 400;
-}
-.admin-group ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border-top: 1px solid var(--line);
-}
+.admin-group.is-target { outline: 2px dashed var(--ink); outline-offset: -3px; }
+.admin-group h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 16px; }
+.admin-group h2 span, .admin-project small, .admin-empty { color: var(--muted); font-size: 12px; }
+.admin-group ul { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
 .admin-project {
-  display: grid;
-  grid-template-columns: minmax(160px, 1.2fr) minmax(200px, 2fr) 130px 160px auto;
-  align-items: center;
+  display: flex;
   gap: 8px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
-}
-.admin-project input,
-.admin-project select,
-.admin-add input {
+  align-items: center;
   min-width: 0;
-  padding: 5px 8px;
+  padding: 11px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.admin-grip {
+  flex: 0 0 10px;
+  height: 15px;
+  color: var(--muted);
+  background: radial-gradient(circle, currentColor 1px, transparent 1.4px) 0 0 / 5px 5px;
+}
+.admin-project[draggable=true] { cursor: grab; }
+.admin-project[draggable=true]:active { cursor: grabbing; }
+.admin-project strong { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.admin-project select {
+  width: 4.2em;
+  min-height: 32px;
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--surface);
   color: var(--ink);
   font: inherit;
-  font-size: var(--t2);
+  font-size: 12px;
+  cursor: pointer;
 }
-.admin-add input[name="goal"] {
-  flex: 1 1 260px;
-}
-.admin-person {
-  display: grid;
-  grid-template-columns: minmax(160px, 240px) minmax(120px, 1fr) 130px 160px;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: var(--t2);
-}
-.admin-person input,
-.admin-person select {
-  min-width: 0;
-  padding: 5px 8px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-}
-.admin-person-name {
-  padding: 5px 9px;
-}
-.admin-person-aliases,
-.admin-person-count {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--t1, 12px);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.admin-closed {
-  color: var(--muted);
-  font-size: var(--t2);
+@media (max-width: 700px) {
+  .admin-board { grid-template-columns: 1fr; }
+  .admin-group { min-height: 96px; }
 }
 .kind-empty {
   display: flex;

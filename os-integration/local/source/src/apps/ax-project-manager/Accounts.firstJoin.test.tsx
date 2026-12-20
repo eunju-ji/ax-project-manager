@@ -3,6 +3,45 @@ import { afterEach, expect, it, vi } from 'vitest';
 import AxProjectManagerApp from './index';
 import { useOsStore } from '@/core/store/osStore';
 
+it.each([
+  { role: 'member', isExample: false, hasTeamAccount: true },
+  { role: 'admin', isExample: true, hasTeamAccount: true },
+  { role: 'admin', isExample: false, hasTeamAccount: false },
+])('gates direct admin entry for %o', async (access) => {
+  window.history.replaceState(null, '', '/ax-manager?view=admin');
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    workspaces: [{ id: 'w', name: '합성팀', ...access }],
+  })));
+  render(<AxProjectManagerApp />);
+  expect(await screen.findByRole('heading', { name: '관리자' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: '관리자' })).toBeNull();
+  expect(screen.queryByTitle(/관리자 화면/)).toBeNull();
+});
+
+it('routes an authorized board to admin, work and accounts and restores the admin history entry', async () => {
+  window.history.replaceState(null, '', '/ax-manager?view=admin');
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    workspaces: [{ id: 'w', name: '합성팀', role: 'admin', isExample: false, hasTeamAccount: true }],
+    accounts: [],
+  })));
+  render(<AxProjectManagerApp />);
+  const admin = await screen.findByTitle(/관리자 화면/) as HTMLIFrameElement;
+  expect(new URL(admin.src).searchParams.get('view')).toBe('admin');
+  const message = (frame: HTMLIFrameElement, panel: string) => fireEvent(window, new MessageEvent('message', {
+    origin: window.location.origin, source: frame.contentWindow, data: { type: 'ax-manager:' + panel },
+  }));
+  message(admin, 'work');
+  expect(window.location.search).toBe('');
+  message(screen.getByTitle(/업무 화면/) as HTMLIFrameElement, 'admin');
+  expect(window.location.search).toBe('?view=admin');
+  message(screen.getByTitle(/관리자 화면/) as HTMLIFrameElement, 'accounts');
+  expect(screen.getByRole('heading', { name: '내 업무 계정' })).toBeVisible();
+  expect(window.location.search).toBe('?view=accounts');
+  window.history.back();
+  expect(await screen.findByTitle(/관리자 화면/)).toBeVisible();
+  expect(screen.getByRole('button', { name: '관리자' })).toHaveAttribute('aria-current', 'page');
+});
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();

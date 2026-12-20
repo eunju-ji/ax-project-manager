@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { House, ChevronRight, Settings, Sheet } from 'lucide-react';
+import { House, ChevronRight, Settings, Shield, Sheet } from 'lucide-react';
 import Accounts from './Accounts';
 import AiChatImport from './AiChatImport';
 import { useOsStore } from '@/core/store/osStore';
@@ -20,7 +20,7 @@ type Workspace = {
   isExample: boolean;
   hasTeamAccount: boolean;
 };
-type Panel = 'work' | 'accounts' | 'sheet';
+type Panel = 'work' | 'accounts' | 'sheet' | 'admin';
 
 export default function AxProjectManagerApp() {
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null);
@@ -36,6 +36,7 @@ export default function AxProjectManagerApp() {
   const workspace = workspaces?.find((item) => item.id === selected);
   const teamSpace = !!workspace && !workspace.isExample;
   const canOpen = workspace?.hasTeamAccount === true;
+  const canAdmin = teamSpace && canOpen && workspace?.role === 'admin';
   const panel = requestedPanel;
   const {
     status,
@@ -50,7 +51,7 @@ export default function AxProjectManagerApp() {
       const params = new URLSearchParams(window.location.search);
       const view = params.get('view');
       if (view === 'accounts' && params.get('account')) setAccountId(params.get('account')!);
-      setPanel(view === 'accounts' || view === 'sheet' ? view : 'work');
+      setPanel(view === 'accounts' || view === 'sheet' || view === 'admin' ? view : 'work');
     }
     readPanel();
     window.addEventListener('popstate', readPanel);
@@ -71,6 +72,7 @@ export default function AxProjectManagerApp() {
     if (window.location.pathname === '/ax-manager') {
       const url = new URL(window.location.href);
       url.searchParams.delete('account');
+      url.searchParams.delete('githubAccount');
       url.searchParams.delete('tab');
       url.searchParams.delete('through');
       if (next === 'work') url.searchParams.delete('view');
@@ -120,17 +122,23 @@ export default function AxProjectManagerApp() {
     };
   }, []);
   useEffect(() => {
-    function openAccounts(event: MessageEvent) {
-      if (
-        event.origin === window.location.origin &&
-        frame.current?.contentWindow === event.source &&
-        event.data?.type === 'ax-manager:accounts'
-      )
-        showPanel('accounts');
+    function navigateFromBoard(event: MessageEvent) {
+      if (!frame.current || event.origin !== window.location.origin || event.source !== frame.current.contentWindow) return;
+      switch (event.data?.type) {
+        case 'ax-manager:admin':
+          if (canAdmin) showPanel('admin');
+          break;
+        case 'ax-manager:accounts':
+          showPanel('accounts');
+          break;
+        case 'ax-manager:work':
+          showPanel('work');
+          break;
+      }
     }
-    window.addEventListener('message', openAccounts);
-    return () => window.removeEventListener('message', openAccounts);
-  }, []);
+    window.addEventListener('message', navigateFromBoard);
+    return () => window.removeEventListener('message', navigateFromBoard);
+  }, [canAdmin]);
 
   return (
     <div className={styles.app}>
@@ -164,15 +172,20 @@ export default function AxProjectManagerApp() {
         ) : (
           null
         )}
-        <div className={styles.workTools}>
+        <nav className={styles.workTools} aria-label="관리장 메뉴">
           <button onClick={() => showPanel('sheet')} aria-current={panel === 'sheet' ? 'page' : undefined}>
             <Sheet size={16} aria-hidden="true" /> 관리장 시트
           </button>
-          <button onClick={() => showPanel('accounts')} aria-label="업무 계정 연결" title="설정 · 업무 계정 연결"
+          {canAdmin && (
+            <button onClick={() => showPanel('admin')} aria-current={panel === 'admin' ? 'page' : undefined}>
+              <Shield size={16} aria-hidden="true" /> 관리자
+            </button>
+          )}
+          <button onClick={() => showPanel('accounts')} aria-label="업무 계정 연결" title="업무 계정 연결"
             aria-current={panel === 'accounts' ? 'page' : undefined}>
-            <Settings size={17} aria-hidden="true" /><span>설정</span>
+            <Settings size={17} aria-hidden="true" /><span>업무 계정 연결</span>
           </button>
-        </div>
+        </nav>
       </div>
       {panel === 'accounts' && workspaces && (
         <div className={styles.connectionPanel}>
@@ -231,14 +244,21 @@ export default function AxProjectManagerApp() {
       {panel !== 'sheet' && !error && !workspaces && (
         <p role="status">워크스페이스를 확인하고 있습니다.</p>
       )}
-      {canOpen && selected && (
+      {panel === 'admin' && workspaces && !canAdmin && (
+        <section className={styles.notice}>
+          <h2>관리자</h2>
+          <p>업무 계정을 연결한 팀 워크스페이스 관리자만 열 수 있습니다.</p>
+          <button onClick={() => showPanel('work')}>프로젝트 관리장으로 돌아가기</button>
+        </section>
+      )}
+      {canOpen && selected && (panel !== 'admin' || canAdmin) && (
         <iframe
-          key={selected}
+          key={selected + (panel === 'admin' ? '-admin' : '-work')}
           ref={frame}
-          hidden={panel !== 'work'}
+          hidden={panel !== 'work' && panel !== 'admin'}
           className={styles.frame}
-          title="AX팀 프로젝트 관리장 업무 화면"
-          src={'/ax-manager/index.html?ui=20261208-2&workspaceId=' + encodeURIComponent(selected)}
+          title={panel === 'admin' ? 'AX팀 프로젝트 관리장 관리자 화면' : 'AX팀 프로젝트 관리장 업무 화면'}
+          src={'/ax-manager/index.html?ui=20261221-1&workspaceId=' + encodeURIComponent(selected) + (panel === 'admin' ? '&view=admin' : '')}
           referrerPolicy="same-origin"
         />
       )}

@@ -67,7 +67,8 @@ const taskPeopleLabel = (task) => [...new Set(taskPeople(task).map(ownerName))].
 let correctionReady = false;
 let correctionEditor = null;
 const editable = () => correctionReady && ['member', 'admin'].includes(sessionInfo?.role);
-const isAdmin = () => editable() && sessionInfo?.role === 'admin';
+const isAdmin = () => !exampleWorkspace && editable() && sessionInfo?.role === 'admin';
+const shellOwnsNavigation = () => window.parent !== window && new URLSearchParams(location.search).has('ui');
 function editButton(label, entity, op, id, project = '', task = '') {
   return editable()
     ? `<button class="edit-action${op === 'create' ? ' ghost-add' : ''}" data-action="correction" data-entity="${entity}" data-op="${op}" data-id="${esc(id)}" data-project="${esc(project)}" data-task="${esc(task)}">${op === 'create' ? icon('plus', 14) : ''}${label}</button>`
@@ -118,6 +119,11 @@ async function sendCorrection(entity, op, id, fields) {
   if (!editable() || saving) return;
   saving = true;
   saveStatus = '저장 중';
+  const boardMove = entity === 'project' && op === 'update' && Boolean(fields.kind);
+  if (boardMove) {
+    moveMessage = '이동을 저장하는 중입니다.';
+    render('.admin-status');
+  }
   const table =
     entity === 'task'
       ? correctionData.tasks
@@ -160,14 +166,23 @@ async function sendCorrection(entity, op, id, fields) {
       );
     }
     await loadLocal();
+    if (boardMove) {
+      const project = anyProject().find(p => p.id === id);
+      const destination = project && KINDS.find(([key]) => key === projectKind(project))[1];
+      moveMessage = project && projectKind(project) === fields.kind ? `이동을 완료했습니다. ${project.name} · ${destination}` : '목록을 갱신했습니다.';
+    }
     correctionEditor = null;
     saveStatus = '저장됨';
     if (entity === 'task' && op === 'remove') state.drawerTask = '';
   } catch (e) {
     saveStatus = e instanceof Error ? e.message : '저장 실패';
+    if (boardMove) {
+      moveNeedsRefresh = true;
+      moveMessage = `${saveStatus} 최신 목록에서 이동 결과를 확인하세요.`;
+    }
   } finally {
     saving = false;
-    render();
+    render(boardMove && state.admin ? (moveNeedsRefresh ? '[data-action="admin-refresh"]' : moveFocus) : '');
   }
 }
 // One date from the weekly report table. Only a changed value is sent; an empty input clears it.
@@ -312,7 +327,7 @@ const state = {
   reviewAnswers: new Map(),
   taskStates: new Map(),
   closedOpen: false,
-  admin: false,
+  admin: new URLSearchParams(location.search).get('view') === 'admin',
   modal: null,
 };
 // Project groups in screen order (view.projects[i].kind).
@@ -509,7 +524,7 @@ function summaryTasks(all) {
   }</tbody></table></div></div></section>`;
 }
 function workActions() {
-  return `<div class="header-right"><span class="demo-mark" role="status">${esc(saveStatus)}</span>${exampleWorkspace ? '<span class="demo-mark"><i></i>예시 데이터</span>' : ''}<button class="review-trigger ${reviewCount() ? 'needs-review' : ''}" data-action="reviews" aria-haspopup="dialog">${icon('bell', 17)} 검토 필요 <b>${reviewCount()}</b></button>${isAdmin() ? `<button class="admin-trigger" data-action="admin" aria-pressed="${state.admin}">${icon('settings', 16)} 관리</button>` : ''}</div>`;
+  return `<div class="header-right"><span class="demo-mark" role="status">${esc(saveStatus)}</span>${exampleWorkspace ? '<span class="demo-mark"><i></i>예시 데이터</span>' : ''}<button class="review-trigger ${reviewCount() ? 'needs-review' : ''}" data-action="reviews" aria-haspopup="dialog">${icon('bell', 17)} 검토 필요 <b>${reviewCount()}</b></button>${isAdmin() && !shellOwnsNavigation() ? `<button class="admin-trigger" data-action="admin">${icon('settings', 16)} 프로젝트 이동</button>` : ''}</div>`;
 }
 
 function summaryLabel(range) {
@@ -1386,7 +1401,7 @@ function projectArea() {
         const rows = list
           .filter((p) => projectKind(p) === kind)
           .sort((a, b) => Number(state.pins.has(b.id)) - Number(state.pins.has(a.id)));
-        // An empty 본부 group is shown only to an admin, who can add one.
+        // An empty 본부 group is shown only to an admin, who can move projects into it.
         if (kind === 'hq' && !rows.length && !isAdmin()) return '';
         return (
           '<section class="project-kind" data-kind="' +
@@ -1401,7 +1416,7 @@ function projectArea() {
           (rows.length
             ? view(rows)
             : kind === 'hq'
-              ? '<p class="kind-empty">없음 <button data-action="admin">추가</button></p>'
+              ? '<p class="kind-empty">프로젝트 없음</p>'
               : '') +
           '</div></section>'
         );
@@ -1413,75 +1428,92 @@ function projectArea() {
     (newLayout() ? '' : heatmap())
   );
 }
-// Admin page: every project by group, edited in place. Each change is one 'project' correction.
+let draggedProject = '';
+let moveMessage = '';
+let moveNeedsRefresh = false;
+let moveFocus = '';
+
 function adminView() {
-  const all = anyProject(),
-    kindSelect = (p) =>
-      `<select data-admin-field="kind" data-id="${esc(p.id)}" aria-label="${esc(p.name)} 구분">${KINDS.map(([k, label]) => `<option value="${k}" ${projectKind(p) === k ? 'selected' : ''}>${label}</option>`).join('')}</select>`,
-    mergeSelect = (p) =>
-      `<select data-admin-merge="${esc(p.id)}" aria-label="${esc(p.name)} 합치기"><option value="">합치기</option>${projects
-        .filter((x) => x.id !== p.id)
-        .map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`)
-        .join('')}</select>`,
-    row = (p) =>
-      `<li class="admin-project" data-project="${esc(p.id)}"><input data-admin-field="name" data-id="${esc(p.id)}" value="${esc(p.name)}" maxlength="120" aria-label="${esc(p.name)} 이름"><input data-admin-field="goal" data-id="${esc(p.id)}" value="${esc(p.goal || '')}" maxlength="200" placeholder="목표" aria-label="${esc(p.name)} 목표">${kindSelect(p)}${mergeSelect(p)}${p.state === 'closed' ? '<span class="admin-closed">완료</span>' : ''}</li>`;
-  return `<section class="admin-view" aria-labelledby="admin-heading"><div class="admin-top"><button class="admin-back" data-action="admin-close">${icon('back', 14)} 돌아가기</button><h2 id="admin-heading" tabindex="-1">프로젝트 관리</h2><span class="demo-mark" role="status">${esc(saveStatus)}</span></div><form class="admin-add" id="admin-add"><strong>본부 프로젝트 추가</strong><input name="name" maxlength="120" placeholder="이름" aria-label="새 본부 프로젝트 이름" required><input name="goal" maxlength="200" placeholder="목표" aria-label="새 본부 프로젝트 목표"><button type="submit">추가</button></form>${KINDS.map(([kind, label]) => {
-    const list = all.filter((p) => projectKind(p) === kind);
-    return `<section class="admin-group" data-kind="${kind}"><h3>${label} <span>${list.length}</span></h3>${list.length ? `<ul>${list.map(row).join('')}</ul>` : '<p class="kind-empty">없음</p>'}</section>`;
-  }).join('')}${adminPeople()}</section>`;
+  const all = anyProject();
+  const columns = KINDS.map(([kind, label]) => {
+    const list = all.filter(p => projectKind(p) === kind);
+    const cards = list.map(p => {
+      const options = KINDS.filter(([key]) => key !== kind)
+        .map(([key, name]) => `<option value="${key}">${name}</option>`).join('');
+      return `<li class="admin-project" data-project="${esc(p.id)}" draggable="${!saving && !moveNeedsRefresh}">
+        <span class="admin-grip" aria-hidden="true"></span><strong>${esc(p.name)}</strong>${p.state === 'closed' ? '<small>완료</small>' : ''}
+        <select data-admin-move="${esc(p.id)}" aria-label="${esc(p.name)} 이동할 위치" ${saving || moveNeedsRefresh ? 'disabled' : ''}>
+          <option value="">이동</option>${options}
+        </select></li>`;
+    }).join('');
+    return `<section class="admin-group" data-kind="${kind}" aria-labelledby="admin-${kind}">
+      <h2 id="admin-${kind}">${label} <span>${list.length}</span></h2>
+      <ul>${cards}</ul>${cards ? '' : '<p class="admin-empty">프로젝트 없음</p>'}</section>`;
+  }).join('');
+  return `<section class="admin-view"><button class="admin-back" data-action="admin-close">${icon('back', 14)} 업무로 돌아가기</button>
+    <h1 id="admin-heading" tabindex="-1">프로젝트 이동</h1>
+    <p>카드를 다른 열로 끌거나 카드에서 이동할 위치를 선택하세요.</p>
+    <div class="admin-board" aria-busy="${saving}">${columns}</div>
+    <div class="admin-status" role="status" tabindex="-1">${esc(moveMessage)}</div>
+    ${moveNeedsRefresh ? '<button class="admin-back" data-action="admin-refresh">다시 불러오기</button>' : ''}</section>`;
 }
-// People: rename in place, merge one record into another. Each change is one 'person' correction.
-function adminPeople() {
-  const people = correctionData.persons || [],
-    row = (p) =>
-      `<li class="admin-person" data-person="${esc(p.id)}">${
-        p.connected
-          ? `<span class="admin-person-name">${esc(p.name)}</span>`
-          : `<input data-admin-person="${esc(p.id)}" value="${esc(p.name)}" maxlength="80" aria-label="${esc(p.name)} 이름">`
-      }<span class="admin-person-aliases">${esc((p.aliases || []).join(', '))}</span><span class="admin-person-count">태스크 ${p.tasks || 0} · 작업 ${p.worklogs || 0}</span><select data-admin-person-merge="${esc(p.id)}" aria-label="${esc(p.name)} 합치기"><option value="">합치기</option>${people
-        .filter((x) => x.id !== p.id)
-        .map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`)
-        .join('')}</select></li>`;
-  return `<section class="admin-group admin-people" data-kind="people"><h3>사람 <span>${people.length}</span></h3>${people.length ? `<ul>${people.map(row).join('')}</ul>` : '<p class="kind-empty">없음</p>'}</section>`;
+
+async function moveProject(id, kind) {
+  if (!state.admin || !isAdmin() || saving || moveNeedsRefresh) return;
+  const project = anyProject().find(p => p.id === id);
+  if (!project || projectKind(project) === kind || !KINDS.some(([key]) => key === kind)) return;
+  moveFocus = `[data-admin-move="${CSS.escape(id)}"]`;
+  await sendCorrection('project', 'update', id, { kind });
 }
-async function savePersonName(input) {
-  const value = input.value.trim();
-  if (!value || value === (input.defaultValue ?? '').trim()) {
-    input.value = input.defaultValue;
-    return;
+
+async function refreshAdminBoard() {
+  saving = true;
+  moveMessage = '최신 목록을 불러오는 중입니다.';
+  render('.admin-status');
+  try {
+    await loadLocal();
+    moveNeedsRefresh = false;
+    moveMessage = '최신 목록을 불러왔습니다.';
+  } catch {
+    moveMessage = '목록을 불러오지 못했습니다. 다시 시도하세요.';
+  } finally {
+    saving = false;
+    render(moveNeedsRefresh ? '[data-action="admin-refresh"]' : moveFocus);
   }
-  await sendCorrection('person', 'update', input.dataset.adminPerson, { name: value });
 }
-async function mergePerson(select) {
-  const people = correctionData.persons || [],
-    from = people.find((p) => p.id === select.dataset.adminPersonMerge),
-    into = people.find((p) => p.id === select.value);
-  if (!from || !into) return;
-  if (!window.confirm(`${from.name} → ${into.name}`)) {
-    select.value = '';
-    return;
-  }
-  await sendCorrection('person', 'merge', from.id, { into: into.id });
+
+function clearDrag() {
+  draggedProject = '';
+  document.querySelector('.admin-group.is-target')?.classList.remove('is-target');
 }
-async function saveProjectField(input) {
-  const field = input.dataset.adminField,
-    value = input.value.trim();
-  if (value === (input.defaultValue ?? '').trim() && input.tagName !== 'SELECT') return;
-  if (field === 'name' && !value) {
-    input.value = input.defaultValue;
-    return;
-  }
-  await sendCorrection('project', 'update', input.dataset.id, { [field]: value || null });
-}
-async function mergeProject(select) {
-  const from = anyProject().find((p) => p.id === select.dataset.adminMerge),
-    into = projects.find((p) => p.id === select.value);
-  if (!from || !into) return;
-  if (!window.confirm(`${from.name} → ${into.name}`)) {
-    select.value = '';
-    return;
-  }
-  await sendCorrection('project', 'merge', from.id, { into: into.id });
+
+function bindAdminDrag() {
+  document.addEventListener('dragstart', event => {
+    const card = event.target.closest('.admin-project[draggable="true"]');
+    if (!card || event.target.closest('select') || !isAdmin()) return;
+    draggedProject = card.dataset.project;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', draggedProject);
+  });
+  document.addEventListener('dragover', event => {
+    if (!draggedProject) return;
+    const column = event.target.closest('.admin-group');
+    const previous = document.querySelector('.admin-group.is-target');
+    if (previous !== column) previous?.classList.remove('is-target');
+    if (!column || column.contains(document.querySelector(`[data-project="${CSS.escape(draggedProject)}"].admin-project`))) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    column.classList.add('is-target');
+  });
+  document.addEventListener('drop', event => {
+    const column = event.target.closest('.admin-group');
+    if (!draggedProject || !column) return;
+    event.preventDefault();
+    const id = draggedProject;
+    clearDrag();
+    void moveProject(id, column.dataset.kind);
+  });
+  document.addEventListener('dragend', clearDrag);
 }
 function closedSection() {
   if (!closedProjects.length) return '';
@@ -2193,8 +2225,9 @@ function render(focusKey = '') {
   document.body.dataset.layout = state.theme;
   document.body.dataset.palette = state.theme !== 'linear' ? 'notion' : '';
   document.getElementById('app').innerHTML =
+    state.admin && isAdmin() ? `<main id="main">${adminView()}</main>` :
     (window.parent === window ? '<nav class="standalone-home"><a href="/ax-manager">← AX팀 프로젝트 관리장</a></nav>' : '') +
-    `<main id="main"><div class="page-heading"><div><div class="eyebrow">AX팀 업무 기록</div><h1>${state.theme === 'layout-2' ? '프로젝트 현황' : '팀의 일, 한눈에.'}</h1>${newLayout() ? '' : '<p>누가 어떤 일을 했는지, 프로젝트에서 작업 내역까지.</p>'}</div><div class="heading-right">${workActions()}${activityPeople()}<span class="page-date">${icon('calendar', 14)} ${fullDate(AX_DATA.demoAsOf)} 기준</span></div></div>${state.admin && isAdmin() ? adminView() : newLayout() ? layoutHome() : weekly() + weeklyReportSection() + '<section class="projects-section">' + projectArea() + '</section>'}<footer class="page-footer"><span>AX 프로젝트 관리장</span><small>${esc(AX_DATA.demoNotice)}</small></footer></main>` +
+    `<main id="main"><div class="page-heading"><div><div class="eyebrow">AX팀 업무 기록</div><h1>${state.theme === 'layout-2' ? '프로젝트 현황' : '팀의 일, 한눈에.'}</h1>${newLayout() ? '' : '<p>누가 어떤 일을 했는지, 프로젝트에서 작업 내역까지.</p>'}</div><div class="heading-right">${workActions()}${activityPeople()}<span class="page-date">${icon('calendar', 14)} ${fullDate(AX_DATA.demoAsOf)} 기준</span></div></div>${newLayout() ? layoutHome() : weekly() + weeklyReportSection() + '<section class="projects-section">' + projectArea() + '</section>'}<footer class="page-footer"><span>AX 프로젝트 관리장</span><small>${esc(AX_DATA.demoNotice)}</small></footer></main>` +
     themePicker() +
     reviewDrawer() +
     taskDrawer() +
@@ -2216,7 +2249,12 @@ function render(focusKey = '') {
     const e = document.getElementById('homeSearch');
     e.focus();
     if (position !== null) e.setSelectionRange(position, position);
-  } else if (focusKey) document.querySelector(focusKey)?.focus();
+  } else if (focusKey) {
+    const target = document.querySelector(focusKey) || (state.admin && document.querySelector('#admin-heading'));
+    target?.focus?.();
+  } else if (input?.dataset?.adminMove) {
+    document.querySelector(`[data-admin-move="${CSS.escape(input.dataset.adminMove)}"]`)?.focus();
+  }
 }
 function reveal(id, task) {
   if (closedProjects.some((p) => p.id === id)) state.closedOpen = true;
@@ -2332,11 +2370,25 @@ function action(el) {
     return;
   }
   if (a === 'admin' || a === 'admin-close') {
-    state.admin = a === 'admin' && isAdmin();
+    if (saving || (a === 'admin' && !isAdmin())) return;
+    if (window.parent !== window) {
+      parent.postMessage({ type: a === 'admin' ? 'ax-manager:admin' : 'ax-manager:work' }, location.origin);
+      return;
+    }
+    state.admin = a === 'admin';
+    const url = new URL(location.href);
+    if (state.admin) url.searchParams.set('view', 'admin');
+    else url.searchParams.delete('view');
+    history.replaceState(null, '', url);
+    if (!moveNeedsRefresh) moveMessage = '';
     state.drawerTask = '';
     correctionEditor = null;
     render(state.admin ? '#admin-heading' : '[data-action="admin"]');
     window.scrollTo({ top: 0, behavior: 'instant' });
+    return;
+  }
+  if (a === 'admin-refresh' && isAdmin() && state.admin && !saving) {
+    void refreshAdminBoard();
     return;
   }
   if (a === 'project-pin') {
@@ -2630,6 +2682,7 @@ function saveStatusField(e) {
   void sendCorrection('task', 'update', e.dataset.task, fields);
 }
 function init() {
+  bindAdminDrag();
   try {
     const t = localStorage.getItem('ax-manager-view');
     state.theme = t === 'layout-2' ? t : 'linear-notion';
@@ -2714,20 +2767,8 @@ function init() {
       if (e.value) void sendCorrection('task', 'update', e.dataset.task, { owner: e.value });
       return;
     }
-    if (e.dataset?.adminField && e.dataset.id) {
-      void saveProjectField(e);
-      return;
-    }
-    if (e.dataset?.adminMerge && e.value) {
-      void mergeProject(e);
-      return;
-    }
-    if (e.dataset?.adminPerson) {
-      void savePersonName(e);
-      return;
-    }
-    if (e.dataset?.adminPersonMerge && e.value) {
-      void mergePerson(e);
+    if (e.dataset?.adminMove) {
+      void moveProject(e.dataset.adminMove, e.value);
       return;
     }
     if (e.dataset?.inline && e.dataset.task) {
@@ -2856,6 +2897,7 @@ async function loadLocal(background = false) {
   if (
     background &&
     (saving ||
+      draggedProject ||
       correctionEditor ||
       document.activeElement?.matches('input, textarea, select') ||
       document.activeElement?.closest('.classification-form'))
@@ -3076,15 +3118,6 @@ document.addEventListener('submit', async (event) => {
     } finally {
       saving = false;
     }
-    return;
-  }
-  if (event.target.id === 'admin-add') {
-    event.preventDefault();
-    const form = event.target,
-      name = form.elements.name.value.trim(),
-      goal = form.elements.goal.value.trim();
-    if (!name) return form.elements.name.focus();
-    await sendCorrection('project', 'create', '', { name, kind: 'hq', ...(goal ? { goal } : {}) });
     return;
   }
   if (event.target.id === 'correction-form') {

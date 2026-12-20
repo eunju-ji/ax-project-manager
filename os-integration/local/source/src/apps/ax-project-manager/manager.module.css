@@ -422,7 +422,8 @@
 .toolbar .workTools button:hover, .toolbar .workTools button[aria-current] { background:#f1efec; border-color:#e2dfda; color:#37352f; }
 @container (max-width: 550px) {
   .app .toolbar { gap:2px 8px; }
-  .workTools button span { display:none; }
+  .workTools { flex-wrap:wrap; gap:4px; }
+  .toolbar .workTools button { min-height:44px; padding:6px 8px; }
   .homePath { gap:4px; }
   .homePath .managerHome { font-size:14px; }
 }

@@ -18,3 +18,8 @@ it.each([
   await expect(AxManagerPage({ searchParams: { view } })).rejects.toThrow('redirect');
   expect(redirect).toHaveBeenLastCalledWith('/signin?from=' + encodeURIComponent(target));
 });
+
+it('preserves the selected admin project across sign-in', async () => {
+  await expect(AxManagerPage({ searchParams: { view: 'admin', project: 'P-123' } })).rejects.toThrow('redirect');
+  expect(redirect).toHaveBeenLastCalledWith('/signin?from=' + encodeURIComponent('/ax-manager?view=admin&project=P-123'));
+});

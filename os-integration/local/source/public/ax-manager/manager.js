@@ -5,6 +5,9 @@ const workUrl = '/api/ax-manager/work?workspaceId=' + encodeURIComponent(workspa
 const AX_DATA = { projects: [], reviews: [], folders: {}, demoAsOf: '', demoNotice: '' };
 const AX_ASSETS = {};
 let exampleWorkspace = false;
+let adminDetailFocus = '';
+let pendingAdminRoute = null;
+let adminRouteReady = false;
 
 const icon = (name, size = 17) => {
   const paths = {
@@ -1435,25 +1438,28 @@ let moveFocus = '';
 
 function adminView() {
   const all = anyProject();
-  const columns = KINDS.map(([kind, label]) => {
+  const detail = all.find(p => location.hash === '#admin-project/' + encodeURIComponent(p.id));
+  if (detail) return `<section class="admin-view"><button class="admin-back" data-action="admin-board">${icon('back', 15)} 프로젝트 이동</button><h1 id="admin-heading" tabindex="-1">${esc(detail.name)}</h1>${detail.desc ? `<p>${esc(detail.desc)}</p>` : ''}${taskPanel(detail)}${projectDetail(detail)}</section>`;
+  const laneIcons = { hq: 'layers', core: 'folder', ops: 'settings' };
+  const columns = Object.fromEntries(KINDS.map(([kind, label]) => {
     const list = all.filter(p => projectKind(p) === kind);
     const cards = list.map(p => {
       const options = KINDS.filter(([key]) => key !== kind)
         .map(([key, name]) => `<option value="${key}">${name}</option>`).join('');
       return `<li class="admin-project" data-project="${esc(p.id)}" draggable="${!saving && !moveNeedsRefresh}">
-        <span class="admin-grip" aria-hidden="true"></span><strong>${esc(p.name)}</strong>${p.state === 'closed' ? '<small>완료</small>' : ''}
+        <button class="admin-project-title" data-action="admin-project" data-id="${esc(p.id)}">${esc(p.name)}</button><span class="admin-grip" aria-hidden="true"></span>
+        <div class="admin-meta"><span>${icon('people', 14)}${esc(ownerName(p.owner) || '담당자 미정')}</span><span>${icon('file', 13)} 태스크 ${p.tasks.length}</span>${p.state === 'closed' ? '<small>완료</small>' : ''}</div>
         <select data-admin-move="${esc(p.id)}" aria-label="${esc(p.name)} 이동할 위치" ${saving || moveNeedsRefresh ? 'disabled' : ''}>
           <option value="">이동</option>${options}
         </select></li>`;
     }).join('');
-    return `<section class="admin-group" data-kind="${kind}" aria-labelledby="admin-${kind}">
-      <h2 id="admin-${kind}">${label} <span>${list.length}</span></h2>
-      <ul>${cards}</ul>${cards ? '' : '<p class="admin-empty">프로젝트 없음</p>'}</section>`;
-  }).join('');
-  return `<section class="admin-view"><button class="admin-back" data-action="admin-close">${icon('back', 14)} 업무로 돌아가기</button>
-    <h1 id="admin-heading" tabindex="-1">프로젝트 이동</h1>
-    <p>카드를 다른 열로 끌거나 카드에서 이동할 위치를 선택하세요.</p>
-    <div class="admin-board" aria-busy="${saving}">${columns}</div>
+    return [kind, `<section class="admin-group" data-kind="${kind}" aria-labelledby="admin-${kind}">
+      <h2 id="admin-${kind}"><i>${icon(laneIcons[kind],17)}</i>${label} <span>${list.length}</span></h2>
+      <ul>${cards}</ul>${cards ? '' : `<p class="admin-empty">${icon('move', 16)} 이곳에 프로젝트를 놓으세요</p>`}</section>`];
+  }));
+  return `<section class="admin-view"><header class="admin-heading"><div><h1 id="admin-heading" tabindex="-1">프로젝트 이동</h1>
+    <p>카드를 끌거나 이동 메뉴에서 분류를 선택하세요.</p></div>${shellOwnsNavigation() ? '' : `<button class="admin-back" data-action="admin-close">${icon('back', 14)} 업무로 돌아가기</button>`}</header>
+    <div class="admin-board" aria-busy="${saving}">${columns.core}<div class="admin-destinations">${columns.hq}${columns.ops}</div></div>
     <div class="admin-status" role="status" tabindex="-1">${esc(moveMessage)}</div>
     ${moveNeedsRefresh ? '<button class="admin-back" data-action="admin-refresh">다시 불러오기</button>' : ''}</section>`;
 }
@@ -2225,7 +2231,7 @@ function render(focusKey = '') {
   document.body.dataset.layout = state.theme;
   document.body.dataset.palette = state.theme !== 'linear' ? 'notion' : '';
   document.getElementById('app').innerHTML =
-    state.admin && isAdmin() ? `<main id="main">${adminView()}</main>` :
+    state.admin && isAdmin() ? `<main id="main">${adminView()}</main>${taskDrawer()}${modal()}` :
     (window.parent === window ? '<nav class="standalone-home"><a href="/ax-manager">← AX팀 프로젝트 관리장</a></nav>' : '') +
     `<main id="main"><div class="page-heading"><div><div class="eyebrow">AX팀 업무 기록</div><h1>${state.theme === 'layout-2' ? '프로젝트 현황' : '팀의 일, 한눈에.'}</h1>${newLayout() ? '' : '<p>누가 어떤 일을 했는지, 프로젝트에서 작업 내역까지.</p>'}</div><div class="heading-right">${workActions()}${activityPeople()}<span class="page-date">${icon('calendar', 14)} ${fullDate(AX_DATA.demoAsOf)} 기준</span></div></div>${newLayout() ? layoutHome() : weekly() + weeklyReportSection() + '<section class="projects-section">' + projectArea() + '</section>'}<footer class="page-footer"><span>AX 프로젝트 관리장</span><small>${esc(AX_DATA.demoNotice)}</small></footer></main>` +
     themePicker() +
@@ -2367,6 +2373,22 @@ function action(el) {
     history.pushState(null, '', '#home');
     render();
     window.scrollTo({ top: 0, behavior: 'instant' });
+    return;
+  }
+  if ((a === 'admin-project' || a === 'admin-board') && state.admin && isAdmin() && !saving) {
+    const projectId = a === 'admin-project' ? id : '';
+    if (projectId && !anyProject().some(p => p.id === projectId)) return;
+    if (shellOwnsNavigation()) {
+      parent.postMessage({ type: 'ax-manager:admin-project', projectId }, location.origin);
+    } else if (projectId) {
+      history.pushState({ adminProject: id }, '', '#admin-project/' + encodeURIComponent(id));
+      renderAdminRoute(id);
+    } else if (history.state?.adminProject) {
+      history.back();
+    } else {
+      history.replaceState(null, '', location.pathname + location.search);
+      renderAdminRoute('');
+    }
     return;
   }
   if (a === 'admin' || a === 'admin-close') {
@@ -2681,6 +2703,40 @@ function saveStatusField(e) {
       : { status: '진행 중' };
   void sendCorrection('task', 'update', e.dataset.task, fields);
 }
+function renderAdminRoute(projectId) {
+  const previous = adminDetailFocus;
+  adminDetailFocus = projectId;
+  state.project = projectId;
+  state.projectStatus = 'all';
+  state.owner = '전체';
+  state.topic = '전체';
+  state.tab = 'topic';
+  state.modal = null;
+  state.reviews = false;
+  state.themeOpen = false;
+  state.drawerTask = '';
+  correctionEditor = null;
+  returnFocus = null;
+  const focus = previous && !projectId
+    ? `[data-action="admin-project"][data-id="${CSS.escape(previous)}"]`
+    : '#admin-heading';
+  render(adminRouteReady ? focus : '');
+  if (projectId) window.scrollTo(0, 0);
+}
+function applyShellAdminRoute(projectId) {
+  if (!state.admin || !isAdmin()) return;
+  const validId = anyProject().some(p => p.id === projectId) ? projectId : '';
+  const hash = validId ? '#admin-project/' + encodeURIComponent(validId) : '';
+  if (location.hash === hash && adminDetailFocus === validId) return;
+  history.replaceState(null, '', location.pathname + location.search + hash);
+  renderAdminRoute(validId);
+}
+window.addEventListener('message', event => {
+  if (!shellOwnsNavigation() || event.source !== parent || event.origin !== location.origin ||
+      event.data?.type !== 'ax-manager:admin-route' || typeof event.data.projectId !== 'string') return;
+  if (adminRouteReady) applyShellAdminRoute(event.data.projectId);
+  else pendingAdminRoute = event.data.projectId;
+});
 function init() {
   bindAdminDrag();
   try {
@@ -2690,12 +2746,22 @@ function init() {
     if (t && t !== state.theme) localStorage.setItem('ax-manager-view', state.theme);
   } catch {}
   const fromHash = () => {
+    if (state.admin && isAdmin()) {
+      const detail = anyProject().find(p => '#admin-project/' + encodeURIComponent(p.id) === location.hash);
+      renderAdminRoute(detail?.id || '');
+      return;
+    }
     state.project = projects.some((p) => `#project/${esc(p.id)}` === location.hash)
       ? location.hash.split('/')[1]
       : '';
     render();
   };
   fromHash();
+  adminRouteReady = true;
+  if (pendingAdminRoute !== null) {
+    applyShellAdminRoute(pendingAdminRoute);
+    pendingAdminRoute = null;
+  }
   window.addEventListener('popstate', fromHash);
   document.addEventListener('pointerdown', () =>
     document.body.removeAttribute('data-keyboard-navigation'),

@@ -187,8 +187,44 @@ async function main() {
       }
     }
     await editInPlace(browser, output);
+    await connectedBoard(browser);
   } finally {
     await browser.close();
+  }
+}
+
+async function connectedBoard(browser) {
+  const server = createPreview("local", { editable: true, connected: true });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const page = await browser.newPage();
+  const origin = "http://127.0.0.1:" + server.address().port;
+  try {
+    await page.goto(origin + "/ax-manager/index.html?workspaceId=preview&view=admin");
+    check(page.url() === origin + "/ax-manager?view=admin", "기존 링크가 관리자 메뉴로 연결되지 않았습니다");
+    const frame = page.frameLocator('iframe[title*="관리자"]');
+    const card = frame.locator('.admin-project-title[data-id="P-manager"]');
+    await card.click();
+    await page.waitForURL("**/ax-manager?view=admin&project=P-manager");
+    const back = frame.locator('[data-action="admin-board"]');
+    await back.waitFor();
+    await page.reload();
+    await back.waitFor();
+    await page.goBack();
+    await card.waitFor();
+    await page.goForward();
+    await back.click();
+    await card.waitFor();
+    await page.getByRole("button", { name: "관리장 시트" }).click();
+    await page.getByRole("navigation", { name: "시트 목록" }).getByRole("button", { name: "태스크", exact: true }).click();
+    await page.getByRole("table").first().waitFor();
+    await page.getByRole("button", { name: "업무 계정 연결" }).click();
+    await page.getByRole("heading", { name: "내 업무 계정" }).waitFor();
+    await page.getByRole("button", { name: "업무 현황", exact: true }).click();
+    await page.frameLocator('iframe[title*="업무 화면"]').locator(".weekly-report-section").waitFor();
+    console.log("local 관리자 상세 주소·새로고침·뒤로가기·OS 메뉴 연결 검증 통과");
+  } finally {
+    await page.close();
+    await new Promise(resolve => server.close(resolve));
   }
 }
 
@@ -341,7 +377,7 @@ async function adminPage(page) {
   const card = (kind) => group(kind).locator('[data-project="P-manager"]');
   const move = () => admin.locator('[data-admin-move="P-manager"]');
   check(JSON.stringify(await admin.locator('.admin-group').evaluateAll(nodes => nodes.map(n => n.dataset.kind))) ===
-    JSON.stringify(['hq', 'core', 'ops']), '프로젝트 구분과 순서');
+    JSON.stringify(['core', 'hq', 'ops']), '프로젝트 구분과 순서');
   check(await admin.locator('[data-admin-merge], [data-admin-person-merge], #admin-add').count() === 0,
     '이동 보드에 합치기 또는 생성 입력이 있습니다');
   const sourceUrl = new URL(page.url());

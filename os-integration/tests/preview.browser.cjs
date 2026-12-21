@@ -216,8 +216,8 @@ async function connectedBoard(browser) {
     const back = frame.locator('[data-action="admin-board"]');
     await back.waitFor();
     await frame.getByText("주간 보고 자료를 원장에서 만든다", { exact: true }).first().waitFor();
-    const scope = frame.getByRole("heading", { name: /^업무 범위/ }).locator("..");
-    check(await scope.getByRole("button").count() === 3, "업무 범위의 행 수와 원장의 태스크 수가 다릅니다");
+    const scope = frame.getByRole("heading", { name: "태스크 3개", exact: true }).locator("..");
+    check(await scope.getByRole("button").count() === 3, "표시된 행 수와 원장의 태스크 수가 다릅니다");
     for (const name of ["시트 주간 탭 정리", "주간 보고 화면", "AI 대화 연결 검토"])
       await scope.getByRole("button", { name: new RegExp(name) }).waitFor();
     const latest = frame.locator(".admin-log-row").first();

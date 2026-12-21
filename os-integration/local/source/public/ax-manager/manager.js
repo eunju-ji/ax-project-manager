@@ -1472,7 +1472,7 @@ function adminProjectDetail(p) {
       ${p.outcome && !purpose.includes(p.outcome) ? `<p><strong>결과</strong> ${esc(p.outcome)}</p>` : ''}
       <dl>${[['담당', ownerName(p.owner) || '미정'], ['분류', kind], ['상태', projectState]].filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
     </header><div class="admin-detail-columns">
-    <section class="admin-detail-block"><h2>업무 범위 <small>태스크 ${tasks.length}개</small></h2>
+    <section class="admin-detail-block"><h2>태스크 <small>${tasks.length}개</small></h2>
       ${[...sections].map(([topic, group]) => `${topic === p.name ? '' : `<h3>${esc(topic)}</h3>`}<ul>${group.map(task => `<li><button class="admin-scope-row" ${adminTaskButton(task.id, 'scope')}><strong>${esc(cleanWbs(task.title))}</strong>${planStatus(task)}</button></li>`).join('')}</ul>`).join('') || '<p>등록된 태스크가 없습니다.</p>'}
     </section>
     <section class="admin-detail-block admin-detail-logs"><h2>최근 작업 <small>${logs.length > 5 ? '최근 5건' : logs.length + '건'}</small></h2>

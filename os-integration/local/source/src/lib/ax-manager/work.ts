@@ -49,6 +49,7 @@ const { correct } = require('./upstream/server/core/correction.cjs') as {
     time: string,
     partialWorklog?: boolean,
     role?: string,
+    connectedReview?: boolean,
   ) => { dataset: object; result: { ok: boolean; id: string; version: number | null } };
 };
 type Workspace = {
@@ -86,7 +87,27 @@ async function readWorkspace(
   // Leave the audit trail and collection receipts in PostgreSQL on screen reads.
   // Removing absent keys also works for snapshots from before automatic collection.
   const datasetColumn = mode === 'version' ? sql`'{}'::jsonb` :
-    mode === 'view' ? sql`d.dataset - ARRAY['history','autoEvidence','autoProjectSignals']::text[]` : sql`d.dataset`;
+    mode === 'view' ? sql`(d.dataset - ARRAY['history','autoEvidence','autoProjectSignals']::text[]) ||
+      jsonb_build_object('planHistory', (
+        WITH legacy AS MATERIALIZED (
+          SELECT task->>'task_id' AS id FROM jsonb_array_elements(d.dataset->'tasks') task
+          WHERE (task->>'status' = 'planned' OR task->>'planned_reason' <> '' OR task->>'empty_work_ack' = 'planned')
+            AND coalesce(task->>'planned_reason_at', task->>'planned_judged_at', task->>'plan_confirmed_at',
+                         task->>'empty_work_ack_at') IS NULL
+        )
+        SELECT CASE WHEN EXISTS (SELECT 1 FROM legacy) THEN (
+          SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+            'entity_type', 'tasks', 'entity_id', legacy.id, 'result', 'applied',
+            'run_id', h->'run_id', 'created_run_id', h->'created_run_id', 'applied_at', h->'applied_at',
+            'reason', CASE WHEN h->>'reason' IN ('검토 답변: 계획일 뿐', '착수 전 예정 업무 확인') THEN h->>'reason' END,
+            'after', jsonb_build_object('status', h#>'{after,status}', 'empty_work_ack', h#>'{after,empty_work_ack}')
+          ))), '[]'::jsonb)
+          FROM jsonb_array_elements(d.dataset->'history') h JOIN legacy ON legacy.id = h->>'entity_id'
+          WHERE h->>'entity_type' = 'tasks' AND h->>'result' = 'applied'
+            AND ((h#>>'{after,status}' = 'planned' AND h#>>'{before,status}' IS DISTINCT FROM 'planned')
+              OR (h->>'reason' = '착수 전 예정 업무 확인' AND h#>>'{after,empty_work_ack}' = 'planned'))
+        ) ELSE '[]'::jsonb END
+      ))` : sql`d.dataset`;
   const [row] = await tx.execute<{
     dataset: object;
     isExample: boolean;
@@ -229,8 +250,10 @@ async function requireConnected(tx: UserScopedTx, userId: string, workspaceId: s
 
 export function correctWork(userId: string, workspaceId: string, input: unknown) {
   return withUserScope(userId, async (tx) => {
-    if ((input as { entity?: unknown } | null)?.entity === 'review')
-      await requireConnected(tx, userId, workspaceId);
+    const request = input as { entity?: unknown; op?: unknown } | null;
+    const isReview = request?.entity === 'review' ||
+      (request?.entity === 'task' && request.op === 'assign-missing');
+    if (isReview) await requireConnected(tx, userId, workspaceId);
     const { dataset, role } = await workspaceData(tx, userId, workspaceId, true);
     const now = new Date().toISOString();
     const answer = input as { entity?:string; op?:string; id?:string; version?:number; fields?: Record<string,unknown> } | null;
@@ -243,20 +266,21 @@ export function correctWork(userId: string, workspaceId: string, input: unknown)
         const d=structuredClone(dataset) as {tasks:Record<string,unknown>[];history:Record<string,unknown>[]};
         const task=d.tasks.find(t=>t.task_id===row.subjectId)!;
         const before={...task};
-        Object.assign(task,{empty_work_ack:'planned',version:row.version+1});
+        Object.assign(task,{empty_work_ack:'planned',empty_work_ack_at:now,version:row.version+1});
         d.history.push({change_id:randomUUID(),entity_type:'tasks',entity_id:row.subjectId,before,after:{...task},actor_id:userId,applied_at:now,result:'applied',reason:'착수 전 예정 업무 확인'});
         next=d;
       } else if(fields?.decision==='작업 기록'){
         next=correct(dataset,{entity:'worklog',op:'create',version:0,fields:{task_id:row.subjectId,title:fields.title,
-          ...(fields.performed_at ? {performed_at:fields.performed_at} : {}), ...(fields.owner ? {owner:fields.owner} : {})}},userId,randomUUID(),now,true).dataset;
+          ...(fields.performed_at ? {performed_at:fields.performed_at} : {}), ...(fields.owner ? {owner:fields.owner} : {}), ...('owners' in fields ? {owners:fields.owners} : {})}},userId,randomUUID(),now,true).dataset;
       } else throw Object.assign(new Error('검토 응답을 확인하세요.'),{status:400});
       await tx.execute(sql`UPDATE ax_manager_workspaces SET dataset=${JSON.stringify(next)}::jsonb,updated_at=clock_timestamp() WHERE workspace_id=${workspaceId}`);
       return {ok:true,id:row.id,version:row.version+1};
     }
     const update =
       resolveClassification(dataset, input, userId, now) ??
-      correct(dataset, input, userId, randomUUID(), now, false, role);
-    fillPlansFromWork(update.dataset, now);
+      correct(dataset, input, userId, randomUUID(), now, false, role, isReview);
+    const projectStateChange = answer?.entity === 'project' && answer.op === 'update' && answer.fields?.state !== undefined;
+    if (!projectStateChange) fillPlansFromWork(update.dataset, now);
     await tx.execute(sql`UPDATE ax_manager_workspaces SET dataset = ${JSON.stringify(update.dataset)}::jsonb,
       updated_at = now() WHERE workspace_id = ${workspaceId}::uuid`);
     return update.result;

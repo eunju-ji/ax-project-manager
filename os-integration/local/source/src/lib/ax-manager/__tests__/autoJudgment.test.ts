@@ -42,6 +42,7 @@ const action: TaskDecision = {
     due: '2026-12-09',
     proof: { ref: 0, quote: '마감은 2026-12-09로 합의' },
     weekly: '다음 주에 팀 공지를 게시할 계획',
+    basis: '일정표에서 공지 게시 기한을 합의했습니다.',
   },
   work: [{ title: '공지 초안 검토', summary: '게시 전 내용을 점검함', actor: '민수', proof }],
 };
@@ -156,6 +157,23 @@ describe('team evidence judgment', () => {
     expect(result.tasks[0].assignee_id).toBe(result.worklogs[0].performer_id);
   });
 
+  it('counts each joint performer once when assigning an ownerless task from work', async () => {
+    const taskId = 'joint-task';
+    const raw = {
+      ...snap(),
+      persons: [{ person_id: 'a', display_name: '합성 가' }, { person_id: 'b', display_name: '합성 나' }],
+      tasks: [{ task_id: taskId, project_id: 'existing', title: action.title, assignee_id: 'unknown', status: 'in_progress' }],
+      worklogs: [
+        { worklog_id: 'joint-1', task_id: taskId, performer_id: 'a', performer_ids: ['a', 'a', 'b'] },
+        { worklog_id: 'joint-2', task_id: taskId, performer_id: 'a', performer_ids: ['a', 'b'] },
+        { worklog_id: 'legacy', task_id: taskId, performer_id: 'b' },
+      ],
+    };
+    reply(response([{ ...action, taskId, owner: undefined, plan: undefined }]));
+    const result = await judgeTeam(raw, [evidence]) as { tasks: { assignee_id: string }[] };
+    expect(result.tasks[0].assignee_id).toBe('b');
+  });
+
   it('revalidates a failed page in smaller batches against its original evidence', async () => {
     const records = [1, 2, 3].map((i) => ({ ...evidence, key: 'drive:' + i }));
     reply({ tasks: [], ignored: skip(0, 1) });
@@ -202,6 +220,8 @@ describe('team evidence judgment', () => {
       title: '팀 공지 게시',
       dueDate: '2026-12-09',
       weeklySummary: action.plan!.weekly,
+      plannedReason: '일정표에서 공지 게시 기한을 합의했습니다. · 마감 2026-12-09',
+      plannedReasonSourceId: evidence.key,
       owner: '민수',
     });
     expect(task.subtasks).toHaveLength(1);
@@ -651,7 +671,7 @@ describe('team evidence judgment', () => {
     const result = await judgeTeam(prior, [evidence]);
     expect(makeView(result).projects[0].tasks).toHaveLength(1);
     expect(result).toMatchObject({
-      autoEvidence: [{ outcome: 'linked', rulesVersion: 'ax-team-v11' }],
+      autoEvidence: [{ outcome: 'linked', rulesVersion: 'ax-team-v12' }],
     });
     expect(await judgeTeam(result, [evidence])).toBe(result);
   });
@@ -957,6 +977,7 @@ describe('v6 judgment apply', () => {
   const meeting: Evidence = {
     ...evidence,
     key: 'drive:meeting',
+    date: '2026-12-08T00:00:00Z',
     title: '주간 회의록',
     text: '다음 단계: Heechang Lee - 대표 보고 PPT 작성 (12/7 배정). PRIVATE-BODY-SUFFIX.',
     actor: '회의 작성자',
@@ -976,6 +997,38 @@ describe('v6 judgment apply', () => {
   const input = (call: number) =>
     JSON.parse(JSON.parse(send.mock.calls[call][1].body).messages[1].content);
 
+  it.each([
+    ['2026-11-26', '2026-11-26'],
+    ['2026-12-15', null],
+    ['2026-11-25', null],
+  ])('uses the cited decision day %s independently of the BGC meeting file revision', async (decidedAt, expected) => {
+    const proof = { ref: 0, quote: '11/26 회의에서 BGC 검증을 결정했다. 마감은 12/15.' };
+    reply(response([{ ...planned, proofs: [proof], plan: { decidedAt: decidedAt!, due: '2026-12-15', proof } }]));
+    const data = await judgeTeam(snap(), [{ ...meeting, text: proof.quote, date: '2026-12-21T00:00:00Z' }]) as unknown as Ledger;
+    expect(data.tasks[0].planned_reason_at).toBe(expected);
+  });
+
+  it.each([
+    ['12/15 회의 예정', '2026-12-15'],
+    ['12/15 회의에서 결정할 예정', '2026-12-15'],
+    ['회의일: 2026-12-30 (예정)', '2026-12-30'],
+    ['12/30 회의에서 논의하겠습니다', '2026-12-30'],
+  ])('does not backdate a plan to a future meeting: %s', async (quote, target) => {
+    const proof = { ref: 0, quote };
+    reply(response([{ ...planned, proofs: [proof], plan: { decidedAt: target, due: target, proof } }]));
+    const data = await judgeTeam(snap(), [{ ...meeting, text: quote, date: '2026-12-23T00:00:00Z' }]) as unknown as Ledger;
+    expect(data.tasks[0].planned_reason_at).toBeNull();
+    expect(data.tasks[0].planned_judged_at).toEqual(expect.any(String));
+  });
+
+  it('keeps a private planning message timestamp separate from an undated decision', async () => {
+    const proof = { ref: 0, quote: '보고서 초안을 준비해 주세요. 마감은 12/15.' };
+    reply(response([{ ...planned, proofs: [proof], plan: { due: '2026-12-15', proof } }]));
+    const data = await judgeTeam(snap(), [{ ...mail, text: proof.quote, date: '2026-11-25T15:30:00Z' }]) as unknown as Ledger;
+    expect(data.tasks[0]).toMatchObject({ planned_reason_at: null, planned_reason_source_key: null });
+    expect(JSON.stringify(data.tasks[0])).not.toContain(proof.quote);
+  });
+
   it('assignment becomes planned', async () => {
     reply(response([planned]));
     const data = (await judgeTeam(snap(), [meeting])) as unknown as Ledger;
@@ -985,11 +1038,32 @@ describe('v6 judgment apply', () => {
       status: 'planned',
       assigned_at: '2026-12-07',
       assignment_proof: 'drive:meeting',
+      planned_reason_at: '2026-12-07',
     });
     const owner = data.persons.find((p) => p.display_name === 'Heechang Lee');
     expect(owner).toBeDefined();
     expect(data.tasks[0].assignee_id).toBe(owner!.person_id);
     expect(data.autoEvidence[0]).toMatchObject({ outcome: 'linked' });
+  });
+
+  it('replaces joint assignments while keeping independent creator evidence', async () => {
+    const names = ['합성 가', '합성 나', '합성 다'];
+    const quote = names.join(', ') + '에게 검토 배정';
+    const joint = { ref: 0, quote };
+    reply(response([{ ...planned, owner: names[0], proofs: [joint],
+      plan: { assignees: [...names, '근거외'], proof: joint } }]));
+    const record = { ...meeting, text: quote, creator: { name: names[2], principal: 'test-writer' } };
+    const first = await judgeTeam(snap(), [record]);
+    const data = first as unknown as Ledger;
+    const ids = names.map(name => data.persons.find(p => p.display_name === name)!.person_id);
+    expect(data.tasks[0].explicit_assignee_ids).toEqual(ids);
+    const replacement = { ref: 0, quote: names[0] + '에게 검토 재배정' };
+    reply(response([{ ...planned, owner: names[0], taskId: String(data.tasks[0].task_id), proofs: [replacement],
+      plan: { assignee: names[0], proof: replacement } }]));
+    const changed = await judgeTeam(first, [{ ...meeting, text: replacement.quote, revision: '2' }]) as unknown as Ledger;
+    expect(changed.tasks[0].explicit_assignee_ids).toEqual([ids[0]]);
+    expect(new Set(changed.tasks[0].assigned_person_ids as string[])).toEqual(new Set([ids[0], ids[2]]));
+    expect(changed.worklogs).toHaveLength(0);
   });
 
   it('work flips planned', async () => {
@@ -1065,7 +1139,7 @@ describe('v6 judgment apply', () => {
     });
     const asked = (await judgeTeam(snap(), [evidence])) as unknown as Ledger;
     const receipt = asked.autoEvidence[0];
-    expect(receipt).toMatchObject({ outcome: 'question', rulesVersion: 'ax-team-v11' });
+    expect(receipt).toMatchObject({ outcome: 'question', rulesVersion: 'ax-team-v12' });
     const review = asked.reviews.find((r) => r.review_id === receipt.reviewId);
     expect(review).toMatchObject({
       kind: 'classification',

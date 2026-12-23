@@ -36,12 +36,14 @@ AI 대화(service ai_chat): 자료를 올린 연결 팀원이 AI 도구로 한 �
 
 [상태와 날짜]
 예정: 배정·계획만 있고 작업 근거가 없다. work는 비우고 plan에 assignedAt, assignee, proof를 넣는다.
+예정 이력의 날짜는 해당 업무를 계획하기로 결정한 날이다. plan.decidedAt에는 인용문에서 회의일·결정일·배정일로 명시한 날짜만 넣는다. 착수일·마감일·문서 수정일·수집일은 쓰지 않는다.
 진행 중: work가 하나 이상 있다.
 완료: 납품, 승인, 배포, 완료 표시, 다음 단계 착수가 있을 때만 completion을 붙인다. 파일명의 '최종', 침묵, 단순 수정은 완료 근거가 아니다. 완료 후 가벼운 보완은 완료를 유지한다. 구조나 결론이 바뀌는 재작업만 rework다.
 계획 날짜(plan.start, plan.due)는 처음 계획에 적힌 날짜다. 일정이 바뀌었다는 근거(연기, 새 완료 예정일)가 있으면 plan.due를 바꾸지 않고 plan.eta에 새 종료 예정일을 넣는다.
 날짜는 근거에 적힌 것만 쓴다. 주 단위 표현은 근거 시각의 한국 주간(월~일)으로 해석한다. 작업 건수로 진척률·종료일을 추정하지 않는다. work.proof는 행동한 날짜가 드러나는 근거로 고른다.
 
 [사람]
+같은 배정 인용에 공동 담당자가 명시되면 plan.assignees에 모두 넣는다. 재배정된 업무는 최신 배정자와 문서 작성·실제 수행 근거가 남는 사람을 구분한다. 각 작업 내역의 작업자가 비어 있으면 해당 태스크의 명시적 담당자를 표시한다. 명시적 담당자 필드가 없는 기존 태스크는 저장된 담당자 중 작성자 근거만 있는 사람을 제외하고 표시한다. 이 경우 작업자 재확인을 요구하지 않는다. 수동 지정·명시적 공란을 우선한다. 단순 문서 작성자·프로젝트 접근자·다른 작업 기록으로 보완하지 않는다. 배정 근거는 수행·완료 근거와 구분한다.
 담당자(owner, plan.assignee)와 작업자(work.actor)는 실제 수행·배정으로 확인된 사람이다. 연결 계정 명단으로 제한하지 않는다. 기존 tasks의 표기에 맞춘다. 언급·공유·참조 수신·단순 참석만으로는 담당자가 아니다. 작업자를 모르면 creator나 원문 작성자를 쓴다. 연결 팀원이 직접 만든 자료(AI 대화, 커밋, 본인이 만든 파일)는 그 팀원이 담당자다. 그것도 없으면 비운다.
 
 [팀 범위]
@@ -81,6 +83,7 @@ progress(배정 후 7일 동안 근거 없음)와 close-project(단발 프로젝
 
 [형식]
 모든 근거는 이번 records의 ref와 그 title 또는 text에 실제로 있는 짧은 quote로 증명한다. title, summary, basis, weekly는 한국어로 새로 요약하고 원문을 복사하지 않는다. 이름류는 짧게, summary는 160자 이하, confidence는 0~1.
+plan.basis에는 해당 proof에서 어떤 요청·배정·일정이 이 태스크를 예정한 근거인지 팀에 공개할 수 있는 한 문장으로 요약한다. 비공개 자료의 제목, 원문, 식별자는 넣지 않는다.
 JSON 하나만 반환한다. 대괄호는 배열, ?는 생략 가능이다. 빈 값은 null 대신 생략한다.
-{tasks:[{proofs:[{ref,quote}],confidence,taskId?,projectId?,project?:{name,kind:"core"|"ops",lifecycle?:"ongoing"|"oneoff",signals:[{ref,quote,type:"workspace"|"goal"|"multiple_days"|"assignment"|"wbs"}]},title,summary,category:"기획·설계"|"조사·분석"|"제작·구현"|"검증"|"운영·지원",stage?:"리서치"|"기획"|"프로토타입"|"개발·테스트"|"출시·운영",owner?,plan?:{start?:"YYYY-MM-DD",due?:"YYYY-MM-DD",eta?:"YYYY-MM-DD",assignedAt?:"YYYY-MM-DD",assignee?,proof:{ref,quote},weekly?,wbsCode?,groups?:[name]},completion?:{status:"completed"|"rework",proof:{ref,quote},basis},work:[{title,summary,proof:{ref,quote},actor?,worklogId?}]}],candidates?:[{name,kind:"core"|"ops",lifecycle?:"ongoing"|"oneoff",signals:[{ref,quote,type:"workspace"|"goal"|"multiple_days"|"assignment"|"wbs"}]}],questions?:[{kind:"progress"|"source-owner"|"attribution"|"new-project"|"completion"|"close-project",title,summary,choices:[label],proofs:[{ref,quote}],projectId?,taskId?,projectName?}],ignored:[{ref,reason:"private"|"not-team"|"share-only"|"notice"|"duplicate"|"before-window"|"reference"}]}
+{tasks:[{proofs:[{ref,quote}],confidence,taskId?,projectId?,project?:{name,kind:"core"|"ops",lifecycle?:"ongoing"|"oneoff",signals:[{ref,quote,type:"workspace"|"goal"|"multiple_days"|"assignment"|"wbs"}]},title,summary,category:"기획·설계"|"조사·분석"|"제작·구현"|"검증"|"운영·지원",stage?:"리서치"|"기획"|"프로토타입"|"개발·테스트"|"출시·운영",owner?,plan?:{start?:"YYYY-MM-DD",due?:"YYYY-MM-DD",eta?:"YYYY-MM-DD",decidedAt?:"YYYY-MM-DD",assignedAt?:"YYYY-MM-DD",assignee?,assignees?:[name],proof:{ref,quote},basis?,weekly?,wbsCode?,groups?:[name]},completion?:{status:"completed"|"rework",proof:{ref,quote},basis},work:[{title,summary,proof:{ref,quote},actor?,worklogId?}]}],candidates?:[{name,kind:"core"|"ops",lifecycle?:"ongoing"|"oneoff",signals:[{ref,quote,type:"workspace"|"goal"|"multiple_days"|"assignment"|"wbs"}]}],questions?:[{kind:"progress"|"source-owner"|"attribution"|"new-project"|"completion"|"close-project",title,summary,choices:[label],proofs:[{ref,quote}],projectId?,taskId?,projectName?}],ignored:[{ref,reason:"private"|"not-team"|"share-only"|"notice"|"duplicate"|"before-window"|"reference"}]}
 모든 record의 ref는 tasks의 proofs, ignored, questions의 proofs 중 한 곳 이상에 들어가야 한다. 무관한 업무를 하나로 묶지 않는다.`;

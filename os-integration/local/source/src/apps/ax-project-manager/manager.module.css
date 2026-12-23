@@ -417,12 +417,19 @@
 .homePath a { gap:6px; min-height:34px; color:#68645e; text-decoration:none; }
 .homePath a:hover { text-decoration:underline; text-underline-offset:3px; }
 .homePath .managerHome { display:inline-block; align-content:center; font-size:1.1em; font-weight:700; color:#37352f; }
-.workTools { gap:6px; margin-left:auto; }
+.workTools { gap:4px; margin-left:auto; }
 .toolbar .workTools button { gap:6px; padding:6px 9px; min-height:32px; background:transparent; color:#68645e; border:1px solid transparent; border-radius:6px; }
-.toolbar .workTools button:hover, .toolbar .workTools button[aria-current] { background:#f1efec; border-color:#e2dfda; color:#37352f; }
+.toolbar .workTools button:hover { background:#f1efec; color:#37352f; }
+.toolbar .workTools button[aria-current] { background:#292c35; border-color:#292c35; color:white; }
 @container (max-width: 550px) {
   .app .toolbar { gap:2px 8px; }
-  .workTools button span { display:none; }
+  .workTools { display:grid; grid-template-columns:repeat(4,auto); width:100%; gap:2px; margin:0; }
+  .toolbar .workTools button { justify-content:center; min-height:44px; padding:4px; gap:4px; }
+  .toolbar .workTools button svg { flex-shrink:0; }
   .homePath { gap:4px; }
   .homePath .managerHome { font-size:14px; }
+}
+
+@container (max-width: 390px) {
+  .toolbar .workTools button { flex-direction:column; line-height:1.15; font-size:12px; }
 }

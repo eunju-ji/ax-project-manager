@@ -16,10 +16,12 @@ function correctProject(dataset,input,actor,id,now,role){
  if(!['create','update','merge'].includes(op))fail('invalid_operation');
  if(op==='create'&&input.id!==undefined)fail('invalid_create_id');
  if('task_version'in input)fail('invalid_field');
- if(Object.keys(fields).some(k=>!(op==='merge'?['into']:['name','kind','goal']).includes(k)))fail('invalid_field');
+ const allowed=op==='merge'?['into']:op==='update'?['name','kind','goal','state']:['name','kind','goal'];
+ if(Object.keys(fields).some(k=>!allowed.includes(k)))fail('invalid_field');
  for(const [k,v] of Object.entries(fields)){
   if(typeof v!=='string')fail('invalid_value');
   if(k==='name'&&(!v.trim()||[...v.trim()].length>80)||k==='goal'&&[...v].length>200)fail('length_limit');
+  if(k==='state'&&!['closed','active'].includes(v))fail('invalid_enum');
   if(k==='kind'&&!projectKinds.includes(v))fail('invalid_enum');
  }
  secret(fields);
@@ -52,6 +54,19 @@ function correctProject(dataset,input,actor,id,now,role){
   }
   if('kind'in fields)after.kind=fields.kind;
   if('goal'in fields)after.purpose=fields.goal;
+  if('state'in fields){
+   const closing=fields.state==='closed';
+   if(closing===(before.state==='closed'))fail('invalid_transition',409);
+   after.state=fields.state;
+   if(closing)after.closed_at=now;
+   else after.reopened_at=now;
+   for(const review of next.reviews||[]){
+    if(review.status!=='open'||review.question_kind!=='close-project'||review.subject_type!=='project'||review.subject_id!==input.id)continue;
+    const old=structuredClone(review),answer=closing?'완료':'계속 진행';
+    Object.assign(review,{status:'decided',decision:answer,answer,decided_by:actor,decided_at:now,version:(review.version||1)+1});
+    log('reviews',review.review_id,old,structuredClone(review),'human project state');
+   }
+  }
   after.version=(before.version||1)+1;
   next.projects=next.projects.map(p=>p===before?after:p);
   log('projects',before.project_id,before,after,'human project update');
@@ -124,10 +139,16 @@ function correctPerson(dataset,input,actor,id,now,role){
   const people=Array.isArray(t.assigned_person_ids)?t.assigned_person_ids:[];
   const values={};
   if(t.assignee_id===from)values.assignee_id=to;
+  if(t.auto_creator_ids?.includes(from))values.auto_creator_ids=[...new Set(t.auto_creator_ids.map(swap))];
+  if(t.explicit_assignee_ids?.includes(from))values.explicit_assignee_ids=[...new Set(t.explicit_assignee_ids.map(swap))];
   if(people.includes(from))values.assigned_person_ids=[...new Set(people.map(swap))];
   if(Object.keys(values).length)touch('tasks','task_id',t,values,reason);
  }
- for(const w of next.worklogs||[])if(w.performer_id===from)touch('worklogs','worklog_id',w,{performer_id:to},reason);
+ for(const w of next.worklogs||[]){
+  const people=w.performer_ids;
+  if(w.performer_id===from||Array.isArray(people)&&people.includes(from))
+   touch('worklogs','worklog_id',w,{performer_id:w.performer_id===from?to:w.performer_id,...(Array.isArray(people)?{performer_ids:[...new Set(people.map(id=>id===from?to:id))]}:{})},reason);
+ }
  for(const m of next.workspacePersons||[])m.person_id=swap(m.person_id);
  const aliases=[];
  for(const name of [...aliasesOf(dst),src.display_name,...aliasesOf(src)].map(v=>String(v??'').trim()))
@@ -136,8 +157,20 @@ function correctPerson(dataset,input,actor,id,now,role){
  touch('persons','person_id',src,{merged_into:to},reason);
  return {dataset:next,result:{ok:true,id:from,version:src.version,into:to}};
 }
-function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
+function correct(dataset,input,actor,id,now,partialWorklog=false,role='member',connectedReview=false){
  if(!object(input)||Object.keys(input).some(k=>!['entity','op','id','version','task_version','fields'].includes(k))||!object(input.fields)||!actor||actor==='system')fail('invalid_correction');
+ if(input.entity==='task' && input.op==='assign-missing'){
+  if(!connectedReview || !['member','admin'].includes(role))fail('connected_member_required',403);
+  if(Object.keys(input.fields).length!==1 || !('owner' in input.fields) || 'task_version' in input)fail('invalid_field');
+  const view=require('./view.cjs').makeView(dataset);
+  const task=view.projects.filter(project=>project.state!=='closed')
+    .flatMap(project=>project.tasks).find(task=>task.id===input.id);
+  if(!task || ['completed','cancelled'].includes(task.status) || task.ownerId || task.assignedPersonIds?.length)
+   fail('assignment_review_closed',409);
+  if(input.fields.owner==='unknown' || !view.correctionData.persons.some(person=>person.id===input.fields.owner))
+   fail('owner_missing',404);
+  input={...input,op:'update'};
+ }
  if(input.entity==='project')return correctProject(dataset,input,actor,id,now,role);
  if(input.entity==='person')return correctPerson(dataset,input,actor,id,now,role);
  if(!['task','worklog','review'].includes(input.entity)||!['update','create','remove','decide','reopen'].includes(input.op))fail('invalid_correction');
@@ -145,11 +178,16 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
  if(op==='create'&&input.id!==undefined)fail('invalid_create_id');
  if(entity!=='review'&&'task_version'in input)fail('invalid_field');
  if(entity==='review'?!['decide','reopen'].includes(op):!['update','create','remove'].includes(op))fail('invalid_operation');
- const allowed=entity==='task'?['title','project_id','stage','owner','status','completed_at','start_date','due_date','description','eta','category']:entity==='worklog'?['title','task_id','performed_at','owner']:['decision'];
+ const allowed=entity==='task'?['title','project_id','stage','owner','status','completed_at','start_date','due_date','description','eta','category']:entity==='worklog'?['title','task_id','performed_at','owner','owners']:['decision'];
  if(Object.keys(fields).some(k=>!allowed.includes(k)))fail('invalid_field');
  if(['remove','reopen'].includes(op)&&Object.keys(fields).length)fail('invalid_field');
  for(const [k,v] of Object.entries(fields)){
   if(v===null&&['stage','start_date','due_date','completed_at','description','eta'].includes(k))continue;
+  if(k==='owners'){
+   if(!Array.isArray(v)||'owner' in fields||v.some(id=>typeof id!=='string'))fail('invalid_value');
+   if(v.some(id=>!(dataset.persons||[]).some(p=>p.person_id===id&&!p.merged_into&&id!=='unknown')))fail('owner_missing',404);
+   continue;
+  }
   if(typeof v!=='string')fail('invalid_value');
   if(k==='title'&&(!v.trim()||[...v].length>120)||k==='description'&&[...v].length>200)fail('length_limit');
   if(['start_date','due_date','completed_at','performed_at','eta'].includes(k)&&!date(v))fail('invalid_date');
@@ -167,6 +205,20 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
  let after=op==='create'?{[key]:id,version:1,created_at:now}:structuredClone(before);
  if(op==='create'){next.runs||=[];next.runs.push({run_id:id,state:'complete'});after.run_id=id;}
  const values={...fields};
+ if(entity==='worklog'&&('owner'in values||'owners'in values)){
+  values.performer_ids=[...new Set(values.owners??[values.owner])];
+  values.performer_id=values.performer_ids[0]||'unknown';
+  delete values.owner;delete values.owners;
+ }
+ if(entity==='task'&&'owner'in values){
+  const previous=new Set(before?.explicit_assignee_ids || []);
+  const current=values.owner&&values.owner!=='unknown'?[values.owner]:[];
+  values.explicit_assignee_ids=current;
+  values.assigned_person_ids=[...new Set([
+   ...(before?.assigned_person_ids || []).filter(id=>!previous.has(id)),
+   ...(before?.auto_creator_ids || []),...current,
+  ])];
+ }
  if('owner'in values){values[entity==='task'?'assignee_id':'performer_id']=values.owner;delete values.owner;}
  if(entity==='task'&&'status'in values)values.status=values.status==='완료'?'completed':'in_progress';
  if(entity==='task'&&values.status==='in_progress')values.completed_at=null;
@@ -178,15 +230,16 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
   if(op==='create'&&(!fields.title||!fields.project_id||!fields.owner))fail('required_field');
   if(after.start_date&&after.due_date&&after.start_date>after.due_date)fail('invalid_range');
   if(after.status==='completed'&&!date(after.completed_at))fail('completion_date_required');
-  after.status||='in_progress';after.category||='제작·구현';after.plan_source||='activity';
+  after.status||='in_progress';after.plan_source||='activity';
+  if(op==='create')after.category||='제작·구현';
   if(after.status!=='completed')after.completed_at=null;
  }
  if(entity==='worklog'&&op!=='remove'){
-  if(op==='create'&&(!fields.title||!fields.task_id||(!partialWorklog&&(!fields.performed_at||!fields.owner))))fail('required_field');
+  if(op==='create'&&(!fields.title||!fields.task_id||(!partialWorklog&&(!fields.performed_at||!values.performer_ids?.length))))fail('required_field');
   if(op==='create'&&partialWorklog&&!fields.performed_at)after.performed_at_precision='unknown';
-  if(op==='create'&&partialWorklog&&!fields.owner)after.performer_id='unknown';
+  if(op==='create'&&partialWorklog&&!values.performer_ids?.length)after.performer_id='unknown';
   if('performed_at'in fields)after.performed_at_precision='date';
-  after.summary=after.title;
+  if(op==='create'||('title'in fields&&fields.title!==before.title))after.summary=after.title;
  }
  if(entity==='review'){
   if(before.kind&&before.kind!=='completion'||before.subject_type!=='task')fail('invalid_review');

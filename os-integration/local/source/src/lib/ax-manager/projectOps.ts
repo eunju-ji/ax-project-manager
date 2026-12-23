@@ -115,12 +115,25 @@ export function mergePersons(
     const people = Array.isArray(t.assigned_person_ids) ? t.assigned_person_ids : [];
     apply(ctx, 'tasks', t, {
       assignee_id: swap(t.assignee_id),
+      ...(Array.isArray(t.auto_creator_ids) && t.auto_creator_ids.some(id => merged.has(id))
+        ? { auto_creator_ids: [...new Set(t.auto_creator_ids.map(swap))] }
+        : {}),
+      ...(Array.isArray(t.explicit_assignee_ids) && t.explicit_assignee_ids.some(id => merged.has(id))
+        ? { explicit_assignee_ids: [...new Set(t.explicit_assignee_ids.map(swap))] }
+        : {}),
       ...(people.some((id) => merged.has(id))
         ? { assigned_person_ids: [...new Set(people.map(swap))] }
         : {}),
     });
   }
-  for (const w of next.worklogs) apply(ctx, 'worklogs', w, { performer_id: swap(w.performer_id) });
+  for (const w of next.worklogs) {
+    const people = w.performer_ids;
+    apply({ ...ctx, force: Array.isArray(people) && people.some(id => merged.has(id)) }, 'worklogs', w, {
+      performer_id: swap(w.performer_id),
+      ...(Array.isArray(people) && people.some(id => merged.has(id))
+        ? { performer_ids: [...new Set(people.map(swap))] } : {}),
+    });
+  }
   for (const m of next.workspacePersons ?? []) m.person_id = String(swap(m.person_id));
   return next;
 }

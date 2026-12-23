@@ -35,6 +35,7 @@
         ? v
         : koreaDate.format(new Date(v));
   // Execution facts are computed from worklogs, never stored (ADR 2026-12-14 §2–3).
+  const performerIds = (w) => [...new Set((Array.isArray(w.performer_ids) ? w.performer_ids : [w.performer_id]).filter(id => id && id !== 'unknown'))];
   const execution = (t, taskLogs) => {
     const dated = taskLogs.filter((w) => w.performed_at_precision !== 'unknown' && kstDay(w.performed_at));
     const days = dated.map((w) => kstDay(w.performed_at)).sort();
@@ -42,7 +43,7 @@
     return {
       actualStart: days[0] || null,
       actualEnd: completed || days.at(-1) || null,
-      workDays: new Set(dated.map((w) => (w.performer_id || '') + '|' + kstDay(w.performed_at))).size,
+      workDays: new Set(dated.flatMap(w => (performerIds(w).length ? performerIds(w) : ['']).map(id => id + '|' + kstDay(w.performed_at)))).size,
       expectedEnd: kstDay(t.completed_at) || kstDay(t.eta) || kstDay(t.due_date) || null,
     };
   };
@@ -105,7 +106,101 @@
       return groups;
     };
     const logsByTask = groupBy(logs, (log) => log.task_id);
+    const manualAssignees = new Map();
+    for (const change of data.history || []) {
+      if (change.entity_type === 'tasks' && change.result === 'applied' &&
+          /^human correction (create|update)$/.test(change.reason) &&
+          change.before?.assignee_id !== change.after?.assignee_id) {
+        manualAssignees.set(change.entity_id, change.after?.assignee_id);
+      }
+    }
+    for (const [taskId, taskLogs] of logsByTask) {
+      const task = taskMap.get(taskId);
+      if (!task) continue;
+      let assignedIds = task.explicit_assignee_ids;
+      if (assignedIds == null) {
+        const primary = task.assignee_id;
+        const role = task.auto_assignee_credit?.role;
+        const creators = new Set(task.auto_creator_ids || []);
+        if (role === 'author' || role === 'creator') creators.add(primary);
+        if (role === 'assignee' || manualAssignees.get(taskId) === primary) creators.delete(primary);
+        assignedIds = [primary, ...(task.assigned_person_ids || [])].filter(id => !creators.has(id));
+      }
+      const ids = Array.isArray(assignedIds) ? [...new Set(assignedIds.filter(id => owner(id)))] : [];
+      if (!ids.length) continue;
+      // A saved selection, including an empty one, takes precedence for that record alone.
+      logsByTask.set(taskId, taskLogs.map(log => Array.isArray(log.performer_ids) || performerIds(log).length
+        ? log : { ...log, assignmentIds: ids }));
+    }
     const linksByProject = groupBy(links, (link) => taskMap.get(link.taskId).project_id);
+    // A confirmed direct task link identifies reference material. Only an explicit
+    // planned_reason_source_key identifies a particular source as the plan basis.
+    const planLinks = groupBy(links.filter(link => {
+      const source = sources.get(link.sourceKey);
+      const service = String(source.service || '').toLowerCase();
+      const key = link.sourceKey;
+      const document = ['file', 'document', 'sheet', 'spreadsheet', 'slides', 'presentation'].includes(source.kind) &&
+        (['drive', 'google drive', 'sheets', 'google sheets', 'docs', 'slides', 'sharepoint'].includes(service) ||
+         (!service && /^(?:drive|sheets|sharepoint):/.test(key)));
+      const github = ['issue', 'pull_request', 'commit', 'file'].includes(source.kind) &&
+        (service === 'github' || (!service && key.startsWith('github:')));
+      return link.target_type === 'task' && source.availability === 'available' &&
+        typeof source.title === 'string' && source.title.trim() &&
+        !/^(?:Google Drive|GitHub|SharePoint|자료|문서|참고|계획)$/i.test(source.title.trim()) &&
+        !/^(gmail|mail|chat|ai)(?:[-:]|$)/i.test(key) && (document || github);
+    }), link => link.taskId);
+    const planHistory = data.planHistory || data.history || [];
+    const planOnlyReviews = new Map(planHistory.filter(change =>
+      visible(change) && change.entity_type === 'tasks' && change.result === 'applied' &&
+      change.reason === '검토 답변: 계획일 뿐' && change.after?.status === 'planned'
+    ).map(change => [change.entity_id, change.applied_at]));
+    const emptyWorkConfirmations = new Map(planHistory.filter(change =>
+      visible(change) && change.entity_type === 'tasks' && change.result === 'applied' &&
+      change.reason === '착수 전 예정 업무 확인' && change.after?.empty_work_ack === 'planned' &&
+      kstDay(change.applied_at)
+    ).sort((a, b) => Date.parse(a.applied_at) - Date.parse(b.applied_at))
+      .map(change => [change.entity_id, change.applied_at]));
+    const planJudgments = new Map();
+    for (const change of planHistory) {
+      if (!visible(change) || change.entity_type !== 'tasks' || change.result !== 'applied' ||
+          !kstDay(change.applied_at) || change.after?.status !== 'planned' || change.before?.status === 'planned') continue;
+      const previous = planJudgments.get(change.entity_id);
+      if (!previous || Date.parse(change.applied_at) > Date.parse(previous))
+        planJudgments.set(change.entity_id, change.applied_at);
+    }
+    function plannedEvidence(task) {
+      const ids = [...new Set((planLinks.get(task.task_id) || []).map(link => link.sourceKey))];
+      const basisSource = ids.includes(task.planned_reason_source_key) ? task.planned_reason_source_key : '';
+      const reason = (!task.planned_reason_source_key || basisSource) &&
+        typeof task.planned_reason === 'string' && task.planned_reason.trim().slice(0, 160);
+      // Older judgments retained the source key per field rather than a shared reason.
+      // Resolve only exact references tied to this task. An ETA verifies the ETA alone.
+      const previous = !task.planned_reason_source_key && [
+        { key: task.plan_ref, text: task.wbs_code && '계획 문서에 WBS ' + task.wbs_code + ' 항목으로 등록됐습니다.' },
+        { key: task.assignment_proof, at: task.assigned_at, text: kstDay(task.assigned_at) && kstDay(task.assigned_at) + ' 업무 배정이 확인됐습니다.' },
+        { key: task.eta_basis, text: kstDay(task.eta) && '자료에서 종료 예정일 ' + kstDay(task.eta) + '을 확인했습니다.' },
+      ].find(item => item.text && ids.includes(item.key));
+      const confirmed = kstDay(task.plan_confirmed_at);
+      const legacy = confirmed ? confirmed + ' 검토에서 계속 예정으로 확인했습니다.'
+        : task.empty_work_ack === 'planned' ? '검토에서 착수 전 예정 업무로 확인했습니다.'
+        : planOnlyReviews.has(task.task_id) ? '검토에서 연결된 기록을 착수 전 계획으로 확인했습니다.' : '';
+      const explanation = reason || previous?.text || legacy;
+      const decisionAt = reason && kstDay(task.planned_reason_at) && task.planned_reason_at;
+      const judgedAt = task.planned_reason_source_key && !basisSource ? null
+        : (kstDay(task.planned_judged_at) && task.planned_judged_at) ||
+          (confirmed && task.plan_confirmed_at) ||
+          (task.empty_work_ack === 'planned' && (kstDay(task.empty_work_ack_at)
+            ? task.empty_work_ack_at : emptyWorkConfirmations.get(task.task_id))) ||
+          planOnlyReviews.get(task.task_id) || planJudgments.get(task.task_id);
+      const evidenceAt = decisionAt || judgedAt;
+      const sourceId = reason ? basisSource : previous?.key;
+      return {
+        ...(kstDay(evidenceAt) ? { planEvidenceAt: evidenceAt, planEvidenceDateKind: decisionAt ? 'decision' : 'judgment' } : {}),
+        ...(explanation ? { plannedReason: explanation } : {}),
+        ...(sourceId ? { plannedReasonSourceId: sourceId } : {}),
+        ...(ids.length ? { planReferenceIds: ids } : {}),
+      };
+    }
     const bestWorklogLink = new Map();
     for (const link of links) {
       if (link.target_type !== 'worklog') continue;
@@ -201,6 +296,7 @@
             planSource: t.plan_source || 'activity',
             dueDate: t.due_date || undefined,
             status: taskStatus(t),
+            ...plannedEvidence(t),
             ...(t.assigned_at ? { assignedAt: t.assigned_at } : {}),
             ...(t.plan_confirmed_at ? { planConfirmedAt: t.plan_confirmed_at } : {}),
             completedAt: t.completed_at || undefined,
@@ -210,6 +306,7 @@
             ...execution(t, logsByTask.get(t.task_id) || []),
             title: t.title,
             description: t.description || undefined,
+            category: t.category,
             topic: t.category,
             summary: t.summary || '',
             detail: t.completion_criteria || '',
@@ -217,7 +314,7 @@
             weeklySummary: t.weekly_summary || '',
             owner: owner(t.assignee_id),
             ownerId: owner(t.assignee_id) ? t.assignee_id : '',
-            assignedPersonIds: (t.assigned_person_ids || []).filter(id => owner(id)),
+            assignedPersonIds: [...new Set([...(t.assigned_person_ids || []), ...(t.explicit_assignee_ids || [])])].filter(id => owner(id)),
             createdAt: t.created_at || '',
             subtasks: (logsByTask.get(t.task_id) || [])
               .map((w) => {
@@ -233,6 +330,9 @@
                   id: w.worklog_id,
                   title: w.title || w.summary,
                   summary: w.summary,
+                  ...(w.assignmentIds ? { ownerBasis: 'task-assignment', assignmentIds: w.assignmentIds, assignmentNames: w.assignmentIds.map(owner) } : {}),
+                  owners: performerIds(w).map(owner).filter(Boolean),
+                  ownerIds: performerIds(w).filter(id => owner(id)),
                   owner: owner(w.performer_id),
                   ownerId: owner(w.performer_id) ? w.performer_id : '',
                   performedAt,
@@ -285,7 +385,7 @@
       demoNotice: data.demoNotice || '',
     };
   }
-  const api = { adapt };
+  const api = { adapt, performerIds };
   if (typeof module !== 'undefined') module.exports = api;
   else root.AXAdapter = api;
 })(globalThis);

@@ -342,8 +342,15 @@ function planOnly(ctx: AnswerCtx, reviews: Row[], group: string, keys: Set<strin
       affected.has(t.task_id) &&
       t.status !== 'cancelled' &&
       !ctx.data.worklogs.some((w) => w.task_id === t.task_id)
-    )
-      ctx.update('tasks', t, { status: 'planned' }, '검토 답변: 계획일 뿐');
+    ) {
+      const fields: Row = { status: 'planned' };
+      if (!t.planned_reason) {
+        fields.planned_reason = '검토에서 연결된 기록을 착수 전 계획으로 확인했습니다.';
+        fields.planned_reason_source_key = null;
+        fields.planned_judged_at = ctx.now;
+      }
+      ctx.update('tasks', t, fields, '검토 답변: 계획일 뿐');
+    }
 }
 
 // Hides only rows whose every evidence link is from the group. A worklog with outside or

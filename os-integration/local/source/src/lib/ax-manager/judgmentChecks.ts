@@ -99,6 +99,23 @@ export function allowsDate(date: string, proof: Proof, record: Item) {
   return date === shift(monday) || date === shift(monday + 6);
 }
 
+// Only accept an explicit calendar date immediately associated with the decision or meeting.
+export function planDecisionDay(date: string | undefined, proof: Proof, record: Item) {
+  const sourceDay = day(record.date);
+  if (!date || !sourceDay || date > sourceDay) return undefined;
+  const dateToken = /(?:(\d{4})\s*[.년/-]\s*)?(?<!\d)(\d{1,2})\s*[.월/-]\s*(\d{1,2})(?!\d)일?/g;
+  for (const match of proof.quote.matchAll(dateToken)) {
+    const before = proof.quote.slice(0, match.index);
+    const after = proof.quote.slice(match.index! + match[0].length);
+    const clause = after.split(/[.!?;\n]/, 1)[0];
+    if (/(?:회의|배정|결정).{0,15}(?:할\s*예정|하기로\s*예정|할\s*계획|예정|예고|will\b|scheduled)/i.test(clause)) continue;
+    if (!/(?:회의일(?:시|자)?|결정일(?:자)?|배정일(?:자)?|meeting date|decision date|assignment date)\s*[:：=]?\s*$/i.test(before) &&
+        !/^\s*(?:에\s*)?(?:회의(?:에서|록)|결정(?:했다|됨|[)\s.,]|$)|배정(?:했다|됨|[)\s.,]|$)|meeting minutes\b)/i.test(after)) continue;
+    if (allowsDate(date, { ...proof, quote: match[0] }, record)) return date;
+  }
+  return undefined;
+}
+
 export function canonicalRecord(record: Item): Item {
   // Restrict both the content sent to the model and the content accepted as proof to this window.
   return {

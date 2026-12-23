@@ -4,26 +4,44 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { safePath } = require("./ontology-handoff.cjs");
 
-const fixturePath = path.join(__dirname, "fixtures", "manager-weekly-sample.json");
-const { randomUUID } = require("node:crypto");
-const { makeView } = require(
-  "../os-integration/local/source/src/lib/ax-manager/upstream/server/core/view.cjs",
+const fixturePath = path.join(
+  __dirname,
+  "fixtures",
+  "manager-weekly-sample.json",
 );
-const { correct } = require(
-  "../os-integration/local/source/src/lib/ax-manager/upstream/server/core/correction.cjs",
-);
+const {
+  loadPreviewShell,
+  previewHtml,
+  linkGuard,
+} = require("./preview-shell.cjs");
+const { createHash, randomUUID } = require("node:crypto");
+const {
+  makeView,
+} = require("../os-integration/local/source/src/lib/ax-manager/upstream/server/core/view.cjs");
+const {
+  correct,
+} = require("../os-integration/local/source/src/lib/ax-manager/upstream/server/core/correction.cjs");
 
 // Synthetic ledger -> the same makeView the OS API uses (ADR 2026-12-14).
 // --ledger <file> shows a judged ledger (for example a local measurement) instead of the fixture.
-const readFixture = (file = fixturePath) => JSON.parse(fs.readFileSync(file, "utf8"));
+const readFixture = (file = fixturePath) =>
+  JSON.parse(fs.readFileSync(file, "utf8"));
 // --edit views as a workspace admin by default (project management); --role member tests a member.
-function sampleView(ledger = readFixture(), editable = false, role = "admin") {
+function sampleView(
+  ledger = readFixture(),
+  editable = false,
+  role = "admin",
+  synthetic = true,
+) {
   // Like the OS API: classification questions are listed separately, never echoed in reviews.
   const view = makeView({
     ...ledger,
     reviews: (ledger.reviews || []).filter((r) => r.kind !== "classification"),
   });
   const questions = ledger.previewReviews || {};
+  const settledClosures = new Set((ledger.reviews || [])
+    .filter(r => r.question_kind === "close-project" && r.status === "decided")
+    .map(r => r.review_id));
   return {
     ...view,
     role: editable ? role : "viewer",
@@ -31,21 +49,30 @@ function sampleView(ledger = readFixture(), editable = false, role = "admin") {
     viewerConnected: editable,
     correctionReady: editable,
     version: "synthetic-preview",
-    demoAsOf: ledger.demoAsOf || "2026-12-14",
+    demoAsOf: ledger.demoAsOf || view.demoAsOf,
     demoNotice: ledger.demoNotice || "합성 데이터",
-    connectedPersonIds: ledger.workspacePersons?.length
+    connectedPersonIds: Array.isArray(ledger.workspacePersons)
       ? ledger.workspacePersons.map((m) => m.person_id)
-      : ledger.persons.filter((p) => !p.merged_into).map((p) => p.person_id),
-    classificationReviews: questions.classificationReviews || [],
+      : view.correctionData.persons
+          .filter((person) => synthetic || person.connected)
+          .map((person) => person.id),
+    classificationReviews: (questions.classificationReviews || [])
+      .filter(r => !settledClosures.has(r.id)),
     worklogReviewIds: questions.worklogReviewIds || {},
   };
 }
 
-// --edit keeps a copy of the synthetic ledger in memory and applies the same correction.cjs
-// the OS API uses. Nothing is written to disk; a restart returns to the fixture.
-function createPreview(variant, { editable = false, ledgerPath, role = "admin" } = {}) {
-  if (!["admin", "member"].includes(role)) throw new Error("--role은 admin 또는 member입니다");
+// Edits use the OS correction rules. Only an explicit --ledger file persists them.
+function createPreview(
+  variant,
+  { editable = false, ledgerPath, role = "admin", connected = false, openPlanSources = false } = {},
+) {
+  if (!["admin", "member"].includes(role))
+    throw new Error("--role은 admin 또는 member입니다");
   let ledger = readFixture(ledgerPath);
+  if (ledgerPath && connected) {
+    ledger.demoNotice ||= "로컬 원장";
+  }
   if (!["local", "production"].includes(variant))
     throw new Error("local 또는 production을 선택하세요");
   const root = path.resolve(
@@ -57,6 +84,17 @@ function createPreview(variant, { editable = false, ledgerPath, role = "admin" }
   );
   if (!fs.existsSync(path.join(root, "index.html")))
     throw new Error("선택한 화면 보존본이 없습니다");
+  const shell = connected ? loadPreviewShell() : null;
+  function json(request, response, data) {
+    const body = JSON.stringify(data);
+    const etag =
+      '"' + createHash("sha256").update(body).digest("base64url") + '"';
+    response.setHeader("ETag", etag);
+    if (request.headers["if-none-match"] === etag)
+      return response.writeHead(304).end();
+    response.setHeader("Content-Type", "application/json; charset=utf-8");
+    response.end(body);
+  }
   function applyCorrection(request, response) {
     let body = "";
     request.on("data", (chunk) => {
@@ -69,19 +107,34 @@ function createPreview(variant, { editable = false, ledgerPath, role = "admin" }
         const out = correct(
           ledger,
           JSON.parse(body),
-          ledger.workspacePersons?.[0]?.person_id || ledger.persons[0].person_id,
+          ledger.workspacePersons?.[0]?.person_id ||
+            ledger.persons[0].person_id,
           randomUUID(),
           new Date().toISOString(),
           false,
           role,
+          editable,
         );
-        ledger = out.dataset;
         // --ledger file acts as the database: an edit survives a restart.
-        if (ledgerPath) fs.writeFileSync(ledgerPath, JSON.stringify(ledger));
+        if (ledgerPath) {
+          const tmp = ledgerPath + "." + randomUUID() + ".tmp";
+          try {
+            fs.writeFileSync(tmp, JSON.stringify(out.dataset), {
+              flag: "wx",
+              mode: 0o600,
+            });
+            fs.renameSync(tmp, ledgerPath);
+          } finally {
+            fs.rmSync(tmp, { force: true });
+          }
+        }
+        ledger = out.dataset;
         response.end(JSON.stringify(out.result));
       } catch (error) {
         response.statusCode = error.status || 400;
-        response.end(JSON.stringify({ error: error.code || "invalid_correction" }));
+        response.end(
+          JSON.stringify({ error: error.code || "invalid_correction" }),
+        );
       }
     });
   }
@@ -89,6 +142,119 @@ function createPreview(variant, { editable = false, ledgerPath, role = "admin" }
     const url = new URL(request.url, "http://127.0.0.1");
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("X-Content-Type-Options", "nosniff");
+    if (shell) {
+      const host = request.headers.host || "";
+      if (!/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(host))
+        return response.writeHead(403).end();
+      response.setHeader("Referrer-Policy", "no-referrer");
+      response.setHeader(
+        "Content-Security-Policy",
+        "default-src 'self'; frame-ancestors 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; object-src 'none'; base-uri 'none'",
+      );
+      if (
+        request.method !== "GET" &&
+        request.headers.origin !== "http://" + host
+      )
+        return response.writeHead(403).end();
+      const workspaceId = url.searchParams.get("workspaceId");
+      if (
+        url.pathname === "/api/ax-manager/work" &&
+        workspaceId !== null &&
+        workspaceId !== "preview"
+      )
+        return response.writeHead(404).end();
+      if (request.method === "GET") {
+        if (url.pathname === "/preview-desktop")
+          return response.writeHead(302, { Location: "http://127.0.0.1:3000/" }).end();
+        const destination = request.headers["sec-fetch-dest"];
+        const embedded =
+          destination === "iframe" ||
+          (!destination && url.searchParams.has("ui"));
+        if (
+          url.pathname === "/" ||
+          (url.pathname === "/ax-manager/index.html" && !embedded)
+        ) {
+          const view = url.searchParams.get("view");
+          const target = new URL("/ax-manager", url);
+          if (["accounts", "admin", "sheet"].includes(view))
+            target.searchParams.set("view", view);
+          const project = url.searchParams.get("project");
+          if (
+            view === "admin" &&
+            project &&
+            ledger.projects.some((p) => p.project_id === project)
+          )
+            target.searchParams.set("project", project);
+          return response
+            .writeHead(302, { Location: target.pathname + target.search })
+            .end();
+        }
+        if (url.pathname === "/ax-manager")
+          return response
+            .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
+            .end(
+              previewHtml(
+                ledger.demoNotice || "합성 데이터",
+                editable,
+                Boolean(ledgerPath),
+              ),
+            );
+        if (url.pathname === "/preview-links.js")
+          return response
+            .writeHead(200, {
+              "Content-Type": "text/javascript; charset=utf-8",
+            })
+            .end(linkGuard(variant === "local" && Boolean(ledgerPath) && openPlanSources));
+        if (shell.assets.has(url.pathname))
+          return response
+            .writeHead(200, {
+              "Content-Type": url.pathname.endsWith(".css")
+                ? "text/css"
+                : "text/javascript",
+            })
+            .end(shell.assets.get(url.pathname));
+        if (url.pathname === "/api/ax-manager/work" && !workspaceId)
+          return json(request, response, {
+            workspaces: [
+              {
+                id: "preview",
+                name: "AX팀",
+                role: editable ? role : "viewer",
+                hasTeamAccount: true,
+                isExample: false,
+              },
+            ],
+          });
+        if (
+          url.pathname === "/api/ax-manager/work" &&
+          url.searchParams.get("view") === "sheet"
+        ) {
+          const through = url.searchParams.get("through");
+          if (through !== null && !/^[1-9]\d{0,8}$/.test(through))
+            return response.writeHead(400).end();
+          try {
+            return json(
+              request,
+              response,
+              shell.sheet(ledger, through ? Number(through) : undefined),
+            );
+          } catch {
+            return response.writeHead(500).end();
+          }
+        }
+        if (
+          ["/api/ax-manager/accounts", "/api/ax-manager/github"].includes(
+            url.pathname,
+          )
+        )
+          return json(request, response, {
+            configured: false,
+            gwsConfigured: false,
+            osEmail: "",
+            accounts: [],
+          });
+      }
+    }
     if (
       editable &&
       request.method === "POST" &&
@@ -104,7 +270,11 @@ function createPreview(variant, { editable = false, ledgerPath, role = "admin" }
         .end();
     if (url.pathname === "/api/ax-manager/work") {
       response.setHeader("Content-Type", "application/json; charset=utf-8");
-      return response.end(JSON.stringify(sampleView(ledger, editable, role)));
+      return json(
+        request,
+        response,
+        sampleView(ledger, editable, role, !ledgerPath),
+      );
     }
     if (url.pathname === "/api/ax-manager/demos") {
       response.setHeader("Content-Type", "application/json");
@@ -129,6 +299,15 @@ function createPreview(variant, { editable = false, ledgerPath, role = "admin" }
         "Content-Type",
         mime + (mime.startsWith("text/") ? "; charset=utf-8" : ""),
       );
+      if (shell && url.pathname === "/ax-manager/index.html")
+        return response.end(
+          fs
+            .readFileSync(file, "utf8")
+            .replace(
+              "</head>",
+              '<script src="/preview-links.js"></script></head>',
+            ),
+        );
       response.end(fs.readFileSync(file));
     } catch {
       response.writeHead(404).end();
@@ -145,7 +324,13 @@ if (require.main === module) {
   const roleAt = process.argv.indexOf("--role");
   const role = roleAt > 0 ? process.argv[roleAt + 1] : "admin";
   const port = Number(process.env.PORT || (variant === "local" ? 8771 : 8772));
-  const server = createPreview(variant, { editable, ledgerPath, role });
+  const server = createPreview(variant, {
+    editable,
+    ledgerPath,
+    role,
+    connected: variant === "local",
+    openPlanSources: process.argv.includes("--open-plan-sources"),
+  });
   server.on("error", (error) => {
     console.error(error.message);
     process.exitCode = 1;

@@ -6,6 +6,7 @@ import { requestJudgment, type Proof, type TaskDecision } from './autoJudgmentMo
 import type { ExclusionReason, QuestionKind } from './ledgerTypes';
 import {
   allowsDate,
+  planDecisionDay,
   canonicalRecord,
   checkOutput,
   checkProof,
@@ -48,7 +49,8 @@ export type Snapshot = Record<
 };
 const id = (prefix: string, ...parts: string[]) =>
   prefix + '-auto-' + digest(JSON.stringify(parts));
-const rulesVersion = 'ax-team-v11';
+const rulesVersion = 'ax-team-v12';
+const { performerIds } = require('./upstream/src/adapter.js') as { performerIds: (worklog: Row) => string[] };
 const { fillPlansFromWork } = require('./upstream/server/core/correction.cjs') as {
   fillPlansFromWork: <T extends object>(data: T, now: string) => T;
 };
@@ -107,6 +109,7 @@ export function personsNamed(data: Snapshot, name: string) {
 }
 
 export function guarded(data: Snapshot, row: Row, table: Table, field: string) {
+  if (table === 'worklogs' && field === 'performer_id' && Array.isArray(row.performer_ids)) return true;
   const key = row[columns[table]];
   return data.history.some((h) => {
     if (
@@ -749,9 +752,10 @@ class Merge {
     if (!task || (task.assignee_id && task.assignee_id !== 'unknown')) return;
     if (guarded(this.data, task, 'tasks', 'assignee_id')) return;
     const count = new Map<string, number>();
-    for (const w of this.data.worklogs)
-      if (w.task_id === taskKey && w.performer_id && w.performer_id !== 'unknown')
-        count.set(str(w.performer_id), (count.get(str(w.performer_id)) ?? 0) + 1);
+    for (const w of this.data.worklogs) {
+      if (w.task_id !== taskKey) continue;
+      for (const person of performerIds(w)) count.set(person, (count.get(person) ?? 0) + 1);
+    }
     const top = [...count].sort((x, y) => y[1] - x[1])[0]?.[0];
     if (top) this.save('tasks', taskKey, { assignee_id: top }, basis, confidence);
   }
@@ -927,18 +931,25 @@ class Merge {
       if (from.has(t.assignee_id) && !guarded(this.data, t, 'tasks', 'assignee_id')) fields.assignee_id = key;
       if (people.some((id) => from.has(id)))
         fields.assigned_person_ids = [...new Set(people.map((id) => (from.has(id) ? key : id)))];
+      if (Array.isArray(t.auto_creator_ids) && t.auto_creator_ids.some(id => from.has(id)))
+        fields.auto_creator_ids = [...new Set(t.auto_creator_ids.map(id => from.has(id) ? key : id))];
+      if (Array.isArray(t.explicit_assignee_ids) && t.explicit_assignee_ids.some(id => from.has(id)))
+        fields.explicit_assignee_ids = [...new Set(t.explicit_assignee_ids.map(id => from.has(id) ? key : id))];
       if (Object.keys(fields).length) this.save('tasks', str(t.task_id), fields, basis, confidence);
     }
-    for (const w of this.data.worklogs)
-      if (from.has(w.performer_id) && !guarded(this.data, w, 'worklogs', 'performer_id'))
+    for (const w of this.data.worklogs) {
+      if (Array.isArray(w.performer_ids) && w.performer_ids.some(id => from.has(id))) {
+        const people = [...new Set(w.performer_ids.map(id => from.has(id) ? key : id))];
+        this.save('worklogs', str(w.worklog_id), { performer_ids: people, performer_id: people[0] }, basis, confidence, ['performer_ids', 'performer_id']);
+      } else if (from.has(w.performer_id) && !guarded(this.data, w, 'worklogs', 'performer_id'))
         this.save('worklogs', str(w.worklog_id), { performer_id: key }, basis, confidence);
+    }
   }
 
   // A plan proof that names its assignee is an explicit assignment by that person's name.
-  assignedPerson(action: TaskDecision, confidence: number) {
-    const plan = action.plan,
-      name = plan?.assignee ?? action.owner;
-    if (!plan || !name || (!plan.assignedAt && !plan.assignee)) return undefined;
+  assignedPerson(action: TaskDecision, name: string, confidence: number) {
+    const plan = action.plan;
+    if (!plan || !name || (!plan.assignedAt && !plan.assignee && !plan.assignees?.length)) return undefined;
     if (!norm(plan.proof.quote).includes(norm(name))) return undefined;
     const r = this.batch[plan.proof.ref];
     checkOutput(name, this.batch);
@@ -1030,6 +1041,7 @@ class Merge {
             str(row.task_id),
             {
               assigned_person_ids: [...ids],
+              auto_creator_ids: [...new Set([...(Array.isArray(row.auto_creator_ids) ? row.auto_creator_ids : []), creator])],
               assignee_id:
                 !row.assignee_id || row.assignee_id === 'unknown' ? creator : row.assignee_id,
             },
@@ -1261,7 +1273,7 @@ class Merge {
       const { start, due, eta, assignedAt, proof } = action.plan,
         r = verify(proof);
       if (
-        (!start && !due && !eta && !action.plan.wbsCode && !assignedAt && !action.plan.assignee) ||
+        (!planDecisionDay(action.plan.decidedAt, proof, r) && !start && !due && !eta && !action.plan.wbsCode && !assignedAt && !action.plan.assignee && !action.plan.assignees?.length) ||
         (start && due && start > due) ||
         [start, due, eta, assignedAt].some((d) => d && !allowsDate(d, proof, r))
       )
@@ -1276,8 +1288,10 @@ class Merge {
       action.summary,
       action.owner,
       action.project?.name,
+      action.plan?.basis,
       action.plan?.weekly,
       action.plan?.assignee,
+      ...(action.plan?.assignees ?? []),
       action.completion?.basis,
       ...action.work.flatMap((w) => [w.title, w.summary, w.actor]),
     ])
@@ -1479,7 +1493,10 @@ class Merge {
       .map((r) => this.creator(r, confidence))
       .filter((p): p is string => !!p);
     // An explicit assignment names the owner. A note's creator only joins assigned_person_ids.
-    const assigned = this.assignedPerson(action, confidence);
+    const planNames = [...new Set([action.plan?.assignee, ...(action.plan?.assignees ?? [])].filter((name): name is string => !!name))];
+    if (!planNames.length && action.plan?.assignedAt && action.owner) planNames.push(action.owner);
+    const planAssignees = planNames.map(name => this.assignedPerson(action, name, confidence)).filter((id): id is string => !!id);
+    const assigned = planAssignees[0];
     // Without an assignment or a named owner, the connected member who made or edited the
     // evidence (AI chat, a file, a commit) is the owner rather than leaving it unknown.
     // An explicit assignment (issue assignees) decides on its own, even when it names an outsider.
@@ -1539,38 +1556,58 @@ class Merge {
               : null
             : undefined,
         auto_summary_date: latest,
-        ...((assignments.length || creators.length) &&
-        !guarded(this.data, task ?? {}, 'tasks', 'assignee_id')
-          ? {
-              assigned_person_ids: [
-                ...new Set([
-                  ...(Array.isArray(task?.assigned_person_ids) ? task.assigned_person_ids : []),
-                  ...creators,
-                  ...assignedIds,
-                ]),
-              ],
-            }
-          : {}),
       });
-    if (creators.length && task && !guarded(this.data, task, 'tasks', 'assignee_id')) {
-      fields.assigned_person_ids = [
-        ...new Set([
-          ...(Array.isArray(task.assigned_person_ids) ? task.assigned_person_ids : []),
-          ...creators,
-          ...assignedIds,
-        ]),
-      ];
-      if (!task.assignee_id || task.assignee_id === 'unknown')
+    if (!guarded(this.data, task ?? {}, 'tasks', 'assignee_id')) {
+      const refreshAssignment = latest >= str(task?.auto_summary_date) &&
+        (assigned || assignments.length || revisedAssignment);
+      const previousExplicit = Array.isArray(task?.explicit_assignee_ids) ? task.explicit_assignee_ids : [];
+      const previousPeople = Array.isArray(task?.assigned_person_ids) ? task.assigned_person_ids : [];
+      const creatorIds = [...new Set([...(Array.isArray(task?.auto_creator_ids) ? task.auto_creator_ids : []), ...creators])];
+      if (creators.length) fields.auto_creator_ids = creatorIds;
+      if (refreshAssignment) {
+        const current = [...new Set([...planAssignees, ...assignedIds])];
+        fields.explicit_assignee_ids = current;
+        fields.assigned_person_ids = [...new Set([
+          ...previousPeople.filter(id => !previousExplicit.includes(id)), ...creatorIds, ...current,
+        ])];
+      } else if (creators.length) {
+        fields.assigned_person_ids = [...new Set([...previousPeople, ...creatorIds])];
+      }
+      if (creators.length && task && (!task.assignee_id || task.assignee_id === 'unknown'))
         fields.assignee_id = assigned ?? creators[0];
     }
     if (action.plan && verify(action.plan.proof).date >= str(task?.auto_plan_date)) {
+      const proofRecord = verify(action.plan.proof);
+      const decisionDay = planDecisionDay(action.plan.decidedAt, action.plan.proof, proofRecord);
+      const publicPlan = ['Google Drive', 'GitHub', 'SharePoint'].includes(proofRecord.service) &&
+        ['file', 'issue', 'pull_request', 'commit'].includes(kind(proofRecord));
+      const proofKey = str(sourceFor(this.data, proofRecord)?.source_key) || proofRecord.key;
       Object.assign(fields, {
         start_date: planDates ? action.plan.start : undefined,
         due_date: planDates ? action.plan.due : undefined,
         due_basis: planDates && action.plan.due ? basis.join(', ') : undefined,
+        // Private evidence contributes structured facts only. The source quote stays transient.
+        planned_reason: [
+          publicPlan && action.plan.basis,
+          planDates && action.plan.start && '착수 ' + action.plan.start,
+          planDates && action.plan.due && '마감 ' + action.plan.due,
+          action.plan.eta && '종료 예정 ' + action.plan.eta,
+          action.plan.assignedAt && '배정일 ' + action.plan.assignedAt,
+          ...planAssignees.map(id => this.data.persons.find(p => p.person_id === id)?.display_name)
+            .filter(Boolean).map(name => '담당 ' + name),
+          publicPlan && action.plan.wbsCode && 'WBS ' + action.plan.wbsCode,
+        ].filter(Boolean).join(' · ').slice(0, 160) || (decisionDay ? '자료에서 업무 계획을 확인했습니다.' : ''),
+        planned_reason_at: decisionDay ?? planDecisionDay(action.plan.assignedAt, action.plan.proof, proofRecord) ?? null,
+        planned_reason_source_key: publicPlan ? proofKey : null,
         weekly_summary: action.plan.weekly,
-        auto_plan_date: verify(action.plan.proof).date,
+        auto_plan_date: proofRecord.date,
       });
+      const sameReason = task && task.planned_reason === fields.planned_reason &&
+        task.planned_reason_source_key === fields.planned_reason_source_key && publicPlan;
+      if (sameReason && !fields.planned_reason_at && task?.planned_reason_at)
+        fields.planned_reason_at = task.planned_reason_at;
+      if (fields.planned_reason && (!sameReason || !task?.planned_judged_at))
+        fields.planned_judged_at = this.now;
       // A stated new finish date is the expected end. The planned due date stays as planned.
       if (action.plan.eta && !keepsPerson('eta', action.plan.eta))
         Object.assign(fields, {
@@ -1578,7 +1615,7 @@ class Merge {
           eta_basis: str(sourceFor(this.data, verify(action.plan.proof))?.source_key) ||
             verify(action.plan.proof).key,
         });
-      if (action.plan.assignedAt || action.plan.assignee) {
+      if (action.plan.assignedAt || assigned) {
         const r = verify(action.plan.proof);
         Object.assign(fields, {
           assigned_at: action.plan.assignedAt ?? day(r.date),

@@ -7439,7 +7439,9 @@ body {
 }
 .unified-timeline {
   --wbs-left: 696px;
-  --wbs-cols: minmax(0, 1fr) 168px 92px 128px;
+  --wbs-cols: minmax(0, 1fr) 84px 92px 128px;
+  --wbs-pin-width: 28px;
+  --wbs-name-gap: 8px;
 }
 .unified-timeline .timeline-grid {
   padding-right: 0;
@@ -7723,6 +7725,8 @@ body[data-theme] .weekly-content > .weekly-report {
   .unified-timeline {
     --wbs-left: 280px;
     --wbs-cols: minmax(0, 1fr) 94px;
+    --wbs-pin-width: 24px;
+    --wbs-name-gap: 4px;
   }
   .unified-timeline .timeline-grid {
     min-width: 930px;
@@ -9443,6 +9447,43 @@ form .worklog-workers input[type="checkbox"] {
   gap: 8px;
 }
 .wbs-title-actions .wbs-title-toggle strong { overflow-wrap: anywhere; }
+.unified-timeline .wbs-project-name { gap: var(--wbs-name-gap); }
+.unified-timeline .wbs-project-name .project-pin {
+  width: var(--wbs-pin-width);
+  min-width: var(--wbs-pin-width);
+}
+.unified-timeline .wbs-column-head > span {
+  padding: 0;
+  border: 0;
+}
+.unified-timeline .wbs-column-head > span:first-child {
+  padding-inline-start: calc(14px + var(--wbs-pin-width) + 2 * var(--wbs-name-gap));
+}
+.unified-timeline .task-gantt-row > .gantt-task-toggle { align-items: center; }
+.unified-timeline .task-gantt-row .wbs-owner > span:last-child {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.unified-timeline .wbs-owner > .avatar-group {
+  white-space: normal;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+@media (min-width: 601px) {
+  .unified-timeline .timeline-row.wbs-project-row,
+  .unified-timeline .wbs-project-row > .wbs-columns {
+    height: auto;
+    min-height: 72px;
+  }
+}
+@media (max-width: 600px) {
+  .unified-timeline .task-gantt-row > .gantt-task-toggle { gap: 4px; }
+  .unified-timeline .wbs-progress .progress-detail { white-space: normal; }
+  .unified-timeline .timeline-row > .wbs-columns > :is(.wbs-owner, .wbs-period) {
+    display: none;
+  }
+}
 .project-title-actions { justify-content: space-between; }
 .project-title-actions > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .edit-action.project-lifecycle {

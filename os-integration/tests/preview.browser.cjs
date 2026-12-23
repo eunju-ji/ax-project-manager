@@ -33,6 +33,35 @@ async function drawerProperties(page) {
   );
 }
 
+async function checkOverviewColumns(page) {
+  const project = page.locator('.unified-toggle[data-id="P-drive"]');
+  const initiallyOpen = await project.getAttribute("aria-expanded") === "true";
+  if (!initiallyOpen) await project.click();
+  const viewport = page.viewportSize();
+  for (const width of [1536, 390]) {
+    await page.setViewportSize({ width, height: viewport.height });
+    const cells = await project.evaluate((toggle) => {
+      const grid = toggle.closest(".timeline-grid");
+      const task = grid.querySelector('#project-P-drive .gantt-task-toggle');
+      return [grid.querySelector(".wbs-column-head"), toggle, task].map(row =>
+        [...row.children].map(cell => {
+          const rect = cell.getBoundingClientRect();
+          return rect.width ? [rect.left, rect.width] : null;
+        })
+      );
+    });
+    check(cells.every(row => JSON.stringify(row) === JSON.stringify(cells[0])),
+      `WBS ${width}px 헤더·프로젝트·태스크 열 불일치: ${JSON.stringify(cells)}`);
+    const expected = width === 390 ? [173, null, null, 94] : [343, 84, 92, 128];
+    check(JSON.stringify(cells[0].map(rect => rect?.[1] ?? null)) === JSON.stringify(expected),
+      `WBS ${width}px 열 너비 또는 숨김 열이 다릅니다`);
+    check(await project.locator(".wbs-progress").evaluate(cell => cell.scrollWidth <= cell.clientWidth + 1),
+      `WBS ${width}px 진척 표시가 타임라인을 침범합니다`);
+  }
+  await page.setViewportSize(viewport);
+  if (!initiallyOpen) await project.click();
+}
+
 async function main() {
   const browser = await chromium.launch({ channel: "msedge", headless: true });
   const output = path.resolve(__dirname, "../../.cache/manager-preview");
@@ -65,6 +94,7 @@ async function main() {
         await page.locator("#main").waitFor({ state: "visible" });
         await page.getByText("프로젝트 관리장", { exact: true }).first().waitFor();
         if (variant === "local") {
+          await checkOverviewColumns(page);
           check(!(await page.locator(".weekly-report-section, [data-action='layout-stalled']").count()),
             "홈에 별도 주간 보고나 멈춤 버튼이 남았습니다");
           const scheduleTags = await page.locator(".check-tag").evaluateAll((tags) =>

@@ -6,6 +6,7 @@ import { requestJudgment, type Proof, type TaskDecision } from './autoJudgmentMo
 import type { ExclusionReason, QuestionKind } from './ledgerTypes';
 import {
   allowsDate,
+  planDecisionDay,
   canonicalRecord,
   checkOutput,
   checkProof,
@@ -1272,7 +1273,7 @@ class Merge {
       const { start, due, eta, assignedAt, proof } = action.plan,
         r = verify(proof);
       if (
-        (!start && !due && !eta && !action.plan.wbsCode && !assignedAt && !action.plan.assignee && !action.plan.assignees?.length) ||
+        (!planDecisionDay(action.plan.decidedAt, proof, r) && !start && !due && !eta && !action.plan.wbsCode && !assignedAt && !action.plan.assignee && !action.plan.assignees?.length) ||
         (start && due && start > due) ||
         [start, due, eta, assignedAt].some((d) => d && !allowsDate(d, proof, r))
       )
@@ -1577,6 +1578,7 @@ class Merge {
     }
     if (action.plan && verify(action.plan.proof).date >= str(task?.auto_plan_date)) {
       const proofRecord = verify(action.plan.proof);
+      const decisionDay = planDecisionDay(action.plan.decidedAt, action.plan.proof, proofRecord);
       const publicPlan = ['Google Drive', 'GitHub', 'SharePoint'].includes(proofRecord.service) &&
         ['file', 'issue', 'pull_request', 'commit'].includes(kind(proofRecord));
       const proofKey = str(sourceFor(this.data, proofRecord)?.source_key) || proofRecord.key;
@@ -1594,11 +1596,18 @@ class Merge {
           ...planAssignees.map(id => this.data.persons.find(p => p.person_id === id)?.display_name)
             .filter(Boolean).map(name => '담당 ' + name),
           publicPlan && action.plan.wbsCode && 'WBS ' + action.plan.wbsCode,
-        ].filter(Boolean).join(' · ').slice(0, 160),
+        ].filter(Boolean).join(' · ').slice(0, 160) || (decisionDay ? '자료에서 업무 계획을 확인했습니다.' : ''),
+        planned_reason_at: decisionDay ?? planDecisionDay(action.plan.assignedAt, action.plan.proof, proofRecord) ?? null,
         planned_reason_source_key: publicPlan ? proofKey : null,
         weekly_summary: action.plan.weekly,
-        auto_plan_date: verify(action.plan.proof).date,
+        auto_plan_date: proofRecord.date,
       });
+      const sameReason = task && task.planned_reason === fields.planned_reason &&
+        task.planned_reason_source_key === fields.planned_reason_source_key && publicPlan;
+      if (sameReason && !fields.planned_reason_at && task?.planned_reason_at)
+        fields.planned_reason_at = task.planned_reason_at;
+      if (fields.planned_reason && (!sameReason || !task?.planned_judged_at))
+        fields.planned_judged_at = this.now;
       // A stated new finish date is the expected end. The planned due date stays as planned.
       if (action.plan.eta && !keepsPerson('eta', action.plan.eta))
         Object.assign(fields, {

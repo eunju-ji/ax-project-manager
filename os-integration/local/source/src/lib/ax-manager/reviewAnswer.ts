@@ -347,6 +347,7 @@ function planOnly(ctx: AnswerCtx, reviews: Row[], group: string, keys: Set<strin
       if (!t.planned_reason) {
         fields.planned_reason = '검토에서 연결된 기록을 착수 전 계획으로 확인했습니다.';
         fields.planned_reason_source_key = null;
+        fields.planned_judged_at = ctx.now;
       }
       ctx.update('tasks', t, fields, '검토 답변: 계획일 뿐');
     }

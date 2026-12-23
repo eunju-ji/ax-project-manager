@@ -40,6 +40,7 @@ const task = z
         start: day.optional(),
         due: day.optional(),
         eta: day.optional(),
+        decidedAt: day.optional(),
         assignedAt: day.optional(),
         assignee: label.optional(),
         assignees: z.array(label).optional(),

@@ -2121,7 +2121,7 @@ function drawerPlanEvidence(p, t) {
     : esc(f.name);
   const basis = sources.find(f => f.id === t.plannedReasonSourceId);
   const others = sources.filter(f => f !== basis);
-  return `<article class="drawer-entry drawer-plan-evidence"><div class="drawer-entry-meta"><strong>예정</strong>${drawerTime(t.planEvidenceAt) ? '<time>' + drawerTime(t.planEvidenceAt) + '</time>' : ''}</div><p>${esc(t.plannedReason || fallback)}</p>${basis ? '<p>근거 자료 · ' + sourceLabel(basis) + '</p>' : ''}${others.length ? '<h5>연결된 참고 자료</h5><ul>' + others.map(f => '<li>' + sourceLabel(f) + '</li>').join('') + '</ul>' : ''}</article>`;
+  return `<article class="drawer-entry drawer-plan-evidence"><div class="drawer-entry-meta"><strong>예정</strong>${t.planEvidenceDateKind === 'judgment' ? '<span>판별일</span>' : t.planEvidenceDateKind === 'decision' ? '<span>계획 결정일</span>' : ''}${drawerTime(t.planEvidenceAt) ? '<time>' + drawerTime(t.planEvidenceAt) + '</time>' : ''}</div><p>${esc(t.plannedReason || fallback)}</p>${basis ? '<p>근거 자료 · ' + sourceLabel(basis) + '</p>' : ''}${others.length ? '<h5>연결된 참고 자료</h5><ul>' + others.map(f => '<li>' + sourceLabel(f) + '</li>').join('') + '</ul>' : ''}</article>`;
 }
 function drawerTimeline(p, t) {
   const entries = t.subtasks;

@@ -8599,10 +8599,13 @@ body[data-layout='layout-3'] .board-and-rail {
 .gantt-legend i {
   display: inline-block;
 }
-.gantt-legend .lg-actual {
+.gantt-legend .lg-actual,
+.gantt-legend .lg-completed {
   width: 18px;
   height: 8px;
   border-radius: 3px;
+}
+.gantt-legend .lg-actual {
   background: #3a6db5;
 }
 .gantt-legend .lg-plan {
@@ -8638,6 +8641,7 @@ body[data-layout='layout-3'] .board-and-rail {
   opacity: 1;
   z-index: 1;
 }
+.gantt-legend .lg-completed,
 .unified-timeline .timeline-lane .task-gantt-bar.gantt-actual.completed {
   background: #7d9cc8;
 }
@@ -8657,7 +8661,7 @@ body[data-layout='layout-3'] .board-and-rail {
 .unified-timeline .timeline-lane .today-line {
   z-index: 3;
 }
-/* Open work keeps running to today (lighter, striped); completed work ends with a check cap. */
+/* Open work keeps running to today with a lighter, striped bar. */
 .gantt-legend .lg-open {
   width: 18px;
   height: 8px;

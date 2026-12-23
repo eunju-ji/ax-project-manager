@@ -595,8 +595,19 @@ async function inlineEditing(browser) {
     await openProject("P-search");
     check((await row("T-search-index").locator(".gantt-continue").count()) === 0, "완료 태스크가 오늘까지 이어집니다");
     check((await row("T-search-index").locator(".gantt-done, .plan-status.completed svg").count()) === 0, "완료 태스크에 중복 체크가 있습니다");
-    const legend = await page.locator(".gantt-legend").first().innerText();
-    check(["실제 작업", "진행 중", "계획", "작업일"].every((w) => legend.includes(w)), "간트 범례: " + legend);
+    const legend = page.locator(".gantt-legend").first();
+    const labels = await legend.locator("span").allInnerTexts();
+    check(labels.join("|") === "실제 작업|완료|진행 중|계획|작업일", "간트 범례: " + labels);
+    const fill = (element) => {
+      const style = getComputedStyle(element);
+      return [style.backgroundColor, style.backgroundImage];
+    };
+    const swatch = legend.locator(".lg-completed");
+    check(await swatch.isVisible(), "완료 범례 색상이 보이지 않습니다");
+    const [swatchColor, swatchImage] = await swatch.evaluate(fill);
+    const [barColor, barImage] = await row("T-search-index").locator(".gantt-actual.completed").evaluate(fill);
+    check(swatchColor === barColor && barColor === "rgb(125, 156, 200)" && swatchImage === "none" && barImage === "none",
+      "완료 범례와 막대의 단색 채우기: " + [swatchColor, swatchImage, barColor, barImage]);
     if (errors.length) throw new Error(errors.join("\n"));
     console.log("local 제자리 수정·작업 내역 아이콘·간트 진행 표시 검증 통과");
   } finally {

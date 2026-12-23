@@ -1078,7 +1078,7 @@ function ownerTasks(tasks, owner) {
       );
 }
 function ganttLegend() {
-  return '<div class="gantt-legend" aria-label="범례"><span><i class="lg-actual"></i>실제 작업</span><span><i class="lg-open"></i>진행 중</span><span><i class="lg-plan"></i>계획</span><span><i class="lg-day"></i>작업일</span></div>';
+  return '<div class="gantt-legend" aria-label="범례"><span><i class="lg-actual"></i>실제 작업</span><span><i class="lg-completed"></i>완료</span><span><i class="lg-open"></i>진행 중</span><span><i class="lg-plan"></i>계획</span><span><i class="lg-day"></i>작업일</span></div>';
 }
 // Open work: lighter bar from the day after the last work day up to the today line.
 function continuation(lastDay, month, skip = false) {

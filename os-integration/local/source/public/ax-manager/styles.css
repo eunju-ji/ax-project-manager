@@ -6576,7 +6576,6 @@ body[data-keyboard-navigation] .searchbox input:focus-visible {
   line-height: var(--lh3);
 }
 .drawer-plan-evidence {
-  padding: 0 0 12px;
   overflow-wrap: anywhere;
   line-height: var(--lh4);
 }

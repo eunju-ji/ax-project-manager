@@ -2093,7 +2093,7 @@ function drawerProperties(t, p) {
     description = editable()
       ? `<textarea class="text-input" rows="1" maxlength="200" data-inline-text="description" data-task="${esc(t.id)}" aria-label="설명" placeholder="–">${esc(t.description || '')}</textarea>`
       : esc(t.description || '');
-  return `<dl class="task-properties${editable() ? ' is-editable' : ''}">${property('상태', status)}${editable() ? property('단계', stage) : ''}${property('업무 유형', editable() ? category : esc(M.taskCategory(t)))}${t.wbsCode ? property('WBS 번호', esc(t.wbsCode)) : ''}${t.wbsGroups?.length ? property('계획 문서 묶음', esc(t.wbsGroups.map(cleanWbs).join(' / '))) : ''}${property('담당', owner)}${drawerDates(t).map(([label, value]) => property(label, value)).join('')}${etaBasisLabel(t, p) && !done ? property('예정 근거', esc(etaBasisLabel(t, p))) : ''}${t.completionBasis ? property('완료 근거', esc(t.completionBasis)) : ''}${editable() || t.description ? property('설명', description) : ''}${property('산출물', esc(output || '등록된 산출물이 없습니다.'))}</dl>`;
+  return `<dl class="task-properties${editable() ? ' is-editable' : ''}">${property('상태', status)}${editable() ? property('단계', stage) : ''}${property('업무 유형', editable() ? category : esc(M.taskCategory(t)))}${t.wbsCode ? property('WBS 번호', esc(t.wbsCode)) : ''}${t.wbsGroups?.length ? property('계획 문서 묶음', esc(t.wbsGroups.map(cleanWbs).join(' / '))) : ''}${property('담당', owner)}${drawerDates(t).map(([label, value]) => property(label, value)).join('')}${etaBasisLabel(t, p) && !done ? property('종료 예정일 근거', esc(etaBasisLabel(t, p))) : ''}${t.completionBasis ? property('완료 근거', esc(t.completionBasis)) : ''}${editable() || t.description ? property('설명', description) : ''}${property('산출물', esc(output || '등록된 산출물이 없습니다.'))}</dl>`;
 }
 function drawerEntry(p, t, s) {
   const e = correctionEditor,
@@ -2110,7 +2110,7 @@ function drawerEntry(p, t, s) {
 function drawerPlanEvidence(p, t) {
   const effective = effectiveTask(t);
   const displayed = M.taskState(effective, AX_DATA.demoAsOf);
-  if (effective.status !== 'planned' && displayed !== 'planned' && !(displayed === 'needs_check' && !t.subtasks.length)) return '';
+  if (!t.plannedReason && effective.status !== 'planned' && displayed !== 'planned' && !(displayed === 'needs_check' && !t.subtasks.length)) return '';
   const fallback = effective.status === 'in_progress' && displayed === 'planned'
     ? '착수를 확인할 작업 기록이 없어 예정으로 표시합니다.'
     : '예정 판정 사유가 기록되지 않았습니다.';
@@ -2121,27 +2121,42 @@ function drawerPlanEvidence(p, t) {
     : esc(f.name);
   const basis = sources.find(f => f.id === t.plannedReasonSourceId);
   const others = sources.filter(f => f !== basis);
-  return `<section class="drawer-day drawer-plan-evidence"><h4>예정 근거</h4><p>${esc(t.plannedReason || fallback)}</p>${basis ? '<p>근거 자료 · ' + sourceLabel(basis) + '</p>' : ''}${others.length ? '<h5>연결된 참고 자료</h5><ul>' + others.map(f => '<li>' + sourceLabel(f) + '</li>').join('') + '</ul>' : ''}</section>`;
+  return `<article class="drawer-entry drawer-plan-evidence"><div class="drawer-entry-meta"><strong>예정</strong>${drawerTime(t.planEvidenceAt) ? '<time>' + drawerTime(t.planEvidenceAt) + '</time>' : ''}</div><p>${esc(t.plannedReason || fallback)}</p>${basis ? '<p>근거 자료 · ' + sourceLabel(basis) + '</p>' : ''}${others.length ? '<h5>연결된 참고 자료</h5><ul>' + others.map(f => '<li>' + sourceLabel(f) + '</li>').join('') + '</ul>' : ''}</article>`;
+}
+function drawerTimeline(p, t) {
+  const entries = t.subtasks;
+  const rows = entries.map(s => ({ at: s.performedAt, html: drawerEntry(p, t, s) }));
+  const plan = drawerPlanEvidence(p, t);
+  if (plan) rows.push({ at: t.planEvidenceAt, html: plan });
+  const days = new Map();
+  const instant = at => {
+    const value = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(at) ? at + 'T00:00:00+09:00' : at);
+    return Number.isFinite(value) ? value : -Infinity;
+  };
+  rows.sort((a, b) => instant(b.at) - instant(a.at));
+  for (const row of rows) {
+    const day = M.day(row.at);
+    if (!days.has(day)) days.set(day, []);
+    days.get(day).push(row.html);
+  }
+  return days;
 }
 function taskDrawer() {
   if (!state.drawerTask) return '';
   const p = anyProject().find((p) => p.tasks.some((t) => t.id === state.drawerTask));
   const t = p?.tasks.find((t) => t.id === state.drawerTask);
   if (!p || !t) return '';
-  const entries = [...t.subtasks].sort((a, b) => b.performedAt.localeCompare(a.performedAt));
-  const days = [...new Set(entries.map((s) => M.day(s.performedAt)))];
+  const entries = t.subtasks;
+  const days = drawerTimeline(p, t);
   const files = [...new Set([...entries.map((s) => s.sourceId), ...(t.planReferenceIds || [])].filter(Boolean))]
     .map((id) => p.files.find((f) => f.id === id))
     .filter((f) => Boolean(f));
   const adding = correctionEditor?.entity === 'worklog' && correctionEditor.op === 'create';
-  return `<div class="task-drawer-backdrop" data-action="drawer-close"></div><section class="task-drawer" id="task-drawer" data-task="${esc(t.id)}" role="dialog" aria-modal="false" aria-labelledby="task-drawer-title"><header><div class="task-drawer-toolbar"><small>${[p.name, t.stage].filter(Boolean).map(esc).join(' / ')}</small>${editable() ? `<span class="drawer-save" role="status">${esc(saveStatus)}</span>` : ''}${iconAction('trash', '태스크 삭제', 'task', 'remove', t.id)}<button class="icon-button" data-action="drawer-close" aria-label="태스크 닫기">${icon('x', 18)}</button></div>${drawerTitle(t)}${!editable() && t.description ? `<p class="task-description">${esc(t.description)}</p>` : ''}</header><div class="task-drawer-body">${drawerChecks(t, p)}${drawerProperties(t, p)}${taskChecks(t).length ? '' : taskReviewForm(t, p)}<section class="drawer-history" id="drawer-history"><h3>작업 내역 <small>실제 작업 ${entries.length}건</small></h3>${drawerPlanEvidence(p, t)}${
-    days
+  return `<div class="task-drawer-backdrop" data-action="drawer-close"></div><section class="task-drawer" id="task-drawer" data-task="${esc(t.id)}" role="dialog" aria-modal="false" aria-labelledby="task-drawer-title"><header><div class="task-drawer-toolbar"><small>${[p.name, t.stage].filter(Boolean).map(esc).join(' / ')}</small>${editable() ? `<span class="drawer-save" role="status">${esc(saveStatus)}</span>` : ''}${iconAction('trash', '태스크 삭제', 'task', 'remove', t.id)}<button class="icon-button" data-action="drawer-close" aria-label="태스크 닫기">${icon('x', 18)}</button></div>${drawerTitle(t)}${!editable() && t.description ? `<p class="task-description">${esc(t.description)}</p>` : ''}</header><div class="task-drawer-body">${drawerChecks(t, p)}${drawerProperties(t, p)}${taskChecks(t).length ? '' : taskReviewForm(t, p)}<section class="drawer-history" id="drawer-history"><h3>작업 내역 <small>실제 작업 ${entries.length}건</small></h3>${
+    [...days]
       .map(
-        (day) =>
-          `<section class="drawer-day"><h4>${day ? new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'short' }).format(new Date(day + 'T00:00:00+09:00')) : '날짜 미상'}</h4>${entries
-            .filter((s) => M.day(s.performedAt) === day)
-            .map((s) => drawerEntry(p, t, s))
-            .join('')}</section>`,
+        ([day, items]) =>
+          `<section class="drawer-day"><h4>${day ? new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'short' }).format(new Date(day + 'T00:00:00+09:00')) : '날짜 미상'}</h4>${items.join('')}</section>`,
       )
       .join('') || (editable() ? '' : '<p class="drawer-empty">아직 작업 내역이 없습니다.</p>')
   }${adding ? `<div class="drawer-entry is-editing is-new">${worklogForm(correctionEditor, t, null)}</div>` : editButton('작업 추가', 'worklog', 'create', '', p.id, t.id)}</section><section class="drawer-files"><h3>관련 자료 <small>${files.length}개</small></h3>${files.map((f) => `<button class="artifact-link" data-action="file" data-id="${esc(p.id)}" data-file="${esc(f.id)}" >${icon('file', 16)}${esc(f.name)}${icon('external', 13)}</button>`).join('') || '<p class="drawer-empty">연결된 자료가 없습니다.</p>'}</section></div></section>`;

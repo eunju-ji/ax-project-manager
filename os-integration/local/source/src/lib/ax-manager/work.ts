@@ -246,7 +246,7 @@ export function correctWork(userId: string, workspaceId: string, input: unknown)
         const d=structuredClone(dataset) as {tasks:Record<string,unknown>[];history:Record<string,unknown>[]};
         const task=d.tasks.find(t=>t.task_id===row.subjectId)!;
         const before={...task};
-        Object.assign(task,{empty_work_ack:'planned',version:row.version+1});
+        Object.assign(task,{empty_work_ack:'planned',empty_work_ack_at:now,version:row.version+1});
         d.history.push({change_id:randomUUID(),entity_type:'tasks',entity_id:row.subjectId,before,after:{...task},actor_id:userId,applied_at:now,result:'applied',reason:'착수 전 예정 업무 확인'});
         next=d;
       } else if(fields?.decision==='작업 기록'){

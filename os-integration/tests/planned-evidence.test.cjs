@@ -27,6 +27,13 @@ test('예정 사유와 확인된 태스크 참고 자료를 구분한다', () =>
   assert.equal(t.plannedReasonSourceId, undefined);
   assert.deepEqual(t.subtasks, []);
   assert.equal(t.workDays, 0);
+  Object.assign(raw.tasks[0], { eta: '2026-12-31' });
+  assert.equal(projectTask(raw).planEvidenceAt, undefined);
+  Object.assign(raw.tasks[0], { auto_plan_date: '2026-12-21', plan_confirmed_at: '2026-12-22T15:00:00Z' });
+  assert.equal(projectTask(raw).planEvidenceAt, '2026-12-22T15:00:00Z');
+  raw.tasks[0].planned_reason = '계획 문서 확인';
+  assert.equal(projectTask(raw).planEvidenceAt, '2026-12-21');
+  delete raw.tasks[0].plan_confirmed_at;
   Object.assign(raw.tasks[0], { planned_reason: '계획서 3쪽에 1월 검증이 지정됐습니다.', planned_reason_source_key: 'drive:brief' });
   const evidence = projectTask(raw);
   assert.equal(evidence.plannedReason, raw.tasks[0].planned_reason);
@@ -57,6 +64,19 @@ test('이전 검토의 명시적인 예정 응답은 작업으로 집계하지 �
   raw.tasks[0].empty_work_ack = 'planned';
   assert.match(projectTask(raw).plannedReason, /착수 전 예정 업무/);
   assert.deepEqual(projectTask(raw).subtasks, []);
+  const recordedAt = '2026-12-22T15:20:00Z';
+  const confirmation = { entity_type: 'tasks', entity_id: 't', result: 'applied', reason: '착수 전 예정 업무 확인',
+    after: { empty_work_ack: 'planned' }, applied_at: recordedAt };
+  raw.history = [{ ...confirmation, entity_id: 'other' }, { ...confirmation, result: 'rejected' },
+    { ...confirmation, reason: '검토 답변: 계획일 뿐', after: { status: 'planned' } }];
+  assert.equal(projectTask(raw).planEvidenceAt, undefined);
+  raw.history.push(confirmation);
+  assert.equal(projectTask(raw).planEvidenceAt, recordedAt);
+  raw.tasks[0].empty_work_ack_at = '2026-12-23T15:01:00Z';
+  raw.history = [];
+  const stored = projectTask(raw);
+  assert.equal(stored.planEvidenceAt, raw.tasks[0].empty_work_ack_at);
+  assert.equal(new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date(stored.planEvidenceAt)), '2026-12-24');
 });
 
 test('예정 근거와 실제 작업을 서랍에서 구분한다', async () => {
@@ -78,9 +98,20 @@ test('예정 근거와 실제 작업을 서랍에서 구분한다', async () => 
       const basis = drawerPlanEvidence(p, { ...t, plannedReason: '3쪽에 계정 검증 일정이 있습니다.', plannedReasonSourceId: 'f', subtasks: [{ id: 'log' }] });
       const legacy = drawerPlanEvidence(p, { ...t, status: 'in_progress' });
       const completed = drawerPlanEvidence(p, { ...t, status: 'completed', plannedReason: '과거 예정 근거' });
-      return { raw, basis, legacy, completed };
+      const emptyCompleted = drawerPlanEvidence(p, { ...t, status: 'completed' });
+      const log = performedAt => ({ id: performedAt, performedAt, title: '실제 기록', summary: '' });
+      const mixed = drawerTimeline(p, { ...t, planEvidenceAt: '2026-12-22T15:15:00Z',
+        subtasks: [log('2026-12-23T01:00:00+09:00'), log('2026-12-21')] });
+      return { raw, basis, legacy, completed, emptyCompleted, dates: [...mixed.keys()], sameDay: mixed.values().next().value,
+        unknown: [...drawerTimeline(p, t).keys()] };
     });
-    assert.equal(rendered.completed, '');
+    assert.equal(rendered.emptyCompleted, '');
+    assert.match(rendered.completed, /과거 예정 근거/);
+    assert.deepEqual(rendered.dates, ['2026-12-23', '2026-12-21']);
+    assert.deepEqual(rendered.unknown, ['']);
+    assert.match(rendered.sameDay[0], /실제 기록/);
+    assert.match(rendered.sameDay[1], /drawer-entry drawer-plan-evidence/);
+    assert.doesNotMatch(rendered.sameDay[1], /entry-tools|avatar|<h4>/);
     assert.match(rendered.raw, /예정 판정 사유가 기록되지 않았습니다/);
     assert.match(rendered.raw, /연결된 참고 자료/);
     assert.match(rendered.basis, /3쪽에 계정 검증 일정/);

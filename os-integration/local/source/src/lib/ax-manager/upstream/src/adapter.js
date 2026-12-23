@@ -149,10 +149,16 @@
         !/^(?:Google Drive|GitHub|SharePoint|자료|문서|참고|계획)$/i.test(source.title.trim()) &&
         !/^(gmail|mail|chat|ai)(?:[-:]|$)/i.test(key) && (document || github);
     }), link => link.taskId);
-    const planOnlyReviews = new Set((data.history || []).filter(change =>
+    const planOnlyReviews = new Map((data.history || []).filter(change =>
       visible(change) && change.entity_type === 'tasks' && change.result === 'applied' &&
       change.reason === '검토 답변: 계획일 뿐' && change.after?.status === 'planned'
-    ).map(change => change.entity_id));
+    ).map(change => [change.entity_id, change.applied_at]));
+    const emptyWorkConfirmations = new Map((data.history || []).filter(change =>
+      visible(change) && change.entity_type === 'tasks' && change.result === 'applied' &&
+      change.reason === '착수 전 예정 업무 확인' && change.after?.empty_work_ack === 'planned' &&
+      kstDay(change.applied_at)
+    ).sort((a, b) => Date.parse(a.applied_at) - Date.parse(b.applied_at))
+      .map(change => [change.entity_id, change.applied_at]));
     function plannedEvidence(task) {
       const ids = [...new Set((planLinks.get(task.task_id) || []).map(link => link.sourceKey))];
       const basisSource = ids.includes(task.planned_reason_source_key) ? task.planned_reason_source_key : '';
@@ -162,7 +168,7 @@
       // Resolve only exact references tied to this task. An ETA verifies the ETA alone.
       const previous = !task.planned_reason_source_key && [
         { key: task.plan_ref, text: task.wbs_code && '계획 문서에 WBS ' + task.wbs_code + ' 항목으로 등록됐습니다.' },
-        { key: task.assignment_proof, text: kstDay(task.assigned_at) && kstDay(task.assigned_at) + ' 업무 배정이 확인됐습니다.' },
+        { key: task.assignment_proof, at: task.assigned_at, text: kstDay(task.assigned_at) && kstDay(task.assigned_at) + ' 업무 배정이 확인됐습니다.' },
         { key: task.eta_basis, text: kstDay(task.eta) && '자료에서 종료 예정일 ' + kstDay(task.eta) + '을 확인했습니다.' },
       ].find(item => item.text && ids.includes(item.key));
       const confirmed = kstDay(task.plan_confirmed_at);
@@ -170,8 +176,15 @@
         : task.empty_work_ack === 'planned' ? '검토에서 착수 전 예정 업무로 확인했습니다.'
         : planOnlyReviews.has(task.task_id) ? '검토에서 연결된 기록을 착수 전 계획으로 확인했습니다.' : '';
       const explanation = reason || previous?.text || legacy;
+      const evidenceAt = reason ? task.auto_plan_date
+        : previous ? previous.at
+        : confirmed ? task.plan_confirmed_at
+        : task.empty_work_ack === 'planned'
+          ? (kstDay(task.empty_work_ack_at) ? task.empty_work_ack_at : emptyWorkConfirmations.get(task.task_id))
+          : planOnlyReviews.get(task.task_id);
       const sourceId = reason ? basisSource : previous?.key;
       return {
+        ...(kstDay(evidenceAt) ? { planEvidenceAt: evidenceAt } : {}),
         ...(explanation ? { plannedReason: explanation } : {}),
         ...(sourceId ? { plannedReasonSourceId: sourceId } : {}),
         ...(ids.length ? { planReferenceIds: ids } : {}),

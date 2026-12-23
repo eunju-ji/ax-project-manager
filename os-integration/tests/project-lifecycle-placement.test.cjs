@@ -1,0 +1,47 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { chromium } = require('../../app/node_modules/@playwright/test');
+const { createPreview } = require('../../scripts/manager-preview.cjs');
+
+test('project title, pin and completion are separate controls on desktop and mobile', async () => {
+  const server = createPreview('local', { editable: true });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  let browser;
+  try {
+    browser = await chromium.launch({ channel: 'msedge', headless: true });
+    for (const width of [1280, 390]) {
+      const page = await browser.newPage({ viewport: { width, height: 800 } });
+      await page.goto('http://127.0.0.1:' + server.address().port);
+      const row = page.locator('.unified-toggle[data-id="P-drive"]');
+      const title = row.locator('.wbs-title-toggle');
+      const complete = row.locator('[data-action="project-lifecycle"]');
+      await title.waitFor();
+      if (await title.getAttribute('aria-expanded') === 'true') await title.press('Enter');
+      assert.equal(await complete.count(), 0);
+      await title.press('Space');
+      await complete.waitFor();
+      await title.locator('strong').evaluate(el => { el.textContent = '긴 합성 프로젝트 이름으로 제목 줄바꿈 확인'; });
+      await complete.scrollIntoViewIfNeeded();
+      assert.equal((await complete.innerText()).trim(), width <= 600 ? '완료' : '프로젝트 완료');
+      const titleBox = await title.boundingBox();
+      const actionBox = await complete.boundingBox();
+      assert.ok(titleBox.x + titleBox.width <= actionBox.x);
+      assert.ok(actionBox.y < titleBox.y + titleBox.height && titleBox.y < actionBox.y + actionBox.height);
+      assert.ok(await complete.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return !el.parentElement.closest('button,[role=button]') &&
+          box.left >= 0 && box.right <= innerWidth &&
+          el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      }));
+      const pin = row.locator('.project-pin');
+      const before = await pin.getAttribute('aria-pressed');
+      await pin.press('Enter');
+      assert.notEqual(await pin.getAttribute('aria-pressed'), before);
+      assert.equal(await title.getAttribute('aria-expanded'), 'true');
+      await page.close();
+    }
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});

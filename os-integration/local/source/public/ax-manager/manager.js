@@ -924,7 +924,7 @@ function wbsTimeline(list) {
         return (
           '<div class="timeline-row wbs-project-row ' +
           (open ? 'is-open' : '') +
-          '"><div role="button" tabindex="0" class="project-toggle unified-toggle wbs-columns" data-action="project" data-id="' +
+          '"><div role="group" class="project-toggle unified-toggle wbs-columns" data-action="project" data-id="' +
           p.id +
           '" aria-expanded="' +
           open +
@@ -932,11 +932,15 @@ function wbsTimeline(list) {
           p.id +
           '"><span class="wbs-project-name"><span class="expand-chevron">›</span>' +
           pinButton(p) +
-          '<span><strong title="' +
+          '<span><span class="wbs-title-actions"><button type="button" class="wbs-title-toggle" data-action="project" data-id="' +
+          esc(p.id) + '" aria-expanded="' + open + '" aria-controls="project-' + esc(p.id) +
+          '"><strong title="' +
           esc(p.name) +
           '">' +
           esc(p.name) +
-          '</strong>' +
+          '</strong></button>' +
+          (open ? projectLifecycleButton(p) : '') +
+          '</span>' +
           reopenedChip(p) +
           '<small>태스크 ' +
           p.tasks.length +
@@ -996,7 +1000,6 @@ function wbsTimeline(list) {
               '"><p class="wbs-description">' +
               esc(p.desc) +
               '</p>' +
-              projectLifecycleButton(p) +
               taskTimeline(p, month) +
               (correctionEditor?.entity === 'task' &&
               correctionEditor.op === 'create' &&
@@ -1090,12 +1093,6 @@ function continuation(lastDay, month, skip = false) {
     ? `<span class="gantt-continue" style="left:${left}%;width:${right - left}%" title="진행 중 · 마지막 작업 ${planDate(lastDay)}" aria-hidden="true"></span>`
     : '';
 }
-// Completed work: a check cap at the end of the bar.
-function doneCap(end, month, label) {
-  const off = (Date.parse(end) - Date.parse(month.start)) / 86400000 + 1;
-  if (off <= 0 || off > month.days) return '';
-  return `<i class="gantt-done" style="left:${(off / month.days) * 100}%" role="img" title="${esc(label)}" aria-label="${esc(label)}">${icon('check', 9)}</i>`;
-}
 function taskTimeline(p, month) {
   const owner = state.owner;
   const tasks = ownerTasks(
@@ -1147,7 +1144,7 @@ function taskTimeline(p, month) {
           planStart && planEnd >= planStart && span(planStart, planEnd)
             ? `<span class="gantt-plan" style="${span(planStart, planEnd)}" title="계획 ${planDate(planStart)}–${planDate(planEnd)}"></span>`
             : '';
-        // Completed: the bar ends on the completion day with a check cap. Open: a lighter
+        // Completed: the bar ends on the completion day. Open: a lighter
         // continuation runs from the day after the last work day to today.
         const finished = effectiveTask(t).status === 'completed',
           doneDay = finished ? M.day(t.completedAt || '') : '',
@@ -1156,11 +1153,7 @@ function taskTimeline(p, month) {
           (work.start && span(work.start, barEnd)
             ? `<button class="timeline-bar task-gantt-bar gantt-actual ${status}" style="${span(work.start, barEnd)}" data-action="task" data-task="${esc(t.id)}" aria-expanded="${open}" aria-controls="${controls}" title="작업 ${planDate(work.start)}–${planDate(barEnd)}${finished ? ' · 완료' : ''}" aria-label="${name} 작업 ${esc(work.start)}부터 ${esc(barEnd)}까지${finished ? ' · 완료' : ''}"></button>`
             : '') +
-          (!work.start
-            ? ''
-            : finished
-              ? doneCap(barEnd, month, doneDay ? '완료 ' + planDate(doneDay) : '완료')
-              : continuation(work.end, month, t.status === 'cancelled'));
+          (work.start && !finished ? continuation(work.end, month, t.status === 'cancelled') : '');
         const dots = work.days
           .filter((d) => d >= month.start && d <= month.end)
           .map((d) => {
@@ -1219,7 +1212,7 @@ function planStatus(t, dot = false) {
     ? '<span class="task-status plan-status ' +
         status +
         '">' +
-        (status === 'completed' ? icon('check', 13) : '<i class="status-dot" aria-hidden="true"></i>') +
+        (status === 'completed' ? '' : '<i class="status-dot" aria-hidden="true"></i>') +
         label +
         '</span>'
     : tag(label, 'plan-status ' + status);
@@ -1290,7 +1283,7 @@ function projectLifecycleButton(p) {
   if (!editable() || !isAdmin()) return '';
   const closed = p.state === 'closed';
   const label = closed ? '다시 진행' : '프로젝트 완료';
-  return `<button type="button" class="edit-action" data-action="project-lifecycle" data-id="${esc(p.id)}" data-value="${closed ? 'active' : 'closed'}" aria-label="${esc(p.name)} ${label}" ${saving ? 'disabled' : ''}>${label}</button>`;
+  return `<button type="button" class="edit-action project-lifecycle" data-action="project-lifecycle" data-id="${esc(p.id)}" data-value="${closed ? 'active' : 'closed'}" title="${label}" aria-label="${esc(p.name)} ${label}" ${saving ? 'disabled' : ''}><span class="lifecycle-label">${label}</span>${closed ? '' : '<span class="lifecycle-short-label">완료</span>'}</button>`;
 }
 function projectDetail(p) {
   return ganttSources(p);
@@ -1371,11 +1364,11 @@ function adminProjectDetail(p) {
   const files = M.sortedSources(p.files);
   return `<section class="admin-view admin-detail">
     <button class="admin-back" data-action="admin-board">${icon('back', 15)} 프로젝트 이동</button>
-    <header class="admin-detail-intro"><h1 id="admin-heading" tabindex="-1">${esc(p.name)}</h1>
+    <header class="admin-detail-intro"><div class="project-title-actions"><h1 id="admin-heading" tabindex="-1">${esc(p.name)}</h1>${projectLifecycleButton(p)}</div>
       ${purpose.map(line => `<p>${esc(line)}</p>`).join('')}
       ${p.outcome && !purpose.includes(p.outcome) ? `<p><strong>결과</strong> ${esc(p.outcome)}</p>` : ''}
       <dl>${[['담당', ownerName(p.owner) || '미정'], ['분류', kind], ['상태', projectState]].filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
-      ${projectLifecycleButton(p)}<span role="status">${esc(saveStatus)}</span>
+      <span role="status">${esc(saveStatus)}</span>
     </header><div class="admin-detail-columns">
     <section class="admin-detail-block"><h2>태스크 <small>${tasks.length}개</small></h2>
       ${[...sections].map(([topic, group]) => `${topic === p.name ? '' : `<h3>${esc(topic)}</h3>`}<ul>${group.map(task => `<li><button class="admin-scope-row" ${adminTaskButton(task.id, 'scope')}><strong>${esc(cleanWbs(task.title))}</strong>${planStatus(task)}</button></li>`).join('')}</ul>`).join('') || '<p>등록된 태스크가 없습니다.</p>'}
@@ -1481,7 +1474,7 @@ function closedSection(list) {
       list
         .map((p) => {
           const s = M.closedSummary(p, AX_DATA.demoAsOf);
-          return '<li><strong>' + esc(p.name) + '</strong>' + projectLifecycleButton(p) +
+          return '<li><div class="project-title-actions"><strong>' + esc(p.name) + '</strong>' + projectLifecycleButton(p) + '</div>' +
             (s.period ? '<span class="closed-period">' + esc(s.period) + '</span>' : '') +
             (s.outcome ? '<p>' + esc(s.outcome) + '</p>' : '') +
             (s.deliverables.length
@@ -2350,7 +2343,7 @@ function action(el) {
     render();
     const target = document.querySelector('#layout-schedule .unified-toggle[data-id="' + id + '"]');
     target?.scrollIntoView({ block: 'center' });
-    target?.focus({ preventScroll: true });
+    target?.querySelector('.wbs-title-toggle')?.focus({ preventScroll: true });
     return;
   }
   if (a === 'task' || a === 'summary-task' || a === 'drawer-step') correctionEditor = null;
@@ -2515,7 +2508,7 @@ function action(el) {
     } else state.project = state.project === id ? '' : id;
     state.tab = 'topic';
     history.pushState(null, '', state.project ? `#project/${id}` : '#home');
-    render(`[data-action="project"][data-id="${id}"]`);
+    render(`.wbs-title-toggle[data-id="${id}"]`);
     return;
   }
   if (a === 'record' || a === 'reveal') {

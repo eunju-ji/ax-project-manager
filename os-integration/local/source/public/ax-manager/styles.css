@@ -8683,24 +8683,7 @@ body[data-layout='layout-3'] .board-and-rail {
   pointer-events: none;
   z-index: 1;
 }
-.unified-timeline .timeline-lane .gantt-done {
-  position: absolute;
-  top: 50%;
-  display: grid;
-  place-items: center;
-  width: 13px;
-  height: 13px;
-  box-sizing: border-box;
-  border: 1.5px solid #7d9cc8;
-  border-radius: 50%;
-  background: var(--surface, #fff);
-  color: #4f74a8;
-  transform: translate(-30%, -50%);
-  z-index: 2;
-}
-.unified-timeline .timeline-lane .gantt-done svg {
-  stroke-width: 3.2;
-}
+
 
 /* In-place editing (2026-12-15): one visual language for dates, selects, text and actions.
    At rest a value reads as plain text; hover/focus shows a soft field. */
@@ -9451,3 +9434,47 @@ form .worklog-workers input[type="checkbox"] {
 .review-record .classification-form:not(.question-form) > label { flex: 1 1 100%; }
 .review-record .classification-form:not(.question-form) > details[open] { flex-basis: 100%; }
 .review-record .classification-form:not(.question-form) > details { border: 0; padding: 0; }
+
+.wbs-title-toggle {
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 0;
+}
+.wbs-title-actions, .project-title-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.wbs-title-actions {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.wbs-title-actions .wbs-title-toggle strong { overflow-wrap: anywhere; }
+.project-title-actions { justify-content: space-between; }
+.project-title-actions > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.edit-action.project-lifecycle {
+  flex: none;
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.lifecycle-short-label { display: none; }
+@media (max-width: 600px) {
+  .wbs-title-actions .project-lifecycle {
+    justify-content: center;
+    width: 36px;
+    min-height: 36px;
+    padding: 0;
+  }
+  .wbs-title-actions .lifecycle-short-label { display: inline; }
+  .wbs-title-actions .project-lifecycle[data-value="closed"] .lifecycle-label { display: none; }
+}

@@ -294,7 +294,7 @@ export default function AxProjectManagerApp() {
           hidden={panel !== 'work' && panel !== 'admin'}
           className={styles.frame}
           title={panel === 'admin' ? 'AX팀 프로젝트 관리장 관리자 화면' : 'AX팀 프로젝트 관리장 업무 화면'}
-          src={'/ax-manager/index.html?ui=20261223-8&workspaceId=' + encodeURIComponent(selected) + (panel === 'admin' ? '&view=admin' : '')}
+          src={'/ax-manager/index.html?ui=20261223-9&workspaceId=' + encodeURIComponent(selected) + (panel === 'admin' ? '&view=admin' : '')}
           referrerPolicy="same-origin"
         />
       )}

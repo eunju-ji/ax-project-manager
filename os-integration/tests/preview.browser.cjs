@@ -548,7 +548,7 @@ async function inlineEditing(browser) {
     check((await drawer.locator(".drawer-history > .ghost-add").innerText()).includes("작업 추가"), "작업 추가 버튼이 없습니다");
     await drawer.locator('[data-action="drawer-close"]').first().click();
     await drawer.waitFor({ state: "detached" });
-    // Gantt: open task keeps running to today, completed ends with a check.
+    // Gantt: open task keeps running to today, completed ends on its last day.
     const openProject = async (id) => {
       const toggle = page.locator(`.unified-toggle[data-id="${id}"]`);
       if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
@@ -560,7 +560,7 @@ async function inlineEditing(browser) {
     check((await row("T-mgr-ai").locator(".gantt-done").count()) === 0, "진행 중 태스크에 완료 표시가 있습니다");
     await openProject("P-search");
     check((await row("T-search-index").locator(".gantt-continue").count()) === 0, "완료 태스크가 오늘까지 이어집니다");
-    check((await row("T-search-index").locator(".gantt-done").count()) === 1, "완료 태스크에 완료 표시가 없습니다");
+    check((await row("T-search-index").locator(".gantt-done, .plan-status.completed svg").count()) === 0, "완료 태스크에 중복 체크가 있습니다");
     const legend = await page.locator(".gantt-legend").first().innerText();
     check(["실제 작업", "진행 중", "계획", "작업일"].every((w) => legend.includes(w)), "간트 범례: " + legend);
     if (errors.length) throw new Error(errors.join("\n"));
@@ -612,7 +612,7 @@ async function syncEverywhere(browser) {
     const n = (s, k) => Number(new RegExp(k + " (\\d+)").exec(s)?.[1]);
     check(n(after.progress, "완료") === n(before.progress, "완료") + 1, "프로젝트 완료 집계가 바뀌지 않았습니다");
     check(after.closed === before.closed && after.active === before.active, "태스크 완료가 프로젝트 개수를 바꿨습니다");
-    check(after.cap === 1 && after.cont === 0, "간트 끝 표시: " + JSON.stringify(after));
+    check(after.cap === 0 && after.cont === 0, "간트 끝 표시: " + JSON.stringify(after));
     check(after.status === "완료", "간트 상태: " + after.status);
     check(after.drawer.includes("완료일" + md), "상세 완료일: " + after.drawer);
     await drawer.locator("[data-inline-status]").selectOption("진행 중");

@@ -214,6 +214,8 @@ async function connectedBoard(browser) {
       if (response.status() !== 200) return route.fulfill({ response });
       const view = await response.json();
       const project = view.projects.find(p => p.id === "P-manager");
+      project.state = "active";
+      project.reopenedAt = "2026-12-08T00:00:00Z";
       project.tasks.forEach(task => { task.topic = project.name; });
       return route.fulfill({ response, json: view });
     });
@@ -225,6 +227,8 @@ async function connectedBoard(browser) {
     await page.waitForURL("**/ax-manager?view=admin&project=P-manager");
     const back = frame.locator('[data-action="admin-board"]');
     await back.waitFor();
+    await frame.locator(".admin-detail-intro dl div").filter({ has: frame.getByText("상태", { exact: true }) })
+      .getByText("진행 중", { exact: true }).waitFor();
     await frame.getByText("주간 보고 자료를 원장에서 만든다", { exact: true }).first().waitFor();
     const scope = frame.getByRole("heading", { name: "태스크 3개", exact: true }).locator("..");
     check(await scope.getByRole("button").count() === 3, "표시된 행 수와 원장의 태스크 수가 다릅니다");

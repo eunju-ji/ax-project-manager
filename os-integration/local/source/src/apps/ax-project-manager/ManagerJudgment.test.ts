@@ -110,7 +110,7 @@ async function open(responses: Array<(init?: RequestInit) => Response>, first = 
   return { doc, posts, fetch };
 }
 
-it('renders the progress bar, period, re-opened chip and the closed project section', async () => {
+it('renders the progress bar, period and the closed project section without a reopened badge', async () => {
   const { doc } = await open([]);
   const row = [...doc.querySelectorAll('.wbs-project-row')].find((r) =>
     r.textContent?.includes('진행 프로젝트'),
@@ -119,7 +119,7 @@ it('renders the progress bar, period, re-opened chip and the closed project sect
   expect(row.querySelectorAll('.progress-segments i')).toHaveLength(3);
   expect(row.querySelector('.wbs-period')?.textContent).toContain('12/1~12/6');
   expect(row.querySelector('.wbs-period')?.textContent).toContain('마지막 활동 3일 전');
-  expect(row.textContent).toContain('다시 열림');
+  expect(row.textContent).not.toContain('다시 열림');
   const other = [...doc.querySelectorAll('.wbs-project-row')].find((r) =>
     r.textContent?.includes('다른 진행 프로젝트'),
   )!;

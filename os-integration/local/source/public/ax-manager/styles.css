@@ -8372,19 +8372,6 @@ body[data-layout='layout-3'] .board-and-rail {
 .progress-metric .progress-detail { white-space: nowrap; }
 .wbs-period .last-activity { display: block; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .unified-timeline .wbs-period:has(.last-activity) { display: grid; gap: 2px; }
-.reopened-chip {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 0 6px;
-  border-radius: 4px;
-  background: #e8f1fa;
-  color: #254c76;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.6;
-  vertical-align: middle;
-}
-
 /* Closed projects: a folded list below the table. */
 .closed-projects { margin-top: 20px; }
 .closed-projects > h2 { margin: 0; font-size: var(--t5); }

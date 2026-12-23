@@ -285,9 +285,6 @@ function projectStatusNote(p, status) {
   const n = p.tasks.filter(t => M.taskState(effectiveTask(t), AX_DATA.demoAsOf) === status).length;
   return n ? `<small class="status-note ${status}">${status === 'late' ? '지연' : '확인 필요'} ${n}건</small>` : '';
 }
-function reopenedChip(p) {
-  return p.reopenedAt && p.state !== 'closed' ? '<span class="reopened-chip">다시 열림</span>' : '';
-}
 function projectSignals(p) {
   return (
     '<span class="project-signals">' +
@@ -941,7 +938,6 @@ function wbsTimeline(list) {
           '</strong></button>' +
           (open ? projectLifecycleButton(p) : '') +
           '</span>' +
-          reopenedChip(p) +
           '<small>태스크 ' +
           p.tasks.length +
           ' · 기록 ' +
@@ -1360,7 +1356,7 @@ function adminProjectDetail(p) {
     sections.get(topic).push(task);
   }
   const kind = KINDS.find(([key]) => key === projectKind(p))?.[1];
-  const projectState = { closed: '종료', closing: '종료 검토 중', active: p.reopenedAt ? '다시 열림' : '진행 중' }[p.state];
+  const projectState = { closed: '종료', closing: '종료 검토 중', active: '진행 중' }[p.state];
   const files = M.sortedSources(p.files);
   return `<section class="admin-view admin-detail">
     <button class="admin-back" data-action="admin-board">${icon('back', 15)} 프로젝트 이동</button>

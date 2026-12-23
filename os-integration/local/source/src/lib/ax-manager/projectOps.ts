@@ -115,6 +115,12 @@ export function mergePersons(
     const people = Array.isArray(t.assigned_person_ids) ? t.assigned_person_ids : [];
     apply(ctx, 'tasks', t, {
       assignee_id: swap(t.assignee_id),
+      ...(Array.isArray(t.auto_creator_ids) && t.auto_creator_ids.some(id => merged.has(id))
+        ? { auto_creator_ids: [...new Set(t.auto_creator_ids.map(swap))] }
+        : {}),
+      ...(Array.isArray(t.explicit_assignee_ids) && t.explicit_assignee_ids.some(id => merged.has(id))
+        ? { explicit_assignee_ids: [...new Set(t.explicit_assignee_ids.map(swap))] }
+        : {}),
       ...(people.some((id) => merged.has(id))
         ? { assigned_person_ids: [...new Set(people.map(swap))] }
         : {}),

@@ -668,7 +668,7 @@ describe('team evidence judgment', () => {
     const result = await judgeTeam(prior, [evidence]);
     expect(makeView(result).projects[0].tasks).toHaveLength(1);
     expect(result).toMatchObject({
-      autoEvidence: [{ outcome: 'linked', rulesVersion: 'ax-team-v11' }],
+      autoEvidence: [{ outcome: 'linked', rulesVersion: 'ax-team-v12' }],
     });
     expect(await judgeTeam(result, [evidence])).toBe(result);
   });
@@ -1009,6 +1009,26 @@ describe('v6 judgment apply', () => {
     expect(data.autoEvidence[0]).toMatchObject({ outcome: 'linked' });
   });
 
+  it('replaces joint assignments while keeping independent creator evidence', async () => {
+    const names = ['합성 가', '합성 나', '합성 다'];
+    const quote = names.join(', ') + '에게 검토 배정';
+    const joint = { ref: 0, quote };
+    reply(response([{ ...planned, owner: names[0], proofs: [joint],
+      plan: { assignees: [...names, '근거외'], proof: joint } }]));
+    const record = { ...meeting, text: quote, creator: { name: names[2], principal: 'test-writer' } };
+    const first = await judgeTeam(snap(), [record]);
+    const data = first as unknown as Ledger;
+    const ids = names.map(name => data.persons.find(p => p.display_name === name)!.person_id);
+    expect(data.tasks[0].explicit_assignee_ids).toEqual(ids);
+    const replacement = { ref: 0, quote: names[0] + '에게 검토 재배정' };
+    reply(response([{ ...planned, owner: names[0], taskId: String(data.tasks[0].task_id), proofs: [replacement],
+      plan: { assignee: names[0], proof: replacement } }]));
+    const changed = await judgeTeam(first, [{ ...meeting, text: replacement.quote, revision: '2' }]) as unknown as Ledger;
+    expect(changed.tasks[0].explicit_assignee_ids).toEqual([ids[0]]);
+    expect(new Set(changed.tasks[0].assigned_person_ids as string[])).toEqual(new Set([ids[0], ids[2]]));
+    expect(changed.worklogs).toHaveLength(0);
+  });
+
   it('work flips planned', async () => {
     reply(response([planned]));
     const first = (await judgeTeam(snap(), [meeting])) as unknown as Ledger;
@@ -1082,7 +1102,7 @@ describe('v6 judgment apply', () => {
     });
     const asked = (await judgeTeam(snap(), [evidence])) as unknown as Ledger;
     const receipt = asked.autoEvidence[0];
-    expect(receipt).toMatchObject({ outcome: 'question', rulesVersion: 'ax-team-v11' });
+    expect(receipt).toMatchObject({ outcome: 'question', rulesVersion: 'ax-team-v12' });
     const review = asked.reviews.find((r) => r.review_id === receipt.reviewId);
     expect(review).toMatchObject({
       kind: 'classification',

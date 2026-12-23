@@ -50,6 +50,7 @@ async function main() {
         if (variant === "local") {
           await page.route("**/api/ax-manager/work*", async route => {
             const response = await route.fetch();
+            if (response.status() === 304) return route.fulfill({ response });
             const view = await response.json();
             const project = view.projects.find(p => p.id === "P-drive");
             const guide = project.tasks.find(t => t.id === "T-drive-guide");
@@ -93,19 +94,13 @@ async function main() {
             "기한 준수 컬럼이 표시되었습니다",
           );
           const row = table.locator('.summary-task-row[data-task="T-mgr-weekly"]');
-          for (const id of ["T-drive-2", "T-search-eval", "T-mgr-weekly", "T-mgr-sheet", "T-search-report"])
-            check(await table.locator(`.summary-task-row[data-task="${id}"]`).count() === 1, "기간 작업·예정 태스크 누락 또는 중복: " + id);
-          check(!await table.locator('.summary-task-row[data-task="T-mgr-ai"]').count(), "기간 밖의 오래된 태스크가 상세에 있습니다");
+          for (const id of ["T-drive-2", "T-search-eval", "T-mgr-weekly"])
+            check(await table.locator(`.summary-task-row[data-task="${id}"]`).count() === 1, "기간 작업 태스크 누락 또는 중복: " + id);
+          check(await table.locator(".summary-task-row").count() === 3, "선택 기간 작업 기록이 없는 태스크가 포함됐습니다");
           check((await row.locator("td").nth(4).innerText()) === "12/7 ~ 12/16", "계획 기간이 계획 날짜가 아닙니다");
           check((await row.locator("td").nth(5).innerText()) === "12/8~12/14", "실제 기간이 작업 기간이 아닙니다");
-          const undated = weekly.locator(".summary-undated");
-          await undated.locator("summary").click();
           check(!await table.locator('[data-task="T-undated"]').count(), "날짜 미상 작업이 기간 작업으로 집계됐습니다");
-          await undated.getByRole("button", { name: /작업자와 날짜 확인용/ }).click();
-          const drawer = page.locator(".task-drawer");
-          await drawer.getByText("작업자 1", { exact: true }).waitFor();
-          await drawer.locator('[data-action="drawer-close"]').first().click();
-          await drawer.waitFor({ state: "detached" });
+          check(!await weekly.locator('.summary-undated').count(), "기간 밖 확인 목록이 표시됐습니다");
         }
         await page.screenshot({
           path: path.join(output, variant + ".png"),
@@ -218,7 +213,7 @@ async function editInPlace(browser, output) {
     await page.goto("http://127.0.0.1:" + server.address().port);
     const detail = await openDetail(page);
     const row = id => detail.locator(`.summary-task-row[data-task="${id}"]`);
-    await row("T-mgr-sheet").click();
+    await row("T-mgr-weekly").click();
     const drawer = page.locator(".task-drawer");
     const eta = drawer.locator('[data-inline="eta"]');
     check(!(await eta.evaluate(e => /needs-/.test(e.className))), "종료 예정에 확인 표시가 남아 있습니다");
@@ -226,7 +221,7 @@ async function editInPlace(browser, output) {
     await eta.dispatchEvent("change");
     await page.waitForFunction(() => document.querySelector('.task-drawer [data-inline="eta"]')?.defaultValue === "2026-12-19");
     await drawer.locator('[data-action="drawer-close"]').first().click();
-    check((await row("T-mgr-sheet").innerText()).includes("12/19"), "태스크 상세에 바뀐 종료 예정이 표시되지 않았습니다");
+    check((await row("T-mgr-weekly").innerText()).includes("12/19"), "태스크 상세에 바뀐 종료 예정이 표시되지 않았습니다");
     check(!(await scheduleTagCount(page)), "일정이 확인 태그로 남아 있습니다");
     // Three sections; the empty 본부 group is shown to an admin.
     const kinds = await page.locator(".project-kind").evaluateAll((s) => s.map((x) => x.dataset.kind));
@@ -270,8 +265,8 @@ async function editInPlace(browser, output) {
     await drawer.locator('.entry-checks [data-inline-worklog="performed_at"]').fill("2026-12-14");
     await drawer.locator('.entry-checks [data-inline-worklog="performed_at"]').dispatchEvent("change");
     await drawer.locator('.entry-checks [data-inline-worklog="performed_at"]').waitFor({ state: "detached" });
-    check((await row("T-drive-guide").innerText()).includes("작업자 미상"), "담당자를 지정하자 작업자 미상 기록이 가려졌습니다");
-    const editWorkers = drawer.locator('.entry-checks [data-mode="edit"][data-entity="worklog"]');
+    check(!(await row("T-drive-guide").innerText()).includes("작업자 미상"), "단일 작업의 명시 배정 후에도 작업자 미상이 표시됩니다");
+    const editWorkers = drawer.locator('.drawer-entry [aria-label="작업 수정"]');
     await editWorkers.click();
     const workerForm = drawer.locator("#correction-form");
     for (const id of ["p-kim", "p-park"]) await workerForm.locator(`input[name="owners"][value="${id}"]`).check();
@@ -536,8 +531,8 @@ async function syncEverywhere(browser) {
         const chip = (k) => Number(document.querySelector(`[data-action="project-status"][data-value="${k}"] span`)?.textContent);
         return {
           progress: document.querySelector('.unified-toggle[data-id="P-manager"] .wbs-progress')?.textContent || "",
-          done: chip("completed"),
-          late: chip("late") + chip("active") + chip("needs_check"),
+          closed: chip("closed"),
+          active: chip("active"),
           cap: gantt?.querySelectorAll(".gantt-done").length,
           cont: gantt?.querySelectorAll(".gantt-continue").length,
           status: gantt?.querySelector(".plan-status")?.textContent.trim(),
@@ -556,14 +551,14 @@ async function syncEverywhere(browser) {
     const after = await snapshot();
     const n = (s, k) => Number(new RegExp(k + " (\\d+)").exec(s)?.[1]);
     check(n(after.progress, "완료") === n(before.progress, "완료") + 1, "프로젝트 완료 집계가 바뀌지 않았습니다");
-    check(after.done === before.done + 1 && after.late === before.late - 1, "상태 필터 수: " + JSON.stringify([before, after].map((x) => [x.done, x.late])));
+    check(after.closed === before.closed && after.active === before.active, "태스크 완료가 프로젝트 개수를 바꿨습니다");
     check(after.cap === 1 && after.cont === 0, "간트 끝 표시: " + JSON.stringify(after));
     check(after.status === "완료", "간트 상태: " + after.status);
     check(after.drawer.includes("완료일" + md), "상세 완료일: " + after.drawer);
     await drawer.locator("[data-inline-status]").selectOption("진행 중");
     await page.waitForFunction((id) => projects.flatMap((p) => p.tasks).find((t) => t.id === id)?.status !== "completed", id);
     const back = await snapshot();
-    for (const k of ["progress", "done", "late", "cap", "cont", "status"])
+    for (const k of ["progress", "closed", "active", "cap", "cont", "status"])
       check(back[k] === before[k], `되돌린 뒤 ${k}: ${before[k]} → ${back[k]}`);
     // Date edit: plan due moves the gantt plan outline.
     const planStyle = () => page.evaluate((id) => document.querySelector(`[data-gantt-task="${id}"] .gantt-plan`)?.getAttribute("style") || "", id);
@@ -596,8 +591,7 @@ async function syncEverywhere(browser) {
       await drawer.getByText(title, { exact: true }).first().waitFor();
     };
     await addWork("지난주 형식 확인", "2026-12-10");
-    await rosterRow.getByText("지난주부터 진행").waitFor();
-    check((await rosterRow.locator("td").last().innerText()) === "0", "지난주 기록이 이번 주 작업 건수에 포함됐습니다");
+    check(await rosterRow.count() === 0, "지난주에만 작업한 태스크가 이번 주에 표시됐습니다");
     await addWork("연결 검토 재개", "2026-12-14");
     check((await rosterRow.locator("td").last().innerText()) === "1", "재개한 작업이 기간 작업에 포함되지 않았습니다");
     check(await rosterRow.count() === 1, "재개한 태스크가 두 번 표시됐습니다");

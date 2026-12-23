@@ -83,7 +83,7 @@ export const tabNames = Object.keys(nativeTabs) as Tab[];
 type Value = string | number | null;
 export type OutputRow = { key: string; cells: Value[] };
 type Raw = Record<string, unknown>;
-type Log = { id: string; owner: string; owners?: string[]; title: string; performedAt: string; sourceId?: string };
+type Log = { assignmentNames?: string[]; id: string; owner: string; owners?: string[]; title: string; performedAt: string; sourceId?: string };
 type Task = {
   assignedPersonIds?: string[];
   id: string;
@@ -283,7 +283,7 @@ export function projectSheet(dataset: object) {
           '작업 기록',
           l.id,
           dateCell(l.performedAt),
-          (l.owners ?? [l.owner]).join(', '),
+          l.assignmentNames?.length ? l.assignmentNames.join(', ') + ' (태스크 배정)' : (l.owners ?? [l.owner]).join(', '),
           p.name,
           t.title,
           l.title,

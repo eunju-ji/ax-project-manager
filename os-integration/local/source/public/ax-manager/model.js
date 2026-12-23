@@ -1,6 +1,11 @@
 /* Shared, dependency-free date and resource calculations. */
 (function (root) {
   const categories = ['기획·설계', '조사·분석', '제작·구현', '검증', '운영·지원'];
+  const displayCategories = [...categories, '미분류'];
+  function taskCategory(task) {
+    const value = task.category ?? task.topic;
+    return categories.includes(value) ? value : '미분류';
+  }
   const koreaDate = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
   });
@@ -261,26 +266,11 @@
     }
     return dates.length ? { start: dates[0], end: dates.at(-1), activity: true } : null;
   };
-  const periodTasks = (projects, range, owner = '전체', currentTeamWeek = false) => {
-    const lastWeek = weekRange(range.start, -1);
-    const upcoming = { start: range.start, end: addDays(range.end, 7) };
-    return projects.flatMap((project) => project.tasks.flatMap((task) => {
-      if (weekWork(task, range).some((log) => owner === '전체' || worklogOwners(log).includes(owner)))
-        return [{ project, task }];
-      if (!currentTeamWeek || owner !== '전체' || project.state === 'closed' ||
-          !eligible(task) || ['completed', 'cancelled'].includes(task.status)) return [];
-      if (weekWork(task, lastWeek).length) return [{ project, task, reason: '지난주부터 진행' }];
-      const assignedPlan = task.status === 'planned' && !day(task.startDate) && !day(task.dueDate) &&
-        (knownOwner(task.owner) || task.assignedPersonIds?.length || task.assignedAt);
-      return overlaps(task, upcoming) || assignedPlan ? [{ project, task, reason: '예정' }] : [];
-    }));
-  };
-  const undatedUnattributedTasks = (projects, listedIds) => projects.flatMap((project) =>
-    countable(project).filter((task) => project.state !== 'closed' && task.status !== 'completed' &&
-      !listedIds.has(task.id) && (task.subtasks || []).some((log) =>
-        (!day(log.performedAt) || log.performedAtPrecision === 'unknown') && !worklogOwners(log).length
-      )).map((task) => ({ project, task }))
-  );
+  const periodTasks = (projects, range, owner = '전체') =>
+    projects.flatMap(project => project.tasks
+      .filter(task => weekWork(task, range).some(log =>
+        owner === '전체' || worklogOwners(log).includes(owner)))
+      .map(task => ({ project, task })));
   const particle = (name, vowel, consonant) => {
     const c = name.charCodeAt(name.length - 1);
     return c >= 44032 && c <= 55203 ? ((c - 44032) % 28 ? consonant : vowel) : vowel;
@@ -292,6 +282,7 @@
       .replace(/[:：]/g, ' ')
       .trim();
   const summaryVerbs = {
+    미분류: ['진행했습니다', '진행하고'],
     '기획·설계': ['정리했습니다', '정리하고'],
     '조사·분석': ['조사했습니다', '조사하고'],
     '제작·구현': ['만들었습니다', '만들고'],
@@ -332,7 +323,7 @@
                   ? ownerName(person) + particle(ownerName(person), '는', '은')
                   : '담당자 미정은') + ' '
               : '';
-        const topic = (r) => (summaryVerbs[r.task.topic] ? r.task.topic : '운영·지원');
+        const topic = (r) => taskCategory(r.task);
         if (work.length > 3) {
           const labels = [...new Set(work.map(summaryLabel))].slice(0, 2),
             types = [...new Set(work.map(topic))];
@@ -744,11 +735,12 @@
     stageStates,
     particle,
     periodTasks,
-    undatedUnattributedTasks,
     workSummary,
     taskSchedule,
     plannedRange,
     categories,
+    displayCategories,
+    taskCategory,
     day,
     addDays,
     weekRange,

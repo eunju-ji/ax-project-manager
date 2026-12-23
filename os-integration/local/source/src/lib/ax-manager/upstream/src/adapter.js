@@ -106,6 +106,25 @@
       return groups;
     };
     const logsByTask = groupBy(logs, (log) => log.task_id);
+    const manualAssignees = new Map();
+    for (const change of data.history || []) {
+      if (change.entity_type === 'tasks' && change.result === 'applied' &&
+          /^human correction (create|update)$/.test(change.reason) &&
+          change.before?.assignee_id !== change.after?.assignee_id) {
+        manualAssignees.set(change.entity_id, change.after?.assignee_id);
+      }
+    }
+    for (const [taskId, taskLogs] of logsByTask) {
+      if (taskLogs.length !== 1) continue;
+      const task = taskMap.get(taskId);
+      const log = taskLogs[0];
+      // A saved selection, including an empty one, takes precedence over task assignment.
+      if (!task || Array.isArray(log.performer_ids) || performerIds(log).length) continue;
+      const explicit = task.explicit_assignee_ids ??
+        (task.auto_assignee_credit?.role === 'assignee' || manualAssignees.get(taskId) === task.assignee_id ? [task.assignee_id] : []);
+      const ids = Array.isArray(explicit) ? [...new Set(explicit.filter(id => owner(id)))] : [];
+      if (ids.length) taskLogs[0] = { ...log, assignmentIds: ids };
+    }
     const linksByProject = groupBy(links, (link) => taskMap.get(link.taskId).project_id);
     const bestWorklogLink = new Map();
     for (const link of links) {
@@ -211,6 +230,7 @@
             ...execution(t, logsByTask.get(t.task_id) || []),
             title: t.title,
             description: t.description || undefined,
+            category: t.category,
             topic: t.category,
             summary: t.summary || '',
             detail: t.completion_criteria || '',
@@ -218,7 +238,7 @@
             weeklySummary: t.weekly_summary || '',
             owner: owner(t.assignee_id),
             ownerId: owner(t.assignee_id) ? t.assignee_id : '',
-            assignedPersonIds: (t.assigned_person_ids || []).filter(id => owner(id)),
+            assignedPersonIds: [...new Set([...(t.assigned_person_ids || []), ...(t.explicit_assignee_ids || [])])].filter(id => owner(id)),
             createdAt: t.created_at || '',
             subtasks: (logsByTask.get(t.task_id) || [])
               .map((w) => {
@@ -234,6 +254,7 @@
                   id: w.worklog_id,
                   title: w.title || w.summary,
                   summary: w.summary,
+                  ...(w.assignmentIds ? { ownerBasis: 'task-assignment', assignmentIds: w.assignmentIds, assignmentNames: w.assignmentIds.map(owner) } : {}),
                   owners: performerIds(w).map(owner).filter(Boolean),
                   ownerIds: performerIds(w).filter(id => owner(id)),
                   owner: owner(w.performer_id),

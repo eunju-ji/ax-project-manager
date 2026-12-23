@@ -124,6 +124,8 @@ function correctPerson(dataset,input,actor,id,now,role){
   const people=Array.isArray(t.assigned_person_ids)?t.assigned_person_ids:[];
   const values={};
   if(t.assignee_id===from)values.assignee_id=to;
+  if(t.auto_creator_ids?.includes(from))values.auto_creator_ids=[...new Set(t.auto_creator_ids.map(swap))];
+  if(t.explicit_assignee_ids?.includes(from))values.explicit_assignee_ids=[...new Set(t.explicit_assignee_ids.map(swap))];
   if(people.includes(from))values.assigned_person_ids=[...new Set(people.map(swap))];
   if(Object.keys(values).length)touch('tasks','task_id',t,values,reason);
  }
@@ -181,6 +183,15 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
   values.performer_id=values.performer_ids[0]||'unknown';
   delete values.owner;delete values.owners;
  }
+ if(entity==='task'&&'owner'in values){
+  const previous=new Set(before?.explicit_assignee_ids || []);
+  const current=values.owner&&values.owner!=='unknown'?[values.owner]:[];
+  values.explicit_assignee_ids=current;
+  values.assigned_person_ids=[...new Set([
+   ...(before?.assigned_person_ids || []).filter(id=>!previous.has(id)),
+   ...(before?.auto_creator_ids || []),...current,
+  ])];
+ }
  if('owner'in values){values[entity==='task'?'assignee_id':'performer_id']=values.owner;delete values.owner;}
  if(entity==='task'&&'status'in values)values.status=values.status==='완료'?'completed':'in_progress';
  if(entity==='task'&&values.status==='in_progress')values.completed_at=null;
@@ -192,7 +203,8 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
   if(op==='create'&&(!fields.title||!fields.project_id||!fields.owner))fail('required_field');
   if(after.start_date&&after.due_date&&after.start_date>after.due_date)fail('invalid_range');
   if(after.status==='completed'&&!date(after.completed_at))fail('completion_date_required');
-  after.status||='in_progress';after.category||='제작·구현';after.plan_source||='activity';
+  after.status||='in_progress';after.plan_source||='activity';
+  if(op==='create')after.category||='제작·구현';
   if(after.status!=='completed')after.completed_at=null;
  }
  if(entity==='worklog'&&op!=='remove'){

@@ -541,6 +541,9 @@ main {
 .category-4 {
   background: var(--c4);
 }
+.category-5 {
+  background: var(--muted);
+}
 .person-records .record-dot {
   margin-top: 4px;
 }
@@ -6984,6 +6987,16 @@ body[data-keyboard-navigation] .searchbox input:focus-visible {
 .status-filters button span {
   font-variant-numeric: tabular-nums;
   margin-left: 4px;
+}
+.project-navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.project-navigation h2 {
+  margin: 0;
+  font-size: var(--t5);
 }
 .project-toolbar .toolbar-filters {
   flex-wrap: wrap;

@@ -42,6 +42,7 @@ const task = z
         eta: day.optional(),
         assignedAt: day.optional(),
         assignee: label.optional(),
+        assignees: z.array(label).optional(),
         proof,
         weekly: summary.optional(),
         wbsCode: z.string().trim().min(1).max(16).optional(),

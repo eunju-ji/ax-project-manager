@@ -716,10 +716,10 @@ function dueLabel(t) {
   return `<span class="due-label ${urgency}">마감 ${Number(t.dueDate.slice(5, 7))}/${Number(t.dueDate.slice(8))}${urgency === 'late' ? ' · 지연' : urgency === 'needs_check' ? ' · 확인 필요' : ''}</span>`;
 }
 function progressCounts(value) {
-  return '완료 ' + value.done + ' · 진행 ' + value.active + ' · 예정 ' + value.planned;
+  return ['완료 ' + value.done, '진행 ' + value.active, '예정 ' + value.planned];
 }
 function progressCaption(value) {
-  return progressCounts(value);
+  return progressCounts(value).join(' · ');
 }
 // Three segments: done (dark), active (light), planned (empty track).
 function progressMetric(value) {
@@ -728,7 +728,7 @@ function progressMetric(value) {
     '<i class="seg-done" style="width:' + share(value.done) + '%"></i>' +
     '<i class="seg-active" style="width:' + share(value.active) + '%"></i>' +
     '<i class="seg-planned" style="width:' + share(value.planned) + '%"></i>' +
-    '</span><small class="progress-detail">' + progressCounts(value) + '</small></span>';
+    '</span><small class="progress-detail">' + progressCounts(value).map(count => '<span class="metric-count">' + esc(count) + '</span>').join(' · ') + '</small></span>';
 }
 function projectInfo(p) {
   const progress = M.executionProgress({ ...p, tasks: p.tasks.map(effectiveTask) }, AX_DATA.demoAsOf);
@@ -868,7 +868,7 @@ function periodCell(p) {
   const work = projectWork(p);
   if (work) period.label = M.periodText(work.start, work.end);
   if (period.label === '일정 미정') period.label = '–';
-  return esc(period.label) + (period.activity ? '<small class="last-activity">' + esc(period.activity) + '</small>' : '');
+  return esc(period.label) + (period.activity ? '<small class="last-activity">' + esc(period.activity).replace(/(\d+일 전)$/, '<span class="activity-age">$1</span>') + '</small>' : '');
 }
 function wbsTimeline(list) {
   const month = M.monthRange(AX_DATA.demoAsOf, state.timelineMonth),
@@ -938,7 +938,6 @@ function wbsTimeline(list) {
           '">' +
           esc(p.name) +
           '</strong></button>' +
-          (open ? projectLifecycleButton(p) : '') +
           '</span>' +
           '<small>태스크 ' +
           p.tasks.length +
@@ -995,9 +994,9 @@ function wbsTimeline(list) {
           (open
             ? '<div class="wbs-expanded" id="project-' +
               p.id +
-              '"><p class="wbs-description">' +
+              '"><header class="wbs-overview"><p class="wbs-description">' +
               esc(p.desc) +
-              '</p>' +
+              '</p>' + projectLifecycleButton(p) + '</header>' +
               taskTimeline(p, month) +
               (correctionEditor?.entity === 'task' &&
               correctionEditor.op === 'create' &&
@@ -1281,7 +1280,7 @@ function projectLifecycleButton(p) {
   if (!editable() || !isAdmin()) return '';
   const closed = p.state === 'closed';
   const label = closed ? '다시 진행' : '프로젝트 완료';
-  return `<button type="button" class="edit-action project-lifecycle manager-action action-subtle" data-action="project-lifecycle" data-id="${esc(p.id)}" data-value="${closed ? 'active' : 'closed'}" title="${label}" aria-label="${esc(p.name)} ${label}" ${saving ? 'disabled' : ''}>${icon(closed ? 'resume' : 'flag', 12)}<span class="lifecycle-label">${label}</span>${closed ? '' : '<span class="lifecycle-short-label">완료</span>'}</button>`;
+  return `<button type="button" class="edit-action project-lifecycle manager-action action-primary" data-action="project-lifecycle" data-id="${esc(p.id)}" data-value="${closed ? 'active' : 'closed'}" title="${label}" aria-label="${esc(p.name)} ${label}" ${saving ? 'disabled' : ''}>${icon(closed ? 'resume' : 'flag', 15)}<span class="lifecycle-label">${label}</span></button>`;
 }
 function projectDetail(p) {
   return ganttSources(p);
@@ -1362,10 +1361,10 @@ function adminProjectDetail(p) {
   const files = M.sortedSources(p.files);
   return `<section class="admin-view admin-detail">
     <button class="admin-back" data-action="admin-board">${icon('back', 15)} 프로젝트 이동</button>
-    <header class="admin-detail-intro"><div class="project-title-actions"><h1 id="admin-heading" tabindex="-1">${esc(p.name)}</h1>${projectLifecycleButton(p)}</div>
+    <header class="admin-detail-intro"><h1 id="admin-heading" tabindex="-1">${esc(p.name)}</h1>
       ${purpose.map(line => `<p>${esc(line)}</p>`).join('')}
       ${p.outcome && !purpose.includes(p.outcome) ? `<p><strong>결과</strong> ${esc(p.outcome)}</p>` : ''}
-      <dl>${[['담당', ownerName(p.owner) || '미정'], ['분류', kind], ['상태', projectState]].filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+      <div class="admin-status-actions"><dl>${[['담당', ownerName(p.owner) || '미정'], ['분류', kind], ['상태', projectState]].filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${projectLifecycleButton(p)}</div>
       <span role="status">${esc(saveStatus)}</span>
     </header><div class="admin-detail-columns">
     <section class="admin-detail-block"><h2>태스크 <small>${tasks.length}개</small></h2>
@@ -1472,7 +1471,7 @@ function closedSection(list) {
       list
         .map((p) => {
           const s = M.closedSummary(p, AX_DATA.demoAsOf);
-          return '<li><div class="project-title-actions"><strong>' + esc(p.name) + '</strong>' + projectLifecycleButton(p) + '</div>' +
+          return '<li><div class="closed-project-info"><strong>' + esc(p.name) + '</strong>' +
             (s.period ? '<span class="closed-period">' + esc(s.period) + '</span>' : '') +
             (s.outcome ? '<p>' + esc(s.outcome) + '</p>' : '') +
             (s.deliverables.length
@@ -1484,7 +1483,7 @@ function closedSection(list) {
                   .join('') +
                 '</span>'
               : '') +
-            '</li>';
+            '</div>' + projectLifecycleButton(p) + '</li>';
         })
         .join('') +
       '</ul>'

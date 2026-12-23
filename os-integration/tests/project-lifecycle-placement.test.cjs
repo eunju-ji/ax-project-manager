@@ -9,12 +9,13 @@ test('project title, pin and completion are separate controls on desktop and mob
   let browser;
   try {
     browser = await chromium.launch({ channel: 'msedge', headless: true });
-    for (const width of [1280, 390]) {
+    for (const width of [1280, 390, 320]) {
       const page = await browser.newPage({ viewport: { width, height: 800 } });
       await page.goto('http://127.0.0.1:' + server.address().port);
       const row = page.locator('.unified-toggle[data-id="P-drive"]');
       const title = row.locator('.wbs-title-toggle');
-      const complete = row.locator('[data-action="project-lifecycle"]');
+      const overview = page.locator('#project-P-drive > .wbs-overview');
+      const complete = overview.locator('[data-action="project-lifecycle"]');
       await title.waitFor();
       if (await title.getAttribute('aria-expanded') === 'true') await title.press('Enter');
       assert.equal(await complete.count(), 0);
@@ -22,11 +23,13 @@ test('project title, pin and completion are separate controls on desktop and mob
       await complete.waitFor();
       await title.locator('strong').evaluate(el => { el.textContent = '긴 합성 프로젝트 이름으로 제목 줄바꿈 확인'; });
       await complete.scrollIntoViewIfNeeded();
-      assert.equal((await complete.innerText()).trim(), width <= 600 ? '완료' : '프로젝트 완료');
-      const titleBox = await title.boundingBox();
+      assert.equal((await complete.innerText()).trim(), '\uD504\uB85C\uC81D\uD2B8 \uC644\uB8CC');
+      assert.equal(await row.locator('.project-lifecycle').count(), 0);
+      const descBox = await overview.locator('.wbs-description').boundingBox();
       const actionBox = await complete.boundingBox();
-      assert.ok(titleBox.x + titleBox.width <= actionBox.x);
-      assert.ok(actionBox.y < titleBox.y + titleBox.height && titleBox.y < actionBox.y + actionBox.height);
+      assert.ok(descBox.x + descBox.width <= actionBox.x);
+      assert.ok(descBox.y < actionBox.y + actionBox.height && actionBox.y < descBox.y + descBox.height);
+      assert.ok(actionBox.height >= (width <= 600 ? 44 : 36));
       assert.ok(await complete.evaluate(el => {
         const box = el.getBoundingClientRect();
         return !el.parentElement.closest('button,[role=button]') &&
@@ -43,9 +46,10 @@ test('project title, pin and completion are separate controls on desktop and mob
         const css = getComputedStyle(el);
         return { bg: css.backgroundColor, ink: css.color, opacity: css.opacity };
       });
-      assert.equal(await complete.locator('svg').isVisible(), width > 600);
+      assert.equal(await complete.locator('svg').isVisible(), true);
       const rest = await paint(complete);
-      assert.notEqual(rest.bg, 'rgba(0, 0, 0, 0)');
+      assert.equal(rest.bg, 'rgb(37, 63, 97)');
+      assert.equal(rest.ink, 'rgb(255, 255, 255)');
       await complete.hover();
       assert.notEqual((await paint(complete)).bg, rest.bg);
       await page.mouse.down();
@@ -54,7 +58,9 @@ test('project title, pin and completion are separate controls on desktop and mob
       await page.mouse.up();
       assert.notEqual(pressed.bg, rest.bg);
       await title.focus();
-      await page.keyboard.press('Tab');
+      for (let tab = 0; tab < 4 && !await complete.evaluate(el => el === document.activeElement); tab++) {
+        await page.keyboard.press('Tab');
+      }
       assert.ok(await complete.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle === 'solid'));
       await complete.evaluate(el => { el.disabled = true; });
       await complete.hover({ force: true });
@@ -62,6 +68,12 @@ test('project title, pin and completion are separate controls on desktop and mob
       assert.equal(disabled.bg, rest.bg);
       assert.equal(disabled.ink, rest.ink);
       assert.ok(Number(disabled.opacity) < 1);
+      await complete.evaluate(el => { el.disabled = false; });
+      await complete.press('Enter');
+      const resume = page.locator('.closed-projects-list li > .project-lifecycle[data-id="P-drive"][data-value="active"]');
+      await resume.waitFor();
+      await resume.press('Space');
+      await complete.waitFor();
       const addTask = page.locator('#project-P-drive > .ghost-add');
       await addTask.click();
       const save = page.locator('#correction-form .inline-save');
@@ -79,6 +91,8 @@ test('project title, pin and completion are separate controls on desktop and mob
       assert.notEqual((await paint(save)).bg, (await paint(cancel)).bg);
       await cancel.click();
       assert.equal(await save.count(), 0);
+      await page.goto('http://127.0.0.1:' + server.address().port + '/ax-manager/index.html?workspaceId=preview&view=admin#admin-project/P-drive');
+      await page.locator('.admin-status-actions .project-lifecycle').waitFor();
       await page.close();
     }
   } finally {

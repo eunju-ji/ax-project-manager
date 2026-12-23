@@ -38,7 +38,7 @@ async function checkOverviewColumns(page) {
   const initiallyOpen = await project.getAttribute("aria-expanded") === "true";
   if (!initiallyOpen) await project.click();
   const viewport = page.viewportSize();
-  for (const width of [1536, 390]) {
+  for (const width of [1536, 1024, 834, 601, 600, 390]) {
     await page.setViewportSize({ width, height: viewport.height });
     const cells = await project.evaluate((toggle) => {
       const grid = toggle.closest(".timeline-grid");
@@ -52,11 +52,69 @@ async function checkOverviewColumns(page) {
     });
     check(cells.every(row => JSON.stringify(row) === JSON.stringify(cells[0])),
       `WBS ${width}px 헤더·프로젝트·태스크 열 불일치: ${JSON.stringify(cells)}`);
-    const expected = width === 390 ? [173, null, null, 94] : [343, 84, 92, 128];
+    const expected = width <= 600 ? [173, null, null, 94] : [343, 84, 92, 128];
     check(JSON.stringify(cells[0].map(rect => rect?.[1] ?? null)) === JSON.stringify(expected),
       `WBS ${width}px 열 너비 또는 숨김 열이 다릅니다`);
     check(await project.locator(".wbs-progress").evaluate(cell => cell.scrollWidth <= cell.clientWidth + 1),
       `WBS ${width}px 진척 표시가 타임라인을 침범합니다`);
+    for (const zoom of [1, 1.25]) {
+      const violations = await project.evaluate((toggle, zoom) => {
+        const grid = toggle.closest(".timeline-grid");
+        const task = grid.querySelector('#project-P-drive .gantt-task-toggle');
+        const saved = new Map();
+        const set = (element, value) => {
+          saved.set(element, element.innerHTML);
+          element.innerHTML = value;
+        };
+        const previousZoom = document.body.style.zoom;
+        try {
+          document.body.style.zoom = zoom;
+          set(toggle.querySelector(".wbs-title-toggle strong"), "긴프로젝트".repeat(12));
+          set(task.querySelector(".gantt-task-copy strong"), "UnbrokenTaskName".repeat(8));
+          set(task.querySelector(".wbs-owner > span:last-child"), "합성담당자".repeat(6));
+          set(toggle.querySelector(".wbs-progress"), progressMetric({ done: 121, active: 234, planned: 345, total: 700 }));
+          const dated = { ...projects.find(p => p.id === "P-drive") };
+          const day = new Date(Date.parse(AX_DATA.demoAsOf) - 15 * 86400000).toISOString().slice(0, 10);
+          dated.tasks = dated.tasks.slice(0, 1).map(t => ({ ...t, status: 'in_progress', subtasks: [{ ...t.subtasks[0], performedAt: day }] }));
+          set(toggle.querySelector(".wbs-period"), periodCell(dated));
+          const issues = [];
+          if (!toggle.querySelector(".activity-age")?.textContent.includes("15일 전")) issues.push("활동 경과 기간 누락");
+          for (const row of [grid.querySelector(".wbs-column-head"), toggle, task]) {
+            for (const cell of row.children) {
+              const box = cell.getBoundingClientRect();
+              if (!box.width) continue;
+              const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+              while (walker.nextNode()) {
+                const node = walker.currentNode;
+                if (!node.textContent.trim() || node.parentElement.closest(".sr-only")) continue;
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                for (const r of range.getClientRects()) {
+                  if (r.width && (r.left < box.left - 1 || r.right > box.right + 1 ||
+                      r.top < box.top - 1 || r.bottom > box.bottom + 1)) issues.push(node.textContent);
+                }
+              }
+            }
+          }
+          const axis = grid.querySelector(".month-axis");
+          const textBounds = el => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return range.getBoundingClientRect();
+          };
+          const today = textBounds(axis.querySelector(".today-label"));
+          for (const tick of axis.querySelectorAll("span")) {
+            const day = textBounds(tick);
+            if (day.left < today.right && today.left < day.right && day.bottom > today.top) issues.push("오늘·날짜 겹침");
+          }
+          return issues;
+        } finally {
+          for (const [element, html] of saved) element.innerHTML = html;
+          document.body.style.zoom = previousZoom;
+        }
+      }, zoom);
+      check(!violations.length, `WBS ${width}px × ${zoom} 텍스트가 셀을 벗어났습니다: ${violations.join(", ")}`);
+    }
   }
   await page.setViewportSize(viewport);
   if (!initiallyOpen) await project.click();
@@ -450,6 +508,18 @@ async function adminPage(page) {
   const sourceUrl = new URL(page.url());
   const saved = async () => (await (await page.request.get(new URL('/api/ax-manager/work', sourceUrl).href)).json())
     .projects.find(p => p.id === 'P-manager');
+  const assertHeadingGap = async () => {
+    const gap = await admin.locator(".admin-heading").evaluate(header => {
+      const bounds = selector => {
+        const range = document.createRange();
+        range.selectNodeContents(header.querySelector(selector));
+        return range.getBoundingClientRect();
+      };
+      return bounds("p").top - bounds("h1").bottom;
+    });
+    check(gap >= 4, `프로젝트 이동 제목과 설명 간격 부족: ${gap}px`);
+  };
+  await assertHeadingGap();
   const before = await saved();
   await card('core').dragTo(group('hq'));
   await card('hq').waitFor();
@@ -461,6 +531,7 @@ async function adminPage(page) {
   await card('hq').waitFor();
   await page.setViewportSize({width:390,height:844});
   check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), '좁은 화면에서 보드가 잘립니다');
+  await assertHeadingGap();
   await page.screenshot({path:path.join(evidence,'admin-project-board-mobile.png'),fullPage:true});
   const workUrl = new URL('/api/ax-manager/work', sourceUrl).href;
   const concurrentMove = await page.request.post(workUrl, {data: {

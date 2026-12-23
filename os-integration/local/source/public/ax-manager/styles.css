@@ -6103,7 +6103,9 @@ body[data-keyboard-navigation] .searchbox input:focus-visible {
   min-width: 0;
 }
 .unified-timeline .month-axis > span {
-  top: 11px;
+  top: 2px;
+  height: auto;
+  padding-block: 0;
   transform: translateX(-50%);
   font-size: var(--t2);
   line-height: var(--lh2);
@@ -8373,7 +8375,24 @@ body[data-layout='layout-3'] .board-and-rail {
 .progress-segments .seg-done { background: #3a6db5; }
 .progress-segments .seg-active { background: #91b4e2; }
 .progress-segments .seg-planned { background: transparent; }
-.progress-metric .progress-detail { white-space: nowrap; }
+.progress-metric,
+.unified-timeline :is(.wbs-period, .wbs-progress) {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.progress-metric .progress-detail,
+.unified-timeline .wbs-period {
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.metric-count, .activity-age { display: inline-block; }
+.unified-timeline .gantt-task-copy strong { min-width: 0; overflow-wrap: anywhere; }
+.task-drawer :is(.task-properties dd, .drawer-entry-meta > span) {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .wbs-period .last-activity { display: block; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .unified-timeline .wbs-period:has(.last-activity) { display: grid; gap: 2px; }
 /* Closed projects: a folded list below the table. */
@@ -9209,10 +9228,12 @@ form .worklog-workers input[type="checkbox"] {
 }
 .admin-heading h1 {
   margin: 0;
+  line-height: 1.3;
   letter-spacing: -.045em;
 }
 .admin-heading p {
-  margin: 6px 0 0;
+  margin: 8px 0 0;
+  line-height: 1.5;
   color: var(--muted);
   font-size: 14px;
 }
@@ -9347,6 +9368,7 @@ form .worklog-workers input[type="checkbox"] {
 }
 
 .admin-detail {
+  min-width: 0;
   max-width: 1180px;
   margin-inline: auto;
   overflow-wrap: anywhere;
@@ -9374,14 +9396,14 @@ form .worklog-workers input[type="checkbox"] {
 .admin-detail-block button:not(.admin-back) {
   width: 100%; min-width: 0; padding: 9px 5px; border: 0; border-radius: 4px;
   color: var(--ink); background: transparent; font: inherit; font-size: 14px;
-  text-align: left; overflow-wrap: anywhere; cursor: pointer;
+  text-align: left; white-space: normal; overflow-wrap: anywhere; cursor: pointer;
 }
 .admin-detail-block button:not(.admin-back):hover { background: var(--surface2); }
-.admin-detail-block strong { font-weight: 600; }
+.admin-detail-block strong { min-width: 0; font-weight: 600; }
 .admin-scope-row, .admin-file-row { display: flex; gap: 10px; align-items: center; }
 .admin-scope-row { justify-content: space-between; }
 .admin-scope-row .plan-status, .admin-file-row svg { flex-shrink: 0; }
-.admin-log-row { display: grid; gap: 3px; line-height: 1.5; }
+.admin-log-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; line-height: 1.5; }
 .admin-log-row span { color: var(--muted); }
 .admin-detail-files { margin-top: 10px; border-top: 1px solid var(--line); }
 .admin-detail-files .admin-back { margin-top: 5px; }
@@ -9440,7 +9462,7 @@ form .worklog-workers input[type="checkbox"] {
   background: transparent;
   border: 0;
 }
-.wbs-title-actions, .project-title-actions {
+.wbs-title-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -9488,8 +9510,6 @@ form .worklog-workers input[type="checkbox"] {
     display: none;
   }
 }
-.project-title-actions { justify-content: space-between; }
-.project-title-actions > :first-child { min-width: 0; overflow-wrap: anywhere; }
 /* Shared action hierarchy for project, timeline and editing controls. */
 button.manager-action:is(.action-primary, .action-subtle, .action-ghost) {
   --action-ink: color-mix(in srgb, var(--ink) 80%, #6684a5);
@@ -9545,23 +9565,47 @@ button.manager-action:focus-visible {
 button.manager-action:not(:disabled):active { background: var(--action-pressed); color: var(--action-text); }
 button.manager-action:disabled { background: var(--action-bg); color: var(--action-text); opacity: .48; cursor: default; }
 
-@media (min-width: 601px) {
-  .wbs-title-actions:has(.project-lifecycle) { gap: 4px; }
-  .wbs-title-actions .project-lifecycle.manager-action { gap: 3px; padding-inline: 5px; }
-}
 .unified-timeline .timeline-scroll { container-type: inline-size; }
 .wbs-expanded > .task-create-form { box-sizing: border-box; max-width: calc(100cqi - 32px); }
-.lifecycle-short-label { display: none; }
+
 @media (max-width: 600px), (pointer: coarse) {
   button.manager-action:is(.action-primary, .action-subtle, .action-ghost) { min-height: 44px; }
   button.manager-action.action-icon { min-width: 44px; }
   button.manager-action.action-subtle { min-height: 36px; }
 }
-@media (max-width: 600px) {
-  .wbs-title-actions .project-lifecycle { min-width: 36px; padding-inline: 5px; }
-  .wbs-title-actions .project-lifecycle svg { display: none; }
-  .wbs-title-actions .lifecycle-short-label { display: inline; }
-  .wbs-title-actions .project-lifecycle[data-value="closed"] .lifecycle-label { display: none; }
+.wbs-overview {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  width: min(100%, 100cqi);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.wbs-overview .wbs-description { min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
+.admin-status-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.admin-status-actions dl { margin: 0; }
+.closed-projects-list li { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.closed-project-info { display: grid; gap: 4px; overflow-wrap: anywhere; }
+button.manager-action.project-lifecycle.action-primary {
+  --action-bg: #253f61;
+  --action-text: #fff;
+  --action-hover: #34547b;
+  --action-pressed: #172b45;
+  --action-ink: #457cb7;
+  flex: none;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid #192f4c;
+  border-radius: 7px;
+  gap: 6px;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  button.manager-action.project-lifecycle.action-primary { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   button.manager-action:is(.action-primary, .action-subtle, .action-ghost) { transition: none; }

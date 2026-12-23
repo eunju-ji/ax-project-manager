@@ -136,10 +136,70 @@ async function main() {
         await new Promise((resolve) => server.close(resolve));
       }
     }
+    await workerReviewInbox(browser, output);
     await editInPlace(browser, output);
     await connectedBoard(browser);
   } finally {
     await browser.close();
+  }
+}
+
+async function workerReviewInbox(browser, output) {
+  for (const [editable, connected] of [[false, false], [true, false], [true, true]]) {
+    const server = createPreview("local", { editable, role: "member" });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const page = await browser.newPage();
+    try {
+      if (editable && !connected) {
+        await page.route("**/api/ax-manager/work*", async route => {
+          const response = await route.fetch();
+          const view = await response.json();
+          view.viewerConnected = false;
+          const project = view.projects.find(p => p.id === "P-drive");
+          const task = project.tasks.find(t => t.id === "T-drive-guide");
+          const logs = ["2026-12-09", "2026-12-11"].map((day, i) => ({
+            ...task.subtasks[0], id: "history-log-" + i, performedAtPrecision: "datetime", performedAt: day + "T12:00:00+09:00",
+          }));
+          view.projects.push({ ...project, id: "history-project", state: "closed", closedAt: "2026-12-10",
+            tasks: [{ ...task, id: "history-task", subtasks: logs }] });
+          view.correctionData.worklogs.push(...logs.map(log => ({ id: log.id, owners: [], version: 1 })));
+          await route.fulfill({ response, json: view });
+        });
+      }
+      await page.goto("http://127.0.0.1:" + server.address().port);
+      if (editable && !connected) {
+        const priorWeek = await openDetail(page, "-1");
+        await priorWeek.locator('[data-task="history-task"]').waitFor();
+      }
+      const trigger = page.locator(".review-trigger").first();
+      await trigger.click();
+      const drawer = page.locator(".review-drawer");
+      const total = Number(await trigger.locator("b").innerText());
+      const record = drawer.locator("[data-worker-review]").first();
+      await record.waitFor();
+      check(total === Number(await drawer.locator("h2 span").innerText()), "검토함과 헤더 집계 불일치");
+      const id = await record.getAttribute("data-worker-review");
+      check(await record.locator("form").count() === Number(editable && connected), "작업자 확인 편집 권한 불일치");
+      if (editable && !connected) {
+        check(await drawer.locator('[data-worker-review="history-log-0"]').count() === 1, "마감 전 작업 검토 누락");
+        check(!await drawer.locator('[data-worker-review="history-log-1"]').count(), "마감 후 작업 검토 노출");
+      }
+      if (!editable || !connected) continue;
+      for (const person of ["p-kim", "p-park"]) await record.locator(`input[value="${person}"]`).check();
+      await page.screenshot({ path: path.join(output, "worker-review-inbox.png") });
+      await record.getByRole("button", { name: "작업자 저장" }).click();
+      await drawer.locator(`[data-worker-review="${id}"]`).waitFor({ state: "detached" });
+      check(Number(await trigger.locator("b").innerText()) === total - 1, "작업자 확인 후 집계 불일치");
+      await page.reload();
+      await trigger.click();
+      check(Number(await trigger.locator("b").innerText()) === total - 1, "재조회 후 집계 불일치");
+      const view = await (await page.request.get(new URL("/api/ax-manager/work", page.url()).href)).json();
+      const saved = view.correctionData.worklogs.find(log => log.id === id);
+      check(saved.owners.length === 2 && ["p-kim", "p-park"].every(id => saved.owners.includes(id)), "복수 작업자 저장 불일치");
+    } finally {
+      await page.close();
+      await new Promise(resolve => server.close(resolve));
+    }
   }
 }
 

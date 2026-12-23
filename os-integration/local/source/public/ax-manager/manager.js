@@ -403,7 +403,9 @@ const completionReviews = () =>
       (!r.kind || r.kind === 'completion') &&
       projects.some((p) => p.id === r.project && p.tasks.some((t) => t.id === r.taskId)),
   );
+let workerReviews = [];
 const reviewCount = (id) =>
+  workerReviews.filter(r => !id || r.project.id === id).length +
   completionReviews().filter((r) => !state.reviewed.has(r.id) && (!id || r.project === id)).length +
   (AX_DATA.classificationReviews || []).filter(
     (r) => !id || r.projectName === projects.find((p) => p.id === id)?.name,
@@ -1824,9 +1826,15 @@ function choiceQuestion(r, task) {
       : ''
   }</article>`;
 }
+function workerReview({ project, task, log }) {
+  return `<article class="review-record" data-worker-review="${esc(log.id)}"><small>작업자 확인 필요 · ${esc(project.name)}</small><h3>${esc(log.title)}</h3><p>${esc(task.title)}</p>${editable() && viewerConnected
+    ? `<form class="worker-review-form" data-log="${esc(log.id)}">${workerChoices()}<button>작업자 저장</button><span role="status"></span></form>`
+    : ''}</article>`;
+}
 function reviewDrawer() {
   return state.reviews
     ? `<div class="overlay-backdrop" data-action="close"></div><aside class="review-drawer" role="dialog" aria-modal="true" aria-label="검토함"><header><div><h2>검토 필요 <span>${reviewCount()}</span></h2></div><button class="icon-button" data-action="close" aria-label="검토함 닫기">${icon('x', 18)}</button></header><div class="drawer-scroll">${
+        workerReviews.map(workerReview).join('') +
         (AX_DATA.classificationReviews || []).map(classificationForm).join('') +
           completionReviews()
             .map(
@@ -2903,7 +2911,8 @@ async function loadLocal(background = false) {
       draggedProject ||
       correctionEditor ||
       document.activeElement?.matches('input, textarea, select') ||
-      document.activeElement?.closest('.classification-form'))
+      document.activeElement?.closest('.classification-form, .worker-review-form') ||
+      document.querySelector('.worker-review-form input:checked'))
   )
     return false;
   viewRevision = response.headers.get('etag') || '';
@@ -2932,6 +2941,10 @@ async function loadLocal(background = false) {
   AX_DATA.worklogReviewIds = data.worklogReviewIds || {};
   correctionReady = data.correctionReady === true;
   correctionData = data.correctionData || { persons: [], tasks: [], worklogs: [], reviews: [] };
+  const ledgerLogIds = new Set(correctionData.worklogs.map(log => log.id));
+  workerReviews = historyProjects().flatMap(project => project.tasks.flatMap(task =>
+    task.subtasks.filter(log => missingWorker(log) && ledgerLogIds.delete(log.id))
+      .map(log => ({ project, task, log }))));
   AX_DATA.folders = data.folders || {};
   if (data.demoAsOf) AX_DATA.demoAsOf = data.demoAsOf;
   if (data.demoNotice) AX_DATA.demoNotice = data.demoNotice;
@@ -3056,6 +3069,18 @@ async function start() {
 }
 void start();
 document.addEventListener('submit', async (event) => {
+  if (event.target.matches('.worker-review-form')) {
+    event.preventDefault();
+    if (!editable() || !viewerConnected || saving) return;
+    const form = event.target;
+    const owners = new FormData(form).getAll('owners');
+    if (!owners.length) {
+      form.querySelector('[role="status"]').textContent = '작업자를 선택하세요.';
+      return;
+    }
+    await sendCorrection('worklog', 'update', form.dataset.log, { owners });
+    return;
+  }
   if (event.target.matches('.classification-form')) {
     event.preventDefault();
     if (!editable() || saving) return;

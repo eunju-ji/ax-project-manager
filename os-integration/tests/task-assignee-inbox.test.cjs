@@ -91,7 +91,7 @@ test("담당자 없는 예정 태스크를 검토하고 배정하면 검토 건�
       await page.goto(url);
       await trigger.click();
       await record.waitFor();
-      assert.match(await record.innerText(), /담당자 확인 필요 ·/);
+      assert.equal(await record.locator(".review-scope").innerText(), "담당자 확인 필요");
       assert.equal(await record.locator("select").count(), Number(role === "member" && connected));
       for (const id of ["completed-task", "cancelled-task", "assigned-task", "projection-only"])
         assert.equal(await page.locator(`[data-assignee-review="${id}"]`).count(), 0);

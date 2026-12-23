@@ -279,7 +279,8 @@ export function correctWork(userId: string, workspaceId: string, input: unknown)
     const update =
       resolveClassification(dataset, input, userId, now) ??
       correct(dataset, input, userId, randomUUID(), now, false, role, isReview);
-    fillPlansFromWork(update.dataset, now);
+    const projectStateChange = answer?.entity === 'project' && answer.op === 'update' && answer.fields?.state !== undefined;
+    if (!projectStateChange) fillPlansFromWork(update.dataset, now);
     await tx.execute(sql`UPDATE ax_manager_workspaces SET dataset = ${JSON.stringify(update.dataset)}::jsonb,
       updated_at = now() WHERE workspace_id = ${workspaceId}::uuid`);
     return update.result;

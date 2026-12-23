@@ -9411,3 +9411,43 @@ form .worklog-workers input[type="checkbox"] {
   .admin-detail-columns { display: block; }
   .admin-detail-logs { border-top: 1px solid var(--line); margin-top: 10px; }
 }
+
+/* Review decisions stay above their supporting context in either drawer. */
+.review-record > .review-heading {
+  align-items: baseline;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin: 0;
+  gap: 4px 8px;
+}
+.review-heading small { color: var(--muted); overflow-wrap: anywhere; }
+.review-record .review-heading + h3 {
+  margin: 5px 0 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.review-drawer .review-record { padding: 12px; }
+.review-drawer .review-record + .review-record { margin-top: 8px; }
+.review-record .classification-form { margin-top: 0; gap: 6px; }
+.review-record .review-details { margin-top: 8px; }
+.review-details > summary {
+  width: fit-content;
+  color: var(--muted);
+  font-size: .84em;
+  cursor: pointer;
+  padding-block: 3px;
+}
+.review-record :is(button, select, summary):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.review-record > div:not(.review-heading) { flex-wrap: wrap; justify-content: flex-start; }
+.review-record :is(select, input) { max-width: 100%; }
+.review-record .classification-form:not(.question-form) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.review-record .classification-form:not(.question-form) > label { flex: 1 1 100%; }
+.review-record .classification-form:not(.question-form) > details[open] { flex-basis: 100%; }
+.review-record .classification-form:not(.question-form) > details { border: 0; padding: 0; }

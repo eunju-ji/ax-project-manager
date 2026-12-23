@@ -39,6 +39,9 @@ function sampleView(
     reviews: (ledger.reviews || []).filter((r) => r.kind !== "classification"),
   });
   const questions = ledger.previewReviews || {};
+  const settledClosures = new Set((ledger.reviews || [])
+    .filter(r => r.question_kind === "close-project" && r.status === "decided")
+    .map(r => r.review_id));
   return {
     ...view,
     role: editable ? role : "viewer",
@@ -53,7 +56,8 @@ function sampleView(
       : view.correctionData.persons
           .filter((person) => synthetic || person.connected)
           .map((person) => person.id),
-    classificationReviews: questions.classificationReviews || [],
+    classificationReviews: (questions.classificationReviews || [])
+      .filter(r => !settledClosures.has(r.id)),
     worklogReviewIds: questions.worklogReviewIds || {},
   };
 }

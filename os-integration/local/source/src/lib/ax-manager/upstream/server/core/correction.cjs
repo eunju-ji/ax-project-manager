@@ -16,10 +16,12 @@ function correctProject(dataset,input,actor,id,now,role){
  if(!['create','update','merge'].includes(op))fail('invalid_operation');
  if(op==='create'&&input.id!==undefined)fail('invalid_create_id');
  if('task_version'in input)fail('invalid_field');
- if(Object.keys(fields).some(k=>!(op==='merge'?['into']:['name','kind','goal']).includes(k)))fail('invalid_field');
+ const allowed=op==='merge'?['into']:op==='update'?['name','kind','goal','state']:['name','kind','goal'];
+ if(Object.keys(fields).some(k=>!allowed.includes(k)))fail('invalid_field');
  for(const [k,v] of Object.entries(fields)){
   if(typeof v!=='string')fail('invalid_value');
   if(k==='name'&&(!v.trim()||[...v.trim()].length>80)||k==='goal'&&[...v].length>200)fail('length_limit');
+  if(k==='state'&&!['closed','active'].includes(v))fail('invalid_enum');
   if(k==='kind'&&!projectKinds.includes(v))fail('invalid_enum');
  }
  secret(fields);
@@ -52,6 +54,19 @@ function correctProject(dataset,input,actor,id,now,role){
   }
   if('kind'in fields)after.kind=fields.kind;
   if('goal'in fields)after.purpose=fields.goal;
+  if('state'in fields){
+   const closing=fields.state==='closed';
+   if(closing===(before.state==='closed'))fail('invalid_transition',409);
+   after.state=fields.state;
+   if(closing)after.closed_at=now;
+   else after.reopened_at=now;
+   for(const review of next.reviews||[]){
+    if(review.status!=='open'||review.question_kind!=='close-project'||review.subject_type!=='project'||review.subject_id!==input.id)continue;
+    const old=structuredClone(review),answer=closing?'완료':'계속 진행';
+    Object.assign(review,{status:'decided',decision:answer,answer,decided_by:actor,decided_at:now,version:(review.version||1)+1});
+    log('reviews',review.review_id,old,structuredClone(review),'human project state');
+   }
+  }
   after.version=(before.version||1)+1;
   next.projects=next.projects.map(p=>p===before?after:p);
   log('projects',before.project_id,before,after,'human project update');

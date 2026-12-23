@@ -61,7 +61,7 @@ function sampleView(
 // Edits use the OS correction rules. Only an explicit --ledger file persists them.
 function createPreview(
   variant,
-  { editable = false, ledgerPath, role = "admin", connected = false } = {},
+  { editable = false, ledgerPath, role = "admin", connected = false, openPlanSources = false } = {},
 ) {
   if (!["admin", "member"].includes(role))
     throw new Error("--role은 admin 또는 member입니다");
@@ -109,6 +109,7 @@ function createPreview(
           new Date().toISOString(),
           false,
           role,
+          editable,
         );
         // --ledger file acts as the database: an edit survives a restart.
         if (ledgerPath) {
@@ -199,7 +200,7 @@ function createPreview(
             .writeHead(200, {
               "Content-Type": "text/javascript; charset=utf-8",
             })
-            .end(linkGuard);
+            .end(linkGuard(variant === "local" && Boolean(ledgerPath) && openPlanSources));
         if (shell.assets.has(url.pathname))
           return response
             .writeHead(200, {
@@ -324,6 +325,7 @@ if (require.main === module) {
     ledgerPath,
     role,
     connected: variant === "local",
+    openPlanSources: process.argv.includes("--open-plan-sources"),
   });
   server.on("error", (error) => {
     console.error(error.message);

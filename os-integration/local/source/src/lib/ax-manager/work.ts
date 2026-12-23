@@ -49,6 +49,7 @@ const { correct } = require('./upstream/server/core/correction.cjs') as {
     time: string,
     partialWorklog?: boolean,
     role?: string,
+    connectedReview?: boolean,
   ) => { dataset: object; result: { ok: boolean; id: string; version: number | null } };
 };
 type Workspace = {
@@ -229,8 +230,10 @@ async function requireConnected(tx: UserScopedTx, userId: string, workspaceId: s
 
 export function correctWork(userId: string, workspaceId: string, input: unknown) {
   return withUserScope(userId, async (tx) => {
-    if ((input as { entity?: unknown } | null)?.entity === 'review')
-      await requireConnected(tx, userId, workspaceId);
+    const request = input as { entity?: unknown; op?: unknown } | null;
+    const isReview = request?.entity === 'review' ||
+      (request?.entity === 'task' && request.op === 'assign-missing');
+    if (isReview) await requireConnected(tx, userId, workspaceId);
     const { dataset, role } = await workspaceData(tx, userId, workspaceId, true);
     const now = new Date().toISOString();
     const answer = input as { entity?:string; op?:string; id?:string; version?:number; fields?: Record<string,unknown> } | null;
@@ -255,7 +258,7 @@ export function correctWork(userId: string, workspaceId: string, input: unknown)
     }
     const update =
       resolveClassification(dataset, input, userId, now) ??
-      correct(dataset, input, userId, randomUUID(), now, false, role);
+      correct(dataset, input, userId, randomUUID(), now, false, role, isReview);
     fillPlansFromWork(update.dataset, now);
     await tx.execute(sql`UPDATE ax_manager_workspaces SET dataset = ${JSON.stringify(update.dataset)}::jsonb,
       updated_at = now() WHERE workspace_id = ${workspaceId}::uuid`);

@@ -6575,6 +6575,19 @@ body[data-keyboard-navigation] .searchbox input:focus-visible {
   margin: 16px 0 12px;
   line-height: var(--lh3);
 }
+.drawer-plan-evidence {
+  padding: 0 0 12px;
+  overflow-wrap: anywhere;
+  line-height: var(--lh4);
+}
+.drawer-plan-evidence p,
+.drawer-plan-evidence h5,
+.drawer-plan-evidence ul {
+  margin: 6px 0;
+}
+.drawer-plan-evidence ul {
+  padding-inline-start: 20px;
+}
 .drawer-entry {
   position: relative;
   margin-left: 4px;

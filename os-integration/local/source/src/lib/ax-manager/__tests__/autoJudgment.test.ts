@@ -42,6 +42,7 @@ const action: TaskDecision = {
     due: '2026-12-09',
     proof: { ref: 0, quote: '마감은 2026-12-09로 합의' },
     weekly: '다음 주에 팀 공지를 게시할 계획',
+    basis: '일정표에서 공지 게시 기한을 합의했습니다.',
   },
   work: [{ title: '공지 초안 검토', summary: '게시 전 내용을 점검함', actor: '민수', proof }],
 };
@@ -219,6 +220,8 @@ describe('team evidence judgment', () => {
       title: '팀 공지 게시',
       dueDate: '2026-12-09',
       weeklySummary: action.plan!.weekly,
+      plannedReason: '일정표에서 공지 게시 기한을 합의했습니다. · 마감 2026-12-09',
+      plannedReasonSourceId: evidence.key,
       owner: '민수',
     });
     expect(task.subtasks).toHaveLength(1);

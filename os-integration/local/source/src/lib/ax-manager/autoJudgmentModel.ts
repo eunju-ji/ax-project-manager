@@ -44,6 +44,7 @@ const task = z
         assignee: label.optional(),
         assignees: z.array(label).optional(),
         proof,
+        basis: summary.optional(),
         weekly: summary.optional(),
         wbsCode: z.string().trim().min(1).max(16).optional(),
         groups: z.array(label).max(4).optional(),

@@ -404,7 +404,9 @@ const completionReviews = () =>
       projects.some((p) => p.id === r.project && p.tasks.some((t) => t.id === r.taskId)),
   );
 let workerReviews = [];
+let assigneeReviews = [];
 const reviewCount = (id) =>
+  assigneeReviews.filter(r => !id || r.project.id === id).length +
   workerReviews.filter(r => !id || r.project.id === id).length +
   completionReviews().filter((r) => !state.reviewed.has(r.id) && (!id || r.project === id)).length +
   (AX_DATA.classificationReviews || []).filter(
@@ -553,9 +555,7 @@ const reviewCheckLabels = {
 };
 function taskChecks(t) {
   if (!t) return [];
-  const task = effectiveTask(t),
-    open = !['completed', 'cancelled'].includes(task.status),
-    checks = [],
+  const checks = [],
     add = (key, label, count = 0) => {
       if (!checks.some((c) => c.label === label)) checks.push({ key, label, count });
     };
@@ -566,7 +566,7 @@ function taskChecks(t) {
   ))
     add('review', r.missingWork ? '작업 내역 확인' : reviewCheckLabels[r.questionKind] || '분류 확인');
   // Schedule (plan, expected end, progress) is not a review item; dates are edited in the drawer.
-  if (open && !taskDetailOwners(t).length) add('owner', '담당자');
+  if (needsTaskAssignee(t)) add('owner', '담당자');
   const noDate = t.subtasks.filter((s) => s.performedAtPrecision === 'unknown' || !s.performedAt).length,
     noOwner = t.subtasks.filter(missingWorker).length;
   if (noDate) add('work', '작업 날짜', noDate);
@@ -1826,6 +1826,16 @@ function choiceQuestion(r, task) {
       : ''
   }</article>`;
 }
+function needsTaskAssignee(task) {
+  return !['completed', 'cancelled'].includes(effectiveTask(task).status) &&
+    !taskAssignees(task).some(M.knownOwner);
+}
+function assigneeReview({ project, task }) {
+  const control = editable() && viewerConnected
+    ? `<label>담당자 <select class="report-input" aria-label="담당자" data-assign-missing="1" data-task="${esc(task.id)}">${personOptions()}</select></label>`
+    : '';
+  return `<article class="review-record" data-assignee-review="${esc(task.id)}"><small>담당자 확인 필요 · ${esc(project.name)}</small><h3>${esc(task.title)}</h3>${control}</article>`;
+}
 function workerReview({ project, task, log }) {
   return `<article class="review-record" data-worker-review="${esc(log.id)}"><small>작업자 확인 필요 · ${esc(project.name)}</small><h3>${esc(log.title)}</h3><p>${esc(task.title)}</p>${editable() && viewerConnected
     ? `<form class="worker-review-form" data-log="${esc(log.id)}">${workerChoices()}<button>작업자 저장</button><span role="status"></span></form>`
@@ -1834,6 +1844,7 @@ function workerReview({ project, task, log }) {
 function reviewDrawer() {
   return state.reviews
     ? `<div class="overlay-backdrop" data-action="close"></div><aside class="review-drawer" role="dialog" aria-modal="true" aria-label="검토함"><header><div><h2>검토 필요 <span>${reviewCount()}</span></h2></div><button class="icon-button" data-action="close" aria-label="검토함 닫기">${icon('x', 18)}</button></header><div class="drawer-scroll">${
+        assigneeReviews.map(assigneeReview).join('') +
         workerReviews.map(workerReview).join('') +
         (AX_DATA.classificationReviews || []).map(classificationForm).join('') +
           completionReviews()
@@ -2096,6 +2107,22 @@ function drawerEntry(p, t, s) {
       : `<strong>${esc(s.title)}</strong><p>${esc(s.summary)}</p>${worklogChecks(s)}`
   }${worklogReviewNote(t.id, s.id)}${artifactButton(p, t, s)}</article>`;
 }
+function drawerPlanEvidence(p, t) {
+  const effective = effectiveTask(t);
+  const displayed = M.taskState(effective, AX_DATA.demoAsOf);
+  if (effective.status !== 'planned' && displayed !== 'planned' && !(displayed === 'needs_check' && !t.subtasks.length)) return '';
+  const fallback = effective.status === 'in_progress' && displayed === 'planned'
+    ? '착수를 확인할 작업 기록이 없어 예정으로 표시합니다.'
+    : '예정 판정 사유가 기록되지 않았습니다.';
+  const references = new Set(t.planReferenceIds || []);
+  const sources = p.files.filter(f => references.has(f.id));
+  const sourceLabel = f => f.url
+    ? `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(f.name)}</a>`
+    : esc(f.name);
+  const basis = sources.find(f => f.id === t.plannedReasonSourceId);
+  const others = sources.filter(f => f !== basis);
+  return `<section class="drawer-day drawer-plan-evidence"><h4>예정 근거</h4><p>${esc(t.plannedReason || fallback)}</p>${basis ? '<p>근거 자료 · ' + sourceLabel(basis) + '</p>' : ''}${others.length ? '<h5>연결된 참고 자료</h5><ul>' + others.map(f => '<li>' + sourceLabel(f) + '</li>').join('') + '</ul>' : ''}</section>`;
+}
 function taskDrawer() {
   if (!state.drawerTask) return '';
   const p = anyProject().find((p) => p.tasks.some((t) => t.id === state.drawerTask));
@@ -2103,11 +2130,11 @@ function taskDrawer() {
   if (!p || !t) return '';
   const entries = [...t.subtasks].sort((a, b) => b.performedAt.localeCompare(a.performedAt));
   const days = [...new Set(entries.map((s) => M.day(s.performedAt)))];
-  const files = [...new Set(entries.map((s) => s.sourceId).filter(Boolean))]
+  const files = [...new Set([...entries.map((s) => s.sourceId), ...(t.planReferenceIds || [])].filter(Boolean))]
     .map((id) => p.files.find((f) => f.id === id))
     .filter((f) => Boolean(f));
   const adding = correctionEditor?.entity === 'worklog' && correctionEditor.op === 'create';
-  return `<div class="task-drawer-backdrop" data-action="drawer-close"></div><section class="task-drawer" id="task-drawer" data-task="${esc(t.id)}" role="dialog" aria-modal="false" aria-labelledby="task-drawer-title"><header><div class="task-drawer-toolbar"><small>${[p.name, t.stage].filter(Boolean).map(esc).join(' / ')}</small>${editable() ? `<span class="drawer-save" role="status">${esc(saveStatus)}</span>` : ''}${iconAction('trash', '태스크 삭제', 'task', 'remove', t.id)}<button class="icon-button" data-action="drawer-close" aria-label="태스크 닫기">${icon('x', 18)}</button></div>${drawerTitle(t)}${!editable() && t.description ? `<p class="task-description">${esc(t.description)}</p>` : ''}</header><div class="task-drawer-body">${drawerChecks(t, p)}${drawerProperties(t, p)}${taskChecks(t).length ? '' : taskReviewForm(t, p)}<section class="drawer-history" id="drawer-history"><h3>작업 내역 <small>${entries.length}건</small></h3>${
+  return `<div class="task-drawer-backdrop" data-action="drawer-close"></div><section class="task-drawer" id="task-drawer" data-task="${esc(t.id)}" role="dialog" aria-modal="false" aria-labelledby="task-drawer-title"><header><div class="task-drawer-toolbar"><small>${[p.name, t.stage].filter(Boolean).map(esc).join(' / ')}</small>${editable() ? `<span class="drawer-save" role="status">${esc(saveStatus)}</span>` : ''}${iconAction('trash', '태스크 삭제', 'task', 'remove', t.id)}<button class="icon-button" data-action="drawer-close" aria-label="태스크 닫기">${icon('x', 18)}</button></div>${drawerTitle(t)}${!editable() && t.description ? `<p class="task-description">${esc(t.description)}</p>` : ''}</header><div class="task-drawer-body">${drawerChecks(t, p)}${drawerProperties(t, p)}${taskChecks(t).length ? '' : taskReviewForm(t, p)}<section class="drawer-history" id="drawer-history"><h3>작업 내역 <small>실제 작업 ${entries.length}건</small></h3>${drawerPlanEvidence(p, t)}${
     days
       .map(
         (day) =>
@@ -2778,6 +2805,10 @@ function init() {
       void sendCorrection('task', 'update', e.dataset.task, { [field]: e.value || null });
       return;
     }
+    if (e.dataset?.assignMissing && e.dataset.task) {
+      if (viewerConnected && e.value) void sendCorrection('task', 'assign-missing', e.dataset.task, { owner: e.value });
+      return;
+    }
     if (e.dataset?.inlineOwner && e.dataset.task) {
       if (e.value) void sendCorrection('task', 'update', e.dataset.task, { owner: e.value });
       return;
@@ -2955,6 +2986,10 @@ async function loadLocal(background = false) {
     localVersions.set(task.id, task.version);
     if (task.status === 'completed') state.taskStates.set(task.id, '완료');
   }
+  const ledgerTaskIds = new Set(correctionData.tasks.map(task => task.id));
+  assigneeReviews = projects.flatMap(project => project.tasks
+    .filter(task => needsTaskAssignee(task) && ledgerTaskIds.delete(task.id))
+    .map(task => ({ project, task })));
   for (const r of data.decisions) {
     state.reviewed.add(r.review_id);
     state.reviewAnswers.set(r.review_id, r.decision);

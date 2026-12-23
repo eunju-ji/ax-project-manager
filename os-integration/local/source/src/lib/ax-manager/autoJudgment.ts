@@ -1287,6 +1287,7 @@ class Merge {
       action.summary,
       action.owner,
       action.project?.name,
+      action.plan?.basis,
       action.plan?.weekly,
       action.plan?.assignee,
       ...(action.plan?.assignees ?? []),
@@ -1575,10 +1576,26 @@ class Merge {
         fields.assignee_id = assigned ?? creators[0];
     }
     if (action.plan && verify(action.plan.proof).date >= str(task?.auto_plan_date)) {
+      const proofRecord = verify(action.plan.proof);
+      const publicPlan = ['Google Drive', 'GitHub', 'SharePoint'].includes(proofRecord.service) &&
+        ['file', 'issue', 'pull_request', 'commit'].includes(kind(proofRecord));
+      const proofKey = str(sourceFor(this.data, proofRecord)?.source_key) || proofRecord.key;
       Object.assign(fields, {
         start_date: planDates ? action.plan.start : undefined,
         due_date: planDates ? action.plan.due : undefined,
         due_basis: planDates && action.plan.due ? basis.join(', ') : undefined,
+        // Private evidence contributes structured facts only. The source quote stays transient.
+        planned_reason: [
+          publicPlan && action.plan.basis,
+          planDates && action.plan.start && '착수 ' + action.plan.start,
+          planDates && action.plan.due && '마감 ' + action.plan.due,
+          action.plan.eta && '종료 예정 ' + action.plan.eta,
+          action.plan.assignedAt && '배정일 ' + action.plan.assignedAt,
+          ...planAssignees.map(id => this.data.persons.find(p => p.person_id === id)?.display_name)
+            .filter(Boolean).map(name => '담당 ' + name),
+          publicPlan && action.plan.wbsCode && 'WBS ' + action.plan.wbsCode,
+        ].filter(Boolean).join(' · ').slice(0, 160),
+        planned_reason_source_key: publicPlan ? proofKey : null,
         weekly_summary: action.plan.weekly,
         auto_plan_date: verify(action.plan.proof).date,
       });

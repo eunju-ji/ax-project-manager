@@ -142,8 +142,20 @@ function correctPerson(dataset,input,actor,id,now,role){
  touch('persons','person_id',src,{merged_into:to},reason);
  return {dataset:next,result:{ok:true,id:from,version:src.version,into:to}};
 }
-function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
+function correct(dataset,input,actor,id,now,partialWorklog=false,role='member',connectedReview=false){
  if(!object(input)||Object.keys(input).some(k=>!['entity','op','id','version','task_version','fields'].includes(k))||!object(input.fields)||!actor||actor==='system')fail('invalid_correction');
+ if(input.entity==='task' && input.op==='assign-missing'){
+  if(!connectedReview || !['member','admin'].includes(role))fail('connected_member_required',403);
+  if(Object.keys(input.fields).length!==1 || !('owner' in input.fields) || 'task_version' in input)fail('invalid_field');
+  const view=require('./view.cjs').makeView(dataset);
+  const task=view.projects.filter(project=>project.state!=='closed')
+    .flatMap(project=>project.tasks).find(task=>task.id===input.id);
+  if(!task || ['completed','cancelled'].includes(task.status) || task.ownerId || task.assignedPersonIds?.length)
+   fail('assignment_review_closed',409);
+  if(input.fields.owner==='unknown' || !view.correctionData.persons.some(person=>person.id===input.fields.owner))
+   fail('owner_missing',404);
+  input={...input,op:'update'};
+ }
  if(input.entity==='project')return correctProject(dataset,input,actor,id,now,role);
  if(input.entity==='person')return correctPerson(dataset,input,actor,id,now,role);
  if(!['task','worklog','review'].includes(input.entity)||!['update','create','remove','decide','reopen'].includes(input.op))fail('invalid_correction');

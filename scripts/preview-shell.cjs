@@ -87,14 +87,36 @@ function previewHtml(notice, editable, persistent) {
 <style>*{box-sizing:border-box}body{height:100dvh;display:flex;flex-direction:column;margin:0;font:14px system-ui}#app{min-height:0;flex:1}.preview-notice{flex:none;margin:0;padding:4px 12px;background:#f1f4f7;color:#374151;font:12px/1.4 system-ui;overflow-wrap:anywhere}</style>
 <link rel="stylesheet" href="/shell.css"></head><body><p class="preview-notice"><strong>로컬 미리보기</strong> · ${origin} · ${storage}</p><div id="app"></div><script src="/preview-links.js"></script><script src="/shell.js"></script></body></html>`;
 }
-// Keep original source URLs out of browser navigation in both the shell and board.
-const linkGuard = `function disableExternalLinks() {
+// Read the board's current projection so a removed source or changed task cannot reuse an older permission.
+function permittedPlanLink(a, projects) {
+  const drawer = a.closest('.drawer-plan-evidence')?.closest('#task-drawer[data-task]');
+  if (!drawer) return false;
+  const url = new URL(a.href);
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
+  const sharedDocument = (url.hostname === 'docs.google.com' && /^\/(document|spreadsheets|presentation)\/d\//.test(url.pathname)) ||
+    (url.hostname === 'drive.google.com' && (/^\/file\/d\//.test(url.pathname) || (url.pathname === '/open' && url.searchParams.has('id'))));
+  if (!sharedDocument && url.hostname !== 'github.com') return false;
+  return projects.some(p => {
+    const t = p.tasks.find(t => t.id === drawer.dataset.task);
+    return t?.plannedReasonSourceId && t.planReferenceIds?.includes(t.plannedReasonSourceId) &&
+      p.files.some(f => f.id === t.plannedReasonSourceId && f.availability === 'available' && f.url === url.href);
+  });
+}
+function linkGuard(openPlanSources = false) {
+  return `const permitPreviewPlanLink = ${openPlanSources ? permittedPlanLink.toString() : '() => false'};
+function disableExternalLinks() {
   for (const a of document.querySelectorAll('a[href]')) {
     if (a.getAttribute('href') === '/' && a.getAttribute('aria-label') === 'OS 바탕화면') {
       a.setAttribute('href', '/preview-desktop');
       continue;
     }
     if (new URL(a.href, location.href).origin === location.origin) continue;
+    if (a.closest('.drawer-plan-evidence') && typeof AX_DATA !== 'undefined' &&
+        permitPreviewPlanLink(a, AX_DATA.projects)) {
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener noreferrer');
+      continue;
+    }
     a.removeAttribute('href');
     a.setAttribute('aria-disabled', 'true');
     a.title = '로컬 미리보기에서는 외부 링크를 열 수 없습니다.';
@@ -102,4 +124,5 @@ const linkGuard = `function disableExternalLinks() {
 }
 new MutationObserver(disableExternalLinks).observe(document.documentElement, {childList:true,subtree:true,attributes:true,attributeFilter:['href']});
 disableExternalLinks();`;
+}
 module.exports = { loadPreviewShell, previewHtml, linkGuard };

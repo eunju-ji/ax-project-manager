@@ -127,7 +127,11 @@ function correctPerson(dataset,input,actor,id,now,role){
   if(people.includes(from))values.assigned_person_ids=[...new Set(people.map(swap))];
   if(Object.keys(values).length)touch('tasks','task_id',t,values,reason);
  }
- for(const w of next.worklogs||[])if(w.performer_id===from)touch('worklogs','worklog_id',w,{performer_id:to},reason);
+ for(const w of next.worklogs||[]){
+  const people=w.performer_ids;
+  if(w.performer_id===from||Array.isArray(people)&&people.includes(from))
+   touch('worklogs','worklog_id',w,{performer_id:w.performer_id===from?to:w.performer_id,...(Array.isArray(people)?{performer_ids:[...new Set(people.map(id=>id===from?to:id))]}:{})},reason);
+ }
  for(const m of next.workspacePersons||[])m.person_id=swap(m.person_id);
  const aliases=[];
  for(const name of [...aliasesOf(dst),src.display_name,...aliasesOf(src)].map(v=>String(v??'').trim()))
@@ -145,11 +149,16 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
  if(op==='create'&&input.id!==undefined)fail('invalid_create_id');
  if(entity!=='review'&&'task_version'in input)fail('invalid_field');
  if(entity==='review'?!['decide','reopen'].includes(op):!['update','create','remove'].includes(op))fail('invalid_operation');
- const allowed=entity==='task'?['title','project_id','stage','owner','status','completed_at','start_date','due_date','description','eta','category']:entity==='worklog'?['title','task_id','performed_at','owner']:['decision'];
+ const allowed=entity==='task'?['title','project_id','stage','owner','status','completed_at','start_date','due_date','description','eta','category']:entity==='worklog'?['title','task_id','performed_at','owner','owners']:['decision'];
  if(Object.keys(fields).some(k=>!allowed.includes(k)))fail('invalid_field');
  if(['remove','reopen'].includes(op)&&Object.keys(fields).length)fail('invalid_field');
  for(const [k,v] of Object.entries(fields)){
   if(v===null&&['stage','start_date','due_date','completed_at','description','eta'].includes(k))continue;
+  if(k==='owners'){
+   if(!Array.isArray(v)||'owner' in fields||v.some(id=>typeof id!=='string'))fail('invalid_value');
+   if(v.some(id=>!(dataset.persons||[]).some(p=>p.person_id===id&&!p.merged_into&&id!=='unknown')))fail('owner_missing',404);
+   continue;
+  }
   if(typeof v!=='string')fail('invalid_value');
   if(k==='title'&&(!v.trim()||[...v].length>120)||k==='description'&&[...v].length>200)fail('length_limit');
   if(['start_date','due_date','completed_at','performed_at','eta'].includes(k)&&!date(v))fail('invalid_date');
@@ -167,6 +176,11 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
  let after=op==='create'?{[key]:id,version:1,created_at:now}:structuredClone(before);
  if(op==='create'){next.runs||=[];next.runs.push({run_id:id,state:'complete'});after.run_id=id;}
  const values={...fields};
+ if(entity==='worklog'&&('owner'in values||'owners'in values)){
+  values.performer_ids=[...new Set(values.owners??[values.owner])];
+  values.performer_id=values.performer_ids[0]||'unknown';
+  delete values.owner;delete values.owners;
+ }
  if('owner'in values){values[entity==='task'?'assignee_id':'performer_id']=values.owner;delete values.owner;}
  if(entity==='task'&&'status'in values)values.status=values.status==='완료'?'completed':'in_progress';
  if(entity==='task'&&values.status==='in_progress')values.completed_at=null;
@@ -182,11 +196,11 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member'){
   if(after.status!=='completed')after.completed_at=null;
  }
  if(entity==='worklog'&&op!=='remove'){
-  if(op==='create'&&(!fields.title||!fields.task_id||(!partialWorklog&&(!fields.performed_at||!fields.owner))))fail('required_field');
+  if(op==='create'&&(!fields.title||!fields.task_id||(!partialWorklog&&(!fields.performed_at||!values.performer_ids?.length))))fail('required_field');
   if(op==='create'&&partialWorklog&&!fields.performed_at)after.performed_at_precision='unknown';
-  if(op==='create'&&partialWorklog&&!fields.owner)after.performer_id='unknown';
+  if(op==='create'&&partialWorklog&&!values.performer_ids?.length)after.performer_id='unknown';
   if('performed_at'in fields)after.performed_at_precision='date';
-  after.summary=after.title;
+  if(op==='create'||('title'in fields&&fields.title!==before.title))after.summary=after.title;
  }
  if(entity==='review'){
   if(before.kind&&before.kind!=='completion'||before.subject_type!=='task')fail('invalid_review');

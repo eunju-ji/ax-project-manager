@@ -49,6 +49,7 @@ export type Snapshot = Record<
 const id = (prefix: string, ...parts: string[]) =>
   prefix + '-auto-' + digest(JSON.stringify(parts));
 const rulesVersion = 'ax-team-v11';
+const { performerIds } = require('./upstream/src/adapter.js') as { performerIds: (worklog: Row) => string[] };
 const { fillPlansFromWork } = require('./upstream/server/core/correction.cjs') as {
   fillPlansFromWork: <T extends object>(data: T, now: string) => T;
 };
@@ -107,6 +108,7 @@ export function personsNamed(data: Snapshot, name: string) {
 }
 
 export function guarded(data: Snapshot, row: Row, table: Table, field: string) {
+  if (table === 'worklogs' && field === 'performer_id' && Array.isArray(row.performer_ids)) return true;
   const key = row[columns[table]];
   return data.history.some((h) => {
     if (
@@ -749,9 +751,10 @@ class Merge {
     if (!task || (task.assignee_id && task.assignee_id !== 'unknown')) return;
     if (guarded(this.data, task, 'tasks', 'assignee_id')) return;
     const count = new Map<string, number>();
-    for (const w of this.data.worklogs)
-      if (w.task_id === taskKey && w.performer_id && w.performer_id !== 'unknown')
-        count.set(str(w.performer_id), (count.get(str(w.performer_id)) ?? 0) + 1);
+    for (const w of this.data.worklogs) {
+      if (w.task_id !== taskKey) continue;
+      for (const person of performerIds(w)) count.set(person, (count.get(person) ?? 0) + 1);
+    }
     const top = [...count].sort((x, y) => y[1] - x[1])[0]?.[0];
     if (top) this.save('tasks', taskKey, { assignee_id: top }, basis, confidence);
   }
@@ -929,9 +932,13 @@ class Merge {
         fields.assigned_person_ids = [...new Set(people.map((id) => (from.has(id) ? key : id)))];
       if (Object.keys(fields).length) this.save('tasks', str(t.task_id), fields, basis, confidence);
     }
-    for (const w of this.data.worklogs)
-      if (from.has(w.performer_id) && !guarded(this.data, w, 'worklogs', 'performer_id'))
+    for (const w of this.data.worklogs) {
+      if (Array.isArray(w.performer_ids) && w.performer_ids.some(id => from.has(id))) {
+        const people = [...new Set(w.performer_ids.map(id => from.has(id) ? key : id))];
+        this.save('worklogs', str(w.worklog_id), { performer_ids: people, performer_id: people[0] }, basis, confidence, ['performer_ids', 'performer_id']);
+      } else if (from.has(w.performer_id) && !guarded(this.data, w, 'worklogs', 'performer_id'))
         this.save('worklogs', str(w.worklog_id), { performer_id: key }, basis, confidence);
+    }
   }
 
   // A plan proof that names its assignee is an explicit assignment by that person's name.

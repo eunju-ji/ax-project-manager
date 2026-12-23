@@ -120,7 +120,14 @@ export function mergePersons(
         : {}),
     });
   }
-  for (const w of next.worklogs) apply(ctx, 'worklogs', w, { performer_id: swap(w.performer_id) });
+  for (const w of next.worklogs) {
+    const people = w.performer_ids;
+    apply({ ...ctx, force: Array.isArray(people) && people.some(id => merged.has(id)) }, 'worklogs', w, {
+      performer_id: swap(w.performer_id),
+      ...(Array.isArray(people) && people.some(id => merged.has(id))
+        ? { performer_ids: [...new Set(people.map(swap))] } : {}),
+    });
+  }
   for (const m of next.workspacePersons ?? []) m.person_id = String(swap(m.person_id));
   return next;
 }

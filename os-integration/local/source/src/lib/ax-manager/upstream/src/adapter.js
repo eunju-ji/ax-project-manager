@@ -35,6 +35,7 @@
         ? v
         : koreaDate.format(new Date(v));
   // Execution facts are computed from worklogs, never stored (ADR 2026-12-14 §2–3).
+  const performerIds = (w) => [...new Set((Array.isArray(w.performer_ids) ? w.performer_ids : [w.performer_id]).filter(id => id && id !== 'unknown'))];
   const execution = (t, taskLogs) => {
     const dated = taskLogs.filter((w) => w.performed_at_precision !== 'unknown' && kstDay(w.performed_at));
     const days = dated.map((w) => kstDay(w.performed_at)).sort();
@@ -42,7 +43,7 @@
     return {
       actualStart: days[0] || null,
       actualEnd: completed || days.at(-1) || null,
-      workDays: new Set(dated.map((w) => (w.performer_id || '') + '|' + kstDay(w.performed_at))).size,
+      workDays: new Set(dated.flatMap(w => (performerIds(w).length ? performerIds(w) : ['']).map(id => id + '|' + kstDay(w.performed_at)))).size,
       expectedEnd: kstDay(t.completed_at) || kstDay(t.eta) || kstDay(t.due_date) || null,
     };
   };
@@ -233,6 +234,8 @@
                   id: w.worklog_id,
                   title: w.title || w.summary,
                   summary: w.summary,
+                  owners: performerIds(w).map(owner).filter(Boolean),
+                  ownerIds: performerIds(w).filter(id => owner(id)),
                   owner: owner(w.performer_id),
                   ownerId: owner(w.performer_id) ? w.performer_id : '',
                   performedAt,
@@ -285,7 +288,7 @@
       demoNotice: data.demoNotice || '',
     };
   }
-  const api = { adapt };
+  const api = { adapt, performerIds };
   if (typeof module !== 'undefined') module.exports = api;
   else root.AXAdapter = api;
 })(globalThis);

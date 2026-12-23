@@ -83,7 +83,7 @@ export const tabNames = Object.keys(nativeTabs) as Tab[];
 type Value = string | number | null;
 export type OutputRow = { key: string; cells: Value[] };
 type Raw = Record<string, unknown>;
-type Log = { id: string; owner: string; title: string; performedAt: string; sourceId?: string };
+type Log = { id: string; owner: string; owners?: string[]; title: string; performedAt: string; sourceId?: string };
 type Task = {
   assignedPersonIds?: string[];
   id: string;
@@ -167,6 +167,7 @@ const historyFields: Record<string, string> = {
   task_id: '연결 태스크',
   assignee_id: '담당자',
   performer_id: '수행자',
+  performer_ids: '공동 수행자',
   weekly_summary: '이번 주 변화',
   summary: '요약',
   completion_basis: '완료 근거',
@@ -212,11 +213,10 @@ export function projectSheet(dataset: object) {
   for (const p of records(raw.workspacePersons))
     if (persons.has(p.person_id)) persons.set(p.user_id, persons.get(p.person_id)!);
   const tasks = new Map<string, Pair>();
-  const taskOwners = (t: Task) => [...new Set([t.owner, ...(t.assignedPersonIds ?? []).map(id => persons.get(id)), ...t.subtasks.map(log => log.owner)].filter(Boolean))].join(', ');
+  const taskOwners = (t: Task) => [...new Set([t.owner, ...(t.assignedPersonIds ?? []).map(id => persons.get(id)), ...t.subtasks.flatMap(log => log.owners ?? [log.owner])].filter(Boolean))].join(', ');
   const logs = new Map<string, { project: Project; task: Task; log: Log }>();
   const projects = new Map(view.projects.map((p) => [p.id, p]));
   const week = model.weekRange(view.demoAsOf);
-  // The weekly tab and the screen's 주간 보고 share model.weeklyReport (ADR 2026-12-14 §4).
   const report = model.weeklyReport(view, view.demoAsOf);
   const pair = (r: ReportRow): Pair => {
     const project = view.projects.find((p) => p.id === r.projectId)!;
@@ -283,7 +283,7 @@ export function projectSheet(dataset: object) {
           '작업 기록',
           l.id,
           dateCell(l.performedAt),
-          l.owner,
+          (l.owners ?? [l.owner]).join(', '),
           p.name,
           t.title,
           l.title,
@@ -481,11 +481,12 @@ export function projectSheet(dataset: object) {
       projects.get(historicalProjects.get(taskId) || '');
     if (!project && !classification) continue;
     const projectName = project?.name || label(classification?.proposed_project);
-    const fields = Object.keys(historyFields).filter((k) => before[k] !== after[k]);
+    const fields = Object.keys(historyFields).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
     const humanValue = (field: string, value: unknown) => {
       if (value == null) return '';
       if (field === 'status' && kind === 'tasks') return state(value);
       if (['assignee_id', 'performer_id'].includes(field)) return persons.get(value) || '';
+      if (field === 'performer_ids' && Array.isArray(value)) return value.map(id => persons.get(id)).filter(Boolean).join(', ');
       if (field === 'project_id') return projects.get(label(value))?.name || '';
       if (field === 'task_id') return tasks.get(label(value))?.task.title || '';
       return label(value);

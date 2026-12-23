@@ -156,6 +156,23 @@ describe('team evidence judgment', () => {
     expect(result.tasks[0].assignee_id).toBe(result.worklogs[0].performer_id);
   });
 
+  it('counts each joint performer once when assigning an ownerless task from work', async () => {
+    const taskId = 'joint-task';
+    const raw = {
+      ...snap(),
+      persons: [{ person_id: 'a', display_name: '합성 가' }, { person_id: 'b', display_name: '합성 나' }],
+      tasks: [{ task_id: taskId, project_id: 'existing', title: action.title, assignee_id: 'unknown', status: 'in_progress' }],
+      worklogs: [
+        { worklog_id: 'joint-1', task_id: taskId, performer_id: 'a', performer_ids: ['a', 'a', 'b'] },
+        { worklog_id: 'joint-2', task_id: taskId, performer_id: 'a', performer_ids: ['a', 'b'] },
+        { worklog_id: 'legacy', task_id: taskId, performer_id: 'b' },
+      ],
+    };
+    reply(response([{ ...action, taskId, owner: undefined, plan: undefined }]));
+    const result = await judgeTeam(raw, [evidence]) as { tasks: { assignee_id: string }[] };
+    expect(result.tasks[0].assignee_id).toBe('b');
+  });
+
   it('revalidates a failed page in smaller batches against its original evidence', async () => {
     const records = [1, 2, 3].map((i) => ({ ...evidence, key: 'drive:' + i }));
     reply({ tasks: [], ignored: skip(0, 1) });

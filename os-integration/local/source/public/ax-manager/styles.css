@@ -8971,6 +8971,28 @@ body {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
 }
+.worklog-workers {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 6px 10px;
+  min-width: 0;
+  border: 1px solid var(--line);
+}
+form .worklog-workers label {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+}
+form .worklog-workers input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
 .inline-form-actions {
   display: flex;
   grid-column: 1 / -1;

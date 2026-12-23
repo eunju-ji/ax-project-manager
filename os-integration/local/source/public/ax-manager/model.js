@@ -77,13 +77,18 @@
       label: `${first.getUTCFullYear()}년 ${first.getUTCMonth() + 1}월`,
     };
   };
+  const knownOwner = (owner) => !!owner && !['unknown', '미정', '담당자 미정', '작업자 미상'].includes(owner);
+  const worklogOwners = (log) => {
+    const people = log.ownerIds ?? log.owners ?? [log.ownerId || log.owner];
+    return [...new Set(people.filter(knownOwner))];
+  };
   const owners = (rows) => {
     const counts = new Map();
     rows.forEach((p) =>
       p.tasks.forEach((t) => {
-        if (t.owner && !counts.has(t.owner)) counts.set(t.owner, 0);
+        if (knownOwner(t.owner) && !counts.has(t.owner)) counts.set(t.owner, 0);
         (t.subtasks || []).forEach((s) => {
-          if (s.owner) counts.set(s.owner, (counts.get(s.owner) || 0) + 1);
+          for (const owner of worklogOwners(s)) counts.set(owner, (counts.get(owner) || 0) + 1);
         });
       }),
     );
@@ -256,20 +261,26 @@
     }
     return dates.length ? { start: dates[0], end: dates.at(-1), activity: true } : null;
   };
-  const periodTasks = (projects, range, owner = '전체') =>
-    projects.flatMap((project) =>
-      project.tasks
-        .filter((t) =>
-          (t.subtasks || []).some(
-            (s) =>
-              s.performedAtPrecision !== 'unknown' &&
-              day(s.performedAt) >= range.start &&
-              day(s.performedAt) <= range.end &&
-              (owner === '전체' || s.owner === owner),
-          ),
-        )
-        .map((task) => ({ project, task })),
-    );
+  const periodTasks = (projects, range, owner = '전체', currentTeamWeek = false) => {
+    const lastWeek = weekRange(range.start, -1);
+    const upcoming = { start: range.start, end: addDays(range.end, 7) };
+    return projects.flatMap((project) => project.tasks.flatMap((task) => {
+      if (weekWork(task, range).some((log) => owner === '전체' || worklogOwners(log).includes(owner)))
+        return [{ project, task }];
+      if (!currentTeamWeek || owner !== '전체' || project.state === 'closed' ||
+          !eligible(task) || ['completed', 'cancelled'].includes(task.status)) return [];
+      if (weekWork(task, lastWeek).length) return [{ project, task, reason: '지난주부터 진행' }];
+      const assignedPlan = task.status === 'planned' && !day(task.startDate) && !day(task.dueDate) &&
+        (knownOwner(task.owner) || task.assignedPersonIds?.length || task.assignedAt);
+      return overlaps(task, upcoming) || assignedPlan ? [{ project, task, reason: '예정' }] : [];
+    }));
+  };
+  const undatedUnattributedTasks = (projects, listedIds) => projects.flatMap((project) =>
+    countable(project).filter((task) => project.state !== 'closed' && task.status !== 'completed' &&
+      !listedIds.has(task.id) && (task.subtasks || []).some((log) =>
+        (!day(log.performedAt) || log.performedAtPrecision === 'unknown') && !worklogOwners(log).length
+      )).map((task) => ({ project, task }))
+  );
   const particle = (name, vowel, consonant) => {
     const c = name.charCodeAt(name.length - 1);
     return c >= 44032 && c <= 55203 ? ((c - 44032) % 28 ? consonant : vowel) : vowel;
@@ -479,7 +490,7 @@
     return owners(projects).map((owner) => {
       const stalled = stopped.filter((r) => r.task.owner === owner),
         stalledIds = new Set(stalled.map((r) => r.task.id));
-      const logs = work.filter((r) => r.subtask.owner === owner && !stalledIds.has(r.task.id)),
+      const logs = work.filter((r) => worklogOwners(r.subtask).includes(owner) && !stalledIds.has(r.task.id)),
         total = logs.length;
       const allocation = projects
         .map((project) => ({
@@ -492,7 +503,7 @@
         ({ task: t }) =>
           t.status !== 'completed' &&
           ((t.owner === owner && currentTask(t, today)) ||
-            weekWork(t, recent).some((s) => s.owner === owner)),
+            weekWork(t, recent).some((s) => worklogOwners(s).includes(owner))),
       );
       const nextTasks = upcoming.filter((r) => r.task.owner === owner);
       const planned = all.filter(
@@ -548,7 +559,7 @@
       actualEnd: (!until && t.actualEnd) || [completed, days.at(-1) || ''].sort().at(-1) || '',
       workDays: Number.isInteger(t.workDays)
         ? t.workDays
-        : new Set(logs.map((s) => (s.ownerId || s.owner || '') + '|' + day(s.performedAt))).size,
+        : new Set(logs.flatMap((s) => (worklogOwners(s).length ? worklogOwners(s) : ['']).map((owner) => owner + '|' + day(s.performedAt)))).size,
       expectedEnd:
         t.expectedEnd !== undefined
           ? day(t.expectedEnd || '')
@@ -575,7 +586,7 @@
           [
             task.ownerId || task.owner,
             ...(task.assignedPersonIds || []),
-            ...logs.map((s) => s.ownerId || s.owner),
+            ...logs.flatMap(worklogOwners),
           ].filter(Boolean),
         ),
       ],
@@ -596,7 +607,7 @@
     const days = [
       ...new Set(
         knownLogs(t)
-          .filter((s) => !owner || (s.ownerId || s.owner) === owner)
+          .filter((s) => !owner || worklogOwners(s).includes(owner))
           .map((s) => day(s.performedAt)),
       ),
     ].sort();
@@ -713,6 +724,8 @@
       .join('\n\n');
   };
   const api = {
+    worklogOwners,
+    knownOwner,
     weeklyReport,
     weeklyReportText,
     reportGroups,
@@ -731,6 +744,7 @@
     stageStates,
     particle,
     periodTasks,
+    undatedUnattributedTasks,
     workSummary,
     taskSchedule,
     plannedRange,

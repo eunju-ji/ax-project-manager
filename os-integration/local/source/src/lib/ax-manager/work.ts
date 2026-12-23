@@ -248,7 +248,7 @@ export function correctWork(userId: string, workspaceId: string, input: unknown)
         next=d;
       } else if(fields?.decision==='작업 기록'){
         next=correct(dataset,{entity:'worklog',op:'create',version:0,fields:{task_id:row.subjectId,title:fields.title,
-          ...(fields.performed_at ? {performed_at:fields.performed_at} : {}), ...(fields.owner ? {owner:fields.owner} : {})}},userId,randomUUID(),now,true).dataset;
+          ...(fields.performed_at ? {performed_at:fields.performed_at} : {}), ...(fields.owner ? {owner:fields.owner} : {}), ...('owners' in fields ? {owners:fields.owners} : {})}},userId,randomUUID(),now,true).dataset;
       } else throw Object.assign(new Error('검토 응답을 확인하세요.'),{status:400});
       await tx.execute(sql`UPDATE ax_manager_workspaces SET dataset=${JSON.stringify(next)}::jsonb,updated_at=clock_timestamp() WHERE workspace_id=${workspaceId}`);
       return {ok:true,id:row.id,version:row.version+1};

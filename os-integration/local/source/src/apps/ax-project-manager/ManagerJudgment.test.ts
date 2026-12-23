@@ -233,8 +233,10 @@ it('disables the choices when the viewer has not connected a work account', asyn
 
 it('keeps closed-project work up to the close in the weekly view and heatmap', async () => {
   const { doc } = await open([]);
-  // This week (12/7–12/13): only the closed project's 12/7 work; 12/9 is after closedAt.
-  expect(doc.querySelector('.summary-number strong')?.textContent).toBe('1');
+  // 12/7–12/13 includes one continuing task, two assigned plans and the closed project's 12/7 work.
+  const listed = [...doc.querySelectorAll<HTMLElement>('.weekly-report [data-task]')].map(row => row.dataset.task);
+  expect(listed.sort()).toEqual(['t2', 't3', 't4', 't5']);
+  expect(doc.querySelector('.summary-number strong')?.textContent).toBe('4');
   expect(doc.querySelector('.weekly-report')?.textContent).toContain('끝난 행사');
   const cell = (d: string) => doc.querySelector(`.heatmap-cell[data-value="${d}"]`)!;
   expect(cell('2026-11-20').className).toContain('level-1');

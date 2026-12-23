@@ -124,10 +124,11 @@ it('renders the progress bar, period, re-opened chip and the closed project sect
     r.textContent?.includes('다른 진행 프로젝트'),
   )!;
   expect(other.querySelector('.wbs-period')?.textContent).toContain('12/8 배정~미정');
-  // Closed projects leave the table and the filter counts.
+  // Closed projects appear in the separate history section.
   expect([...doc.querySelectorAll('.wbs-project-row')].some((r) => r.textContent?.includes('끝난 행사'))).toBe(false);
   const filters = doc.querySelector('.project-toolbar .status-filters')!.textContent;
-  expect(filters).toContain('예정 2');
+  expect(filters).toContain('전체 3');
+  expect(filters).toContain('진행 중 2');
   expect(filters).toContain('완료 1');
   const toggle = doc.querySelector<HTMLButtonElement>('[data-action="closed-projects"]')!;
   expect(toggle.textContent).toContain('완료된 프로젝트 1');
@@ -138,6 +139,20 @@ it('renders the progress bar, period, re-opened chip and the closed project sect
   expect(list.textContent).toContain('11/20–12/8');
   expect(list.textContent).toContain('행사를 마쳤습니다.');
   expect(list.querySelector('a')?.getAttribute('href')).toBe('https://docs.google.com/document/d/x');
+  const scope = (key: string) => doc.querySelector<HTMLButtonElement>(`[data-action="project-status"][data-value="${key}"]`)!;
+  scope('closed').click();
+  expect(doc.querySelectorAll('.wbs-project-row')).toHaveLength(0);
+  expect(doc.querySelectorAll('.closed-projects-list li')).toHaveLength(1);
+  scope('active').click();
+  expect(doc.querySelectorAll('.wbs-project-row')).toHaveLength(2);
+  expect(doc.querySelector('.closed-projects')).toBeNull();
+  scope('all').click();
+  const search = doc.querySelector<HTMLInputElement>('#homeSearch')!;
+  search.value = '행사 준비';
+  search.dispatchEvent(new doc.defaultView!.Event('input', { bubbles: true }));
+  expect(scope('all').textContent).toContain('전체 1');
+  expect(scope('active').textContent).toContain('진행 중 0');
+  expect(scope('closed').textContent).toContain('완료 1');
 });
 
 async function openReview(responses: Array<(init?: RequestInit) => Response> = [], first = view()) {
@@ -150,6 +165,23 @@ async function openReview(responses: Array<(init?: RequestInit) => Response> = [
     )!;
   return { ...ctx, form, choice };
 }
+
+it('includes a project without tasks and combines its owner with the search term', async () => {
+  const empty = { id: 'p-empty', name: '신규 계획', kind: 'core', state: 'active', ownerId: 'person-os-me', files: [], tasks: [] };
+  const { doc } = await open([], view({ projects: [...projects, empty] }));
+  const count = () => doc.querySelector('[data-action="project-status"][data-value="all"] span')?.textContent;
+  expect(count()).toBe('4');
+  const owner = doc.querySelector<HTMLSelectElement>('#ownerFilter')!;
+  owner.value = 'person-os-me';
+  owner.dispatchEvent(new doc.defaultView!.Event('change', { bubbles: true }));
+  expect(count()).toBe('1');
+  expect(doc.querySelector('.wbs-project-row')?.textContent).toContain('신규 계획');
+  const query = doc.querySelector<HTMLInputElement>('#homeSearch')!;
+  query.value = '끝난 행사';
+  query.dispatchEvent(new doc.defaultView!.Event('input', { bubbles: true }));
+  expect(count()).toBe('0');
+  expect(doc.querySelectorAll('.wbs-project-row')).toHaveLength(0);
+});
 
 it('shows choices as buttons with evidence links and sends a choice', async () => {
   const { form, choice, posts, doc } = await openReview();
@@ -233,7 +265,9 @@ it('disables the choices when the viewer has not connected a work account', asyn
 
 it('keeps closed-project work up to the close in the weekly view and heatmap', async () => {
   const { doc } = await open([]);
-  // This week (12/7–12/13): only the closed project's 12/7 work; 12/9 is after closedAt.
+  // Only the closed project's December 7 work falls within this week.
+  const listed = [...doc.querySelectorAll<HTMLElement>('.weekly-report [data-task]')].map(row => row.dataset.task);
+  expect(listed).toEqual(['t5']);
   expect(doc.querySelector('.summary-number strong')?.textContent).toBe('1');
   expect(doc.querySelector('.weekly-report')?.textContent).toContain('끝난 행사');
   const cell = (d: string) => doc.querySelector(`.heatmap-cell[data-value="${d}"]`)!;

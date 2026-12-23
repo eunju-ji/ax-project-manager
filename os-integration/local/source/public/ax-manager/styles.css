@@ -541,6 +541,9 @@ main {
 .category-4 {
   background: var(--c4);
 }
+.category-5 {
+  background: var(--muted);
+}
 .person-records .record-dot {
   margin-top: 4px;
 }
@@ -6985,6 +6988,16 @@ body[data-keyboard-navigation] .searchbox input:focus-visible {
   font-variant-numeric: tabular-nums;
   margin-left: 4px;
 }
+.project-navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.project-navigation h2 {
+  margin: 0;
+  font-size: var(--t5);
+}
 .project-toolbar .toolbar-filters {
   flex-wrap: wrap;
 }
@@ -8970,6 +8983,28 @@ body {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.worklog-workers {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 6px 10px;
+  min-width: 0;
+  border: 1px solid var(--line);
+}
+form .worklog-workers label {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+}
+form .worklog-workers input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
 }
 .inline-form-actions {
   display: flex;

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { expect, it, vi } from 'vitest';
 
-it('shows each connected profile before activity and filters same-name people independently', async () => {
+it.each([false, true])('filters same-name people by ID, including in example workspaces (example=%s)', async (isExample) => {
   const dom = new JSDOM(readFileSync('public/ax-manager/index.html', 'utf8'), {
     url: 'http://localhost/ax-manager/index.html?workspaceId=test',
     runScripts: 'outside-only',
@@ -31,6 +31,7 @@ it('shows each connected profile before activity and filters same-name people in
             title: '확인',
             owner: name,
             ownerId: persons[0].id,
+            ...(isExample ? { ownerIds: persons.map(p => p.id), owners: [name, name] } : {}),
             performedAt: '2026-12-07T02:00:00Z',
           },
         ],
@@ -39,6 +40,7 @@ it('shows each connected profile before activity and filters same-name people in
   };
   window.fetch = vi.fn().mockResolvedValue(
     Response.json({
+      isExample,
       connectedPersonIds: persons.map(person => person.id),
       correctionData: { persons: [...persons, { id: 'contributor', name: '연결 전 작업자' }], tasks: [], worklogs: [], reviews: [] },
       demoAsOf: '2026-12-07',
@@ -62,7 +64,7 @@ it('shows each connected profile before activity and filters same-name people in
     tabs()[1].click();
     expect(count()).toBe('1');
     tabs()[2].click();
-    expect(count()).toBe('0');
+    expect(count()).toBe(isExample ? '1' : '0');
     expect(window.document.body.textContent).not.toContain('person-os-');
   } finally {
     window.close();

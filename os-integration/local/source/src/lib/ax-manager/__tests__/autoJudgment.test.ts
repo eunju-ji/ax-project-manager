@@ -156,6 +156,23 @@ describe('team evidence judgment', () => {
     expect(result.tasks[0].assignee_id).toBe(result.worklogs[0].performer_id);
   });
 
+  it('counts each joint performer once when assigning an ownerless task from work', async () => {
+    const taskId = 'joint-task';
+    const raw = {
+      ...snap(),
+      persons: [{ person_id: 'a', display_name: '합성 가' }, { person_id: 'b', display_name: '합성 나' }],
+      tasks: [{ task_id: taskId, project_id: 'existing', title: action.title, assignee_id: 'unknown', status: 'in_progress' }],
+      worklogs: [
+        { worklog_id: 'joint-1', task_id: taskId, performer_id: 'a', performer_ids: ['a', 'a', 'b'] },
+        { worklog_id: 'joint-2', task_id: taskId, performer_id: 'a', performer_ids: ['a', 'b'] },
+        { worklog_id: 'legacy', task_id: taskId, performer_id: 'b' },
+      ],
+    };
+    reply(response([{ ...action, taskId, owner: undefined, plan: undefined }]));
+    const result = await judgeTeam(raw, [evidence]) as { tasks: { assignee_id: string }[] };
+    expect(result.tasks[0].assignee_id).toBe('b');
+  });
+
   it('revalidates a failed page in smaller batches against its original evidence', async () => {
     const records = [1, 2, 3].map((i) => ({ ...evidence, key: 'drive:' + i }));
     reply({ tasks: [], ignored: skip(0, 1) });
@@ -651,7 +668,7 @@ describe('team evidence judgment', () => {
     const result = await judgeTeam(prior, [evidence]);
     expect(makeView(result).projects[0].tasks).toHaveLength(1);
     expect(result).toMatchObject({
-      autoEvidence: [{ outcome: 'linked', rulesVersion: 'ax-team-v11' }],
+      autoEvidence: [{ outcome: 'linked', rulesVersion: 'ax-team-v12' }],
     });
     expect(await judgeTeam(result, [evidence])).toBe(result);
   });
@@ -992,6 +1009,26 @@ describe('v6 judgment apply', () => {
     expect(data.autoEvidence[0]).toMatchObject({ outcome: 'linked' });
   });
 
+  it('replaces joint assignments while keeping independent creator evidence', async () => {
+    const names = ['합성 가', '합성 나', '합성 다'];
+    const quote = names.join(', ') + '에게 검토 배정';
+    const joint = { ref: 0, quote };
+    reply(response([{ ...planned, owner: names[0], proofs: [joint],
+      plan: { assignees: [...names, '근거외'], proof: joint } }]));
+    const record = { ...meeting, text: quote, creator: { name: names[2], principal: 'test-writer' } };
+    const first = await judgeTeam(snap(), [record]);
+    const data = first as unknown as Ledger;
+    const ids = names.map(name => data.persons.find(p => p.display_name === name)!.person_id);
+    expect(data.tasks[0].explicit_assignee_ids).toEqual(ids);
+    const replacement = { ref: 0, quote: names[0] + '에게 검토 재배정' };
+    reply(response([{ ...planned, owner: names[0], taskId: String(data.tasks[0].task_id), proofs: [replacement],
+      plan: { assignee: names[0], proof: replacement } }]));
+    const changed = await judgeTeam(first, [{ ...meeting, text: replacement.quote, revision: '2' }]) as unknown as Ledger;
+    expect(changed.tasks[0].explicit_assignee_ids).toEqual([ids[0]]);
+    expect(new Set(changed.tasks[0].assigned_person_ids as string[])).toEqual(new Set([ids[0], ids[2]]));
+    expect(changed.worklogs).toHaveLength(0);
+  });
+
   it('work flips planned', async () => {
     reply(response([planned]));
     const first = (await judgeTeam(snap(), [meeting])) as unknown as Ledger;
@@ -1065,7 +1102,7 @@ describe('v6 judgment apply', () => {
     });
     const asked = (await judgeTeam(snap(), [evidence])) as unknown as Ledger;
     const receipt = asked.autoEvidence[0];
-    expect(receipt).toMatchObject({ outcome: 'question', rulesVersion: 'ax-team-v11' });
+    expect(receipt).toMatchObject({ outcome: 'question', rulesVersion: 'ax-team-v12' });
     const review = asked.reviews.find((r) => r.review_id === receipt.reviewId);
     expect(review).toMatchObject({
       kind: 'classification',

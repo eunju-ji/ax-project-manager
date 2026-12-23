@@ -577,7 +577,7 @@ describe('answer survives rejudgment', () => {
       now,
     )!.dataset as Data;
     expect(planOnly.worklogs).toHaveLength(0);
-    expect(planOnly.tasks[0]).toMatchObject({ status: 'planned' });
+    expect(planOnly.tasks[0]).toMatchObject({ status: 'planned', planned_judged_at: now });
     // A new revision and a new activity record from the same file, summarized differently.
     const edit = {
       ...sheet,

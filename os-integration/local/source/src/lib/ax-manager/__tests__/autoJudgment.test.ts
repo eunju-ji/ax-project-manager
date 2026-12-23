@@ -977,6 +977,7 @@ describe('v6 judgment apply', () => {
   const meeting: Evidence = {
     ...evidence,
     key: 'drive:meeting',
+    date: '2026-12-08T00:00:00Z',
     title: '주간 회의록',
     text: '다음 단계: Heechang Lee - 대표 보고 PPT 작성 (12/7 배정). PRIVATE-BODY-SUFFIX.',
     actor: '회의 작성자',
@@ -996,6 +997,38 @@ describe('v6 judgment apply', () => {
   const input = (call: number) =>
     JSON.parse(JSON.parse(send.mock.calls[call][1].body).messages[1].content);
 
+  it.each([
+    ['2026-11-26', '2026-11-26'],
+    ['2026-12-15', null],
+    ['2026-11-25', null],
+  ])('uses the cited decision day %s independently of the BGC meeting file revision', async (decidedAt, expected) => {
+    const proof = { ref: 0, quote: '11/26 회의에서 BGC 검증을 결정했다. 마감은 12/15.' };
+    reply(response([{ ...planned, proofs: [proof], plan: { decidedAt: decidedAt!, due: '2026-12-15', proof } }]));
+    const data = await judgeTeam(snap(), [{ ...meeting, text: proof.quote, date: '2026-12-21T00:00:00Z' }]) as unknown as Ledger;
+    expect(data.tasks[0].planned_reason_at).toBe(expected);
+  });
+
+  it.each([
+    ['12/15 회의 예정', '2026-12-15'],
+    ['12/15 회의에서 결정할 예정', '2026-12-15'],
+    ['회의일: 2026-12-30 (예정)', '2026-12-30'],
+    ['12/30 회의에서 논의하겠습니다', '2026-12-30'],
+  ])('does not backdate a plan to a future meeting: %s', async (quote, target) => {
+    const proof = { ref: 0, quote };
+    reply(response([{ ...planned, proofs: [proof], plan: { decidedAt: target, due: target, proof } }]));
+    const data = await judgeTeam(snap(), [{ ...meeting, text: quote, date: '2026-12-23T00:00:00Z' }]) as unknown as Ledger;
+    expect(data.tasks[0].planned_reason_at).toBeNull();
+    expect(data.tasks[0].planned_judged_at).toEqual(expect.any(String));
+  });
+
+  it('keeps a private planning message timestamp separate from an undated decision', async () => {
+    const proof = { ref: 0, quote: '보고서 초안을 준비해 주세요. 마감은 12/15.' };
+    reply(response([{ ...planned, proofs: [proof], plan: { due: '2026-12-15', proof } }]));
+    const data = await judgeTeam(snap(), [{ ...mail, text: proof.quote, date: '2026-11-25T15:30:00Z' }]) as unknown as Ledger;
+    expect(data.tasks[0]).toMatchObject({ planned_reason_at: null, planned_reason_source_key: null });
+    expect(JSON.stringify(data.tasks[0])).not.toContain(proof.quote);
+  });
+
   it('assignment becomes planned', async () => {
     reply(response([planned]));
     const data = (await judgeTeam(snap(), [meeting])) as unknown as Ledger;
@@ -1005,6 +1038,7 @@ describe('v6 judgment apply', () => {
       status: 'planned',
       assigned_at: '2026-12-07',
       assignment_proof: 'drive:meeting',
+      planned_reason_at: '2026-12-07',
     });
     const owner = data.persons.find((p) => p.display_name === 'Heechang Lee');
     expect(owner).toBeDefined();

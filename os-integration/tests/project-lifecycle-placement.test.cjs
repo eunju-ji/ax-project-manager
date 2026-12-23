@@ -38,6 +38,47 @@ test('project title, pin and completion are separate controls on desktop and mob
       await pin.press('Enter');
       assert.notEqual(await pin.getAttribute('aria-pressed'), before);
       assert.equal(await title.getAttribute('aria-expanded'), 'true');
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const paint = button => button.evaluate(el => {
+        const css = getComputedStyle(el);
+        return { bg: css.backgroundColor, ink: css.color, opacity: css.opacity };
+      });
+      assert.equal(await complete.locator('svg').isVisible(), width > 600);
+      const rest = await paint(complete);
+      assert.notEqual(rest.bg, 'rgba(0, 0, 0, 0)');
+      await complete.hover();
+      assert.notEqual((await paint(complete)).bg, rest.bg);
+      await page.mouse.down();
+      const pressed = await paint(complete);
+      await page.mouse.move(0, 0);
+      await page.mouse.up();
+      assert.notEqual(pressed.bg, rest.bg);
+      await title.focus();
+      await page.keyboard.press('Tab');
+      assert.ok(await complete.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle === 'solid'));
+      await complete.evaluate(el => { el.disabled = true; });
+      await complete.hover({ force: true });
+      const disabled = await paint(complete);
+      assert.equal(disabled.bg, rest.bg);
+      assert.equal(disabled.ink, rest.ink);
+      assert.ok(Number(disabled.opacity) < 1);
+      const addTask = page.locator('#project-P-drive > .ghost-add');
+      await addTask.click();
+      const save = page.locator('#correction-form .inline-save');
+      const cancel = page.locator('#correction-form .inline-cancel');
+      assert.notEqual((await paint(save)).bg, (await paint(cancel)).bg);
+      for (const button of [save, cancel]) {
+        const box = await button.boundingBox();
+        assert.ok(box.x >= 0 && box.x + box.width <= width, JSON.stringify({ width, box }));
+        if (width <= 600) assert.ok(box.height >= 44);
+      }
+      await cancel.click();
+      assert.equal(await save.count(), 0);
+      await page.locator('#project-P-drive .gantt-task-toggle').first().click();
+      await page.locator('.task-drawer .drawer-history > .ghost-add').click();
+      assert.notEqual((await paint(save)).bg, (await paint(cancel)).bg);
+      await cancel.click();
+      assert.equal(await save.count(), 0);
       await page.close();
     }
   } finally {

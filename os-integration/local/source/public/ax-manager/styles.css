@@ -9486,23 +9486,79 @@ form .worklog-workers input[type="checkbox"] {
 }
 .project-title-actions { justify-content: space-between; }
 .project-title-actions > :first-child { min-width: 0; overflow-wrap: anywhere; }
-.edit-action.project-lifecycle {
-  flex: none;
-  min-height: 28px;
-  padding: 3px 8px;
-  font-size: 12px;
+/* Shared action hierarchy for project, timeline and editing controls. */
+button.manager-action:is(.action-primary, .action-subtle, .action-ghost) {
+  --action-ink: color-mix(in srgb, var(--ink) 80%, #6684a5);
+  --action-tint: color-mix(in srgb, var(--surface) 85%, #738aa3);
+  --action-hover: color-mix(in srgb, var(--surface) 76%, #738aa3);
+  --action-pressed: color-mix(in srgb, var(--surface) 65%, #738aa3);
+  --action-bg: transparent;
+  --action-text: var(--action-ink);
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--action-bg);
+  color: var(--action-text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 550;
   line-height: 18px;
   white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
+button.manager-action.action-subtle {
+  --action-bg: var(--action-tint);
+  flex: none;
+  min-height: 28px;
+  padding-inline: 9px;
+  font-size: 12px;
+}
+button.manager-action.action-primary {
+  --action-bg: var(--action-ink);
+  --action-text: var(--surface);
+  --action-hover: color-mix(in srgb, var(--action-ink) 90%, var(--surface));
+  --action-pressed: var(--ink);
+  padding-inline: 15px;
+  font-weight: 600;
+}
+button.manager-action.action-ghost { --action-hover: var(--action-tint); }
+button.manager-action.action-icon { width: 32px; height: 32px; padding: 0; }
+button.manager-action .fold-up { display: inline-flex; transform: rotate(180deg); }
+button.manager-action:focus-visible {
+  outline: 2px solid var(--action-ink);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  button.manager-action:not(:disabled):hover { background: var(--action-hover); color: var(--action-text); }
+}
+button.manager-action:not(:disabled):active { background: var(--action-pressed); color: var(--action-text); }
+button.manager-action:disabled { background: var(--action-bg); color: var(--action-text); opacity: .48; cursor: default; }
 
+@media (min-width: 601px) {
+  .wbs-title-actions:has(.project-lifecycle) { gap: 4px; }
+  .wbs-title-actions .project-lifecycle.manager-action { gap: 3px; padding-inline: 5px; }
+}
+.unified-timeline .timeline-scroll { container-type: inline-size; }
+.wbs-expanded > .task-create-form { box-sizing: border-box; max-width: calc(100cqi - 32px); }
 .lifecycle-short-label { display: none; }
+@media (max-width: 600px), (pointer: coarse) {
+  button.manager-action:is(.action-primary, .action-subtle, .action-ghost) { min-height: 44px; }
+  button.manager-action.action-icon { min-width: 44px; }
+  button.manager-action.action-subtle { min-height: 36px; }
+}
 @media (max-width: 600px) {
-  .wbs-title-actions .project-lifecycle {
-    justify-content: center;
-    width: 36px;
-    min-height: 36px;
-    padding: 0;
-  }
+  .wbs-title-actions .project-lifecycle { min-width: 36px; padding-inline: 5px; }
+  .wbs-title-actions .project-lifecycle svg { display: none; }
   .wbs-title-actions .lifecycle-short-label { display: inline; }
   .wbs-title-actions .project-lifecycle[data-value="closed"] .lifecycle-label { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  button.manager-action:is(.action-primary, .action-subtle, .action-ghost) { transition: none; }
 }

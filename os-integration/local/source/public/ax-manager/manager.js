@@ -19,6 +19,8 @@ const icon = (name, size = 17) => {
     search: '<circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/>',
     arrow: '<path d="M5 12h14m-7-7 7 7-7 7"/>',
     back: '<path d="M19 12H5m7 7-7-7 7-7"/>',
+    flag: '<path d="M5 21V4c5-3 9 3 15 0v10c-6 3-10-3-15 0"/>',
+    resume: '<path d="M4 10h9a6 6 0 0 1 0 12M9 5l-5 5 5 5" transform="translate(0 -2)"/>',
     check: '<path d="m5 12 4 4L19 6"/>',
     x: '<path d="M6 6l12 12M18 6 6 18"/>',
     chevron: '<path d="m6 9 6 6 6-6"/>',
@@ -84,7 +86,7 @@ const isAdmin = () => !exampleWorkspace && editable() && sessionInfo?.role === '
 const shellOwnsNavigation = () => window.parent !== window && new URLSearchParams(location.search).has('ui');
 function editButton(label, entity, op, id, project = '', task = '') {
   return editable()
-    ? `<button class="edit-action${op === 'create' ? ' ghost-add' : ''}" data-action="correction" data-entity="${entity}" data-op="${op}" data-id="${esc(id)}" data-project="${esc(project)}" data-task="${esc(task)}">${op === 'create' ? icon('plus', 14) : ''}${label}</button>`
+    ? `<button class="edit-action${op === 'create' ? ' ghost-add manager-action action-ghost' : ''}" data-action="correction" data-entity="${entity}" data-op="${op}" data-id="${esc(id)}" data-project="${esc(project)}" data-task="${esc(task)}">${op === 'create' ? icon('plus', 14) : ''}${label}</button>`
     : '';
 }
 // Quiet icon button (worklog edit/move/delete, task delete): low contrast at rest.
@@ -115,7 +117,7 @@ function worklogForm(e, t, s) {
         field('performed_at', '날짜', s ? M.day(s.performedAt || '') : M.day(AX_DATA.demoAsOf), 'date') +
         workerChoices(selected) +
         (s ? '' : `<input type="hidden" name="task_id" value="${esc(t.id)}">`);
-  return `<form id="correction-form" class="inline-form" data-mode="${esc(e.mode || '')}">${body}<div class="inline-form-actions"><button type="button" class="inline-save" data-action="correction-save">저장</button><button type="button" class="inline-cancel" data-action="correction-cancel">취소</button></div></form>`;
+  return `<form id="correction-form" class="inline-form" data-mode="${esc(e.mode || '')}">${body}<div class="inline-form-actions"><button type="button" class="inline-save manager-action action-primary" data-action="correction-save">저장</button><button type="button" class="inline-cancel manager-action action-ghost" data-action="correction-cancel">취소</button></div></form>`;
 }
 // New task (project list): the same compact inline form as a worklog; the rest is edited in
 // the drawer afterwards.
@@ -132,7 +134,7 @@ function correctionForm() {
     field('start_date', '계획 시작', 'date') +
     field('due_date', '계획 마감', 'date') +
     `<input type="hidden" name="project_id" value="${esc(e.project)}">` +
-    '<div class="inline-form-actions"><button type="button" class="inline-save" data-action="correction-save">저장</button><button type="button" class="inline-cancel" data-action="correction-cancel">취소</button></div></form>'
+    '<div class="inline-form-actions"><button type="button" class="inline-save manager-action action-primary" data-action="correction-save">저장</button><button type="button" class="inline-cancel manager-action action-ghost" data-action="correction-cancel">취소</button></div></form>'
   );
 }
 async function sendCorrection(entity, op, id, fields) {
@@ -878,13 +880,13 @@ function wbsTimeline(list) {
   return (
     '<section class="timeline-section calendar-month unified-timeline" aria-label="프로젝트 타임라인"><div class="section-top unified-timeline-top"><span class="project-sort-note">최근 순</span>' +
     ganttLegend() +
-    '<div class="wbs-controls"><button data-action="projects-all">' +
-    (list.every(projectOpen) ? '모두 접기' : '모두 펼치기') +
-    '</button><div class="month-controls"><button class="icon-button" data-action="timeline-month" data-step="-1" aria-label="이전 달">' +
+    '<div class="wbs-controls"><button class="manager-action action-ghost" data-action="projects-all">' +
+    (list.every(projectOpen) ? '<span class="fold-up">' + icon('chevron', 13) + '</span>모두 접기' : icon('chevron', 13) + '모두 펼치기') +
+    '</button><div class="month-controls"><button class="icon-button manager-action action-ghost action-icon" data-action="timeline-month" data-step="-1" aria-label="이전 달">' +
     icon('back', 14) +
     '</button><span>' +
     month.label +
-    '</span><button class="icon-button" data-action="timeline-month" data-step="1" aria-label="다음 달">' +
+    '</span><button class="icon-button manager-action action-ghost action-icon" data-action="timeline-month" data-step="1" aria-label="다음 달">' +
     icon('arrow', 14) +
     '</button></div></div></div><div class="timeline-scroll"><div class="timeline-grid" style="--month-days:' +
     month.days +
@@ -1279,7 +1281,7 @@ function projectLifecycleButton(p) {
   if (!editable() || !isAdmin()) return '';
   const closed = p.state === 'closed';
   const label = closed ? '다시 진행' : '프로젝트 완료';
-  return `<button type="button" class="edit-action project-lifecycle" data-action="project-lifecycle" data-id="${esc(p.id)}" data-value="${closed ? 'active' : 'closed'}" title="${label}" aria-label="${esc(p.name)} ${label}" ${saving ? 'disabled' : ''}><span class="lifecycle-label">${label}</span>${closed ? '' : '<span class="lifecycle-short-label">완료</span>'}</button>`;
+  return `<button type="button" class="edit-action project-lifecycle manager-action action-subtle" data-action="project-lifecycle" data-id="${esc(p.id)}" data-value="${closed ? 'active' : 'closed'}" title="${label}" aria-label="${esc(p.name)} ${label}" ${saving ? 'disabled' : ''}>${icon(closed ? 'resume' : 'flag', 12)}<span class="lifecycle-label">${label}</span>${closed ? '' : '<span class="lifecycle-short-label">완료</span>'}</button>`;
 }
 function projectDetail(p) {
   return ganttSources(p);
@@ -1400,7 +1402,7 @@ function adminView() {
       <ul>${cards}</ul>${cards ? '' : `<p class="admin-empty">${icon('move', 16)} 이곳에 프로젝트를 놓으세요</p>`}</section>`];
   }));
   return `<section class="admin-view"><header class="admin-heading"><div><h1 id="admin-heading" tabindex="-1">프로젝트 이동</h1>
-    <p>카드를 끌거나 이동 메뉴에서 분류를 선택하세요.</p></div>${shellOwnsNavigation() ? '' : `<button class="admin-back" data-action="admin-close">${icon('back', 14)} 업무로 돌아가기</button>`}</header>
+    <p>카드를 끌거나 이동 메뉴에서 분류를 선택하세요.</p></div>${shellOwnsNavigation() ? '' : `<button class="admin-back manager-action action-ghost" data-action="admin-close">${icon('back', 14)} 업무로 돌아가기</button>`}</header>
     <div class="admin-board" aria-busy="${saving}">${columns.core}<div class="admin-destinations">${columns.hq}${columns.ops}</div></div>
     <div class="admin-status" role="status" tabindex="-1">${esc(moveMessage)}</div>
     ${moveNeedsRefresh ? '<button class="admin-back" data-action="admin-refresh">다시 불러오기</button>' : ''}</section>`;

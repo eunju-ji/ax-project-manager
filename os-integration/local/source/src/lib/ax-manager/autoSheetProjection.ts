@@ -279,11 +279,12 @@ export function projectSheet(dataset: object) {
         const file = p.files.find(
           (f) => f.id === l.sourceId && f.availability === 'available' && f.name,
         );
+        const workers = (l.owners ?? [l.owner]).filter(Boolean);
         add(
           '작업 기록',
           l.id,
           dateCell(l.performedAt),
-          l.assignmentNames?.length ? l.assignmentNames.join(', ') + ' (태스크 배정)' : (l.owners ?? [l.owner]).join(', '),
+          [...new Set(workers.length ? workers : l.assignmentNames)].join(', '),
           p.name,
           t.title,
           l.title,

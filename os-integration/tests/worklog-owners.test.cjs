@@ -50,7 +50,7 @@ test('joint worklog updates reject stale versions, mixed contracts and invalid r
   assert.deepEqual(changed.worklogs[0].performer_ids, ['a', 'b']);
 });
 
-test('sole worklog displays explicit assignees without crediting execution or persisting them', () => {
+test('each unassigned worklog displays explicit assignees without crediting execution or persisting them', () => {
   const raw = fixture();
   Object.assign(raw.tasks[0], {assignee_id:'a', assigned_person_ids:['a','b'], explicit_assignee_ids:['a','b']});
   raw.worklogs[0].performer_id = 'unknown';
@@ -71,15 +71,27 @@ test('sole worklog displays explicit assignees without crediting execution or pe
     assert.deepEqual(edited.ownerIds, owners);
   }
   raw.worklogs.push({...raw.worklogs[0], worklog_id:'second'});
-  assert.ok(makeView(raw).projects[0].tasks[0].subtasks.every(s => !s.ownerBasis));
+  raw.worklogs.push({...raw.worklogs[0], worklog_id:'third', performer_ids:[]},
+    {...raw.worklogs[0], worklog_id:'fourth', performer_id:'b'});
+  const logs = makeView(raw).correctionData.worklogs;
+  assert.deepEqual(logs.map(log => log.assignmentIds), [['a','b'], ['a','b'], undefined, undefined]);
+  assert.deepEqual(logs.map(log => log.owners), [[], [], [], ['b']]);
 });
-test('display-only assignee lists and author credits do not establish an explicit assignment', () => {
+test('legacy task assignees exclude author-only credits and respect an explicit empty assignment', () => {
   const raw = fixture();
   raw.worklogs[0].performer_id = 'unknown';
   Object.assign(raw.tasks[0], {assignee_id:'a', assigned_person_ids:['a','b'], auto_assignee_credit:{role:'author'}});
-  assert.equal(makeView(raw).projects[0].tasks[0].subtasks[0].ownerBasis, undefined);
+  const ids = () => makeView(raw).projects[0].tasks[0].subtasks[0].assignmentIds;
+  assert.deepEqual(ids(), ['b']);
   raw.tasks[0].auto_assignee_credit.role = 'assignee';
-  assert.deepEqual(makeView(raw).projects[0].tasks[0].subtasks[0].assignmentIds, ['a']);
+  raw.tasks[0].auto_creator_ids = ['a'];
+  assert.deepEqual(ids(), ['a','b']);
+  delete raw.tasks[0].auto_assignee_credit;
+  assert.deepEqual(ids(), ['b']);
+  delete raw.tasks[0].auto_creator_ids;
+  assert.deepEqual(ids(), ['a','b']);
+  raw.tasks[0].explicit_assignee_ids = [];
+  assert.equal(ids(), undefined);
 });
 
 test('manual reassignment removes assignment-only people but retains writers and worklog performers', () => {

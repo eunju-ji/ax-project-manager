@@ -36,6 +36,22 @@ test("작업자 확인과 작업 수정에서 스크롤 및 키보드 포커스�
     await weekly.locator("#weekSelect").selectOption("0");
     const toggle = weekly.locator('[data-action="summary-toggle"][data-source="heading"]');
     if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+    const workerLabels = await page.evaluate(() => {
+      const assigned = { assignmentIds: ['synthetic-a', 'synthetic-b', 'synthetic-a'] };
+      correctionData.worklogs.push({ id: 'synthetic-log', ...assigned });
+      const labels = [
+        workerLabel(assigned),
+        workerLabel({ ...assigned, ownerIds: ['synthetic-c'] }),
+        workerLabel({ ownerIds: [] }),
+        worklogForm({ mode: 'edit' }, { id: 'synthetic-task' }, { id: 'synthetic-log', ...assigned }),
+      ];
+      correctionData.worklogs.pop();
+      return labels;
+    });
+    assert.equal(workerLabels[0], 'synthetic-a, synthetic-b');
+    assert.equal(workerLabels[1], 'synthetic-c');
+    assert.match(workerLabels[2], /작업자 미상/);
+    assert.doesNotMatch(workerLabels[3], /태스크 배정/);
     const detailCategories = await weekly.locator(".summary-task-row td:nth-child(3)").allTextContents();
     const legend = await weekly.locator(".distribution-legend > span").evaluateAll(items =>
       Object.fromEntries(items.map(item => [item.childNodes[1].textContent, Number(item.querySelector("b").textContent)])));

@@ -65,13 +65,15 @@ let viewerConnected = true;
 const ownerName = (id) =>
   rosterNames.get(id) ?? correctionData.persons.find((p) => p.id === id)?.name ?? id;
 const unknownWorkerTag = '<small class="check-tag">작업자 미상</small>';
-const workerLabel = log => {
+const displayedWorkers = log => {
   const actual = M.worklogOwners(log);
-  if (actual.length) return esc(actual.map(ownerName).join(', '));
-  if (log.assignmentIds?.length) return esc(log.assignmentIds.map(ownerName).join(', ') + ' (태스크 배정)');
-  return unknownWorkerTag;
+  return actual.length ? actual : (log.assignmentIds || []).filter(M.knownOwner);
 };
-const missingWorker = log => !M.worklogOwners(log).length && !log.assignmentIds?.length;
+const workerLabel = log => {
+  const names = [...new Set(displayedWorkers(log).map(ownerName))];
+  return names.length ? esc(names.join(', ')) : unknownWorkerTag;
+};
+const missingWorker = log => !displayedWorkers(log).length;
 const teamOwners = () => (exampleWorkspace ? M.owners(projects) : connectedPersonIds);
 const taskPeople = (task) => [...new Set([task.owner, ...(task.assignedPersonIds || []), ...task.subtasks.flatMap(M.worklogOwners)].filter(Boolean))];
 const taskPeopleLabel = (task) => [...new Set(taskPeople(task).map(ownerName))].join(', ');
@@ -102,7 +104,7 @@ function worklogForm(e, t, s) {
   const field = (name, label, value = '', type = 'text', limit = 120) =>
     `<label><span>${label}</span><input name="${name}" type="${type}" maxlength="${limit}" value="${esc(value)}"></label>`;
   const stored = s && correctionData.worklogs.find(r => r.id === s.id);
-  const selected = stored?.assignmentIds ?? stored?.owners ?? s?.ownerIds ?? [stored?.owner || s?.ownerId || s?.owner];
+  const selected = displayedWorkers(stored || s || {});
   const body =
     e.mode === 'move'
       ? `<label class="wide"><span>태스크</span><select name="task_id">${projects
@@ -111,7 +113,6 @@ function worklogForm(e, t, s) {
           .join('')}</select></label>`
       : field('title', '제목', s?.title || '') +
         field('performed_at', '날짜', s ? M.day(s.performedAt || '') : M.day(AX_DATA.demoAsOf), 'date') +
-        (stored?.assignmentIds?.length ? '<small>태스크 배정에 따라 선택했습니다. 작업자를 변경하면 이 작업 내역에 저장합니다.</small>' : '') +
         workerChoices(selected) +
         (s ? '' : `<input type="hidden" name="task_id" value="${esc(t.id)}">`);
   return `<form id="correction-form" class="inline-form" data-mode="${esc(e.mode || '')}">${body}<div class="inline-form-actions"><button type="button" class="inline-save" data-action="correction-save">저장</button><button type="button" class="inline-cancel" data-action="correction-cancel">취소</button></div></form>`;
@@ -625,12 +626,9 @@ function weekly() {
     const people = M.worklogOwners(subtask);
     if (missingWorker(subtask)) unknownTasks.add(task.id);
     if (!ownersByTask.has(task.id)) ownersByTask.set(task.id, new Set());
-    if (subtask.assignmentIds?.length) {
-      ownersByTask.get(task.id).add(subtask.assignmentIds.map(ownerName).join(', ') + ' (태스크 배정)');
-    }
+    for (const owner of displayedWorkers(subtask)) ownersByTask.get(task.id).add(ownerName(owner));
     for (const owner of people) {
       if (!taskIdsByOwner.has(owner)) taskIdsByOwner.set(owner, new Set());
-      ownersByTask.get(task.id).add(ownerName(owner));
       taskIdsByOwner.get(owner).add(task.id);
     }
   }
@@ -2348,7 +2346,7 @@ function action(el) {
       const original = [...form.querySelectorAll('[name="owners"]')].filter(input => input.defaultChecked).map(input => input.value);
       if (correctionEditor.op === 'create' || checked.length !== original.length || checked.some(id => !original.includes(id))) {
         const row = correctionData.worklogs.find(log => log.id === correctionEditor.id);
-        const prior = row?.assignmentIds ?? row?.owners ?? [row?.owner];
+        const prior = displayedWorkers(row || {});
         fields.owners = [...new Set([...prior.filter(id => checked.includes(id)), ...checked])];
       }
       if (correctionEditor.op === 'create' && !checked.length) {

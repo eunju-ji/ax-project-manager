@@ -115,15 +115,22 @@
       }
     }
     for (const [taskId, taskLogs] of logsByTask) {
-      if (taskLogs.length !== 1) continue;
       const task = taskMap.get(taskId);
-      const log = taskLogs[0];
-      // A saved selection, including an empty one, takes precedence over task assignment.
-      if (!task || Array.isArray(log.performer_ids) || performerIds(log).length) continue;
-      const explicit = task.explicit_assignee_ids ??
-        (task.auto_assignee_credit?.role === 'assignee' || manualAssignees.get(taskId) === task.assignee_id ? [task.assignee_id] : []);
-      const ids = Array.isArray(explicit) ? [...new Set(explicit.filter(id => owner(id)))] : [];
-      if (ids.length) taskLogs[0] = { ...log, assignmentIds: ids };
+      if (!task) continue;
+      let assignedIds = task.explicit_assignee_ids;
+      if (assignedIds == null) {
+        const primary = task.assignee_id;
+        const role = task.auto_assignee_credit?.role;
+        const creators = new Set(task.auto_creator_ids || []);
+        if (role === 'author' || role === 'creator') creators.add(primary);
+        if (role === 'assignee' || manualAssignees.get(taskId) === primary) creators.delete(primary);
+        assignedIds = [primary, ...(task.assigned_person_ids || [])].filter(id => !creators.has(id));
+      }
+      const ids = Array.isArray(assignedIds) ? [...new Set(assignedIds.filter(id => owner(id)))] : [];
+      if (!ids.length) continue;
+      // A saved selection, including an empty one, takes precedence for that record alone.
+      logsByTask.set(taskId, taskLogs.map(log => Array.isArray(log.performer_ids) || performerIds(log).length
+        ? log : { ...log, assignmentIds: ids }));
     }
     const linksByProject = groupBy(links, (link) => taskMap.get(link.taskId).project_id);
     const bestWorklogLink = new Map();

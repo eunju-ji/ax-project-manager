@@ -55,6 +55,6 @@
 | D10 | resolved 질문을 처리 완료로 셈(시트·수집 결과 보고) | `autoSheetProjection.ts:418`, `collectionReport.ts:79` | 결정 대기 |
 | D11 | 진척 숫자 분모 통일(태스크 N개 vs 집계 대상) | `manager.js:740`, `model.js:113-135` | 결정 대기 |
 | D12 | 시트 반영 계정 상태 표시와 해제 시 경고(관리자 한 명뿐일 때 시트 갱신 중단) | `autoWorker.ts:276-290`, `accountsRepo.ts` | 결정 대기 |
-| D13 | gws-work 계정이 계정 목록에 나오지 않음(이 연결을 계속 쓰는지) | `src/app/api/ax-manager/accounts/route.ts:15-16` | 결정 대기 |
+| D13 | gws-work 계정이 계정 목록에 나오지 않음(이 연결을 계속 쓰는지) | `src/app/api/ax-manager/accounts/route.ts:15-16` | 해소(2026-12-24, gws-work 연결 코드 삭제 결정) |
 | D14 | 높은 신뢰도 자동 합치기·이동의 사유 기록과 '자동 처리됨' 표시 | `consolidate.ts:198-205` | 결정 대기 |
 | D15 | 시트 '이번 주·다음 주' 탭 이름과 '멈춤', '완료 기준' 열 | `autoSheetProjection.ts:15-305` | 결정 대기 |

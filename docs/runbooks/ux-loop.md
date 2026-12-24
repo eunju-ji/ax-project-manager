@@ -10,7 +10,8 @@ Paseo 정기 스케줄이 이 절차로 AX-Lead 에이전트를 실행한다. �
 
 - main 병합, force push, 원격 브랜치 삭제, 운영 배포, 운영 서버 접속
 - DB 마이그레이션 적용, 실제 계정 연결, 수집 재개, 공유 시트 게시
-- `.env`·토큰·인증 파일·`*.local*` 읽기, `os-integration/baselines/` 수정
+- `.env`·토큰·인증 파일·`*.local*` 읽기
+- 파일 삭제. 반영 도구는 삭제를 Ontology에 전파하지 않는다. 삭제가 필요하면 결정 항목으로 올린다.
 - Ontology에서 git 명령(commit, checkout, stash, reset)이나 반영 도구 밖의 파일 수정. Ontology 작업 트리에는 커밋하지 않은 다른 작업이 있다.
 - `tasks/ux-findings.md`의 **결정** 항목 구현, 판별 규칙(`judgmentRules.ts`, 프롬프트) 변경
 
@@ -33,7 +34,8 @@ Paseo 정기 스케줄이 이 절차로 AX-Lead 에이전트를 실행한다. �
    - `node scripts/loop-verify.cjs`를 실행한다.
    - 수정과 재검증은 항목당 3회까지 한다. 넘으면 변경을 되돌리고 `보류(사유)`로 표시한다.
 7. **독립 검토와 반영**:
-   - Paseo의 AX-Reviewer 프로필로 읽기 전용 검토를 맡긴다. diff와 항목 설명만 준다. 지적된 결함은 고친 뒤 6번을 반복한다.
+   - 읽기 전용 검토를 같은 턴 안에서 끝까지 받는다. Agent 도구로 `dev-kit:code-reviewer`를 `run_in_background: false`로 부르고, diff와 항목 설명만 준다. 지적된 결함은 고친 뒤 6번을 반복한다.
+   - **완료 알림을 기다리며 턴을 끝내지 않는다.** 이 실행은 Paseo 스케줄이 띄운 에이전트라, 턴이 끝나면 실행이 종료되고 하위 에이전트도 함께 닫힌다(2026-12-24 2회차). 백그라운드 작업이나 Paseo 하위 에이전트를 쓰지 않는다.
    - 커밋한다. 메시지는 `fix: …` 형식의 한국어로 쓰고, 항목 ID를 본문에 적는다. 관련 없는 변경은 커밋을 나눈다.
    - 작업 브랜치를 Push한다. PR이 없으면 `gh pr create`로 만들고(`paseo.json`의 본문 형식), 있으면 PR에 이번 실행 요약을 댓글로 단다.
    - Ontology에 반영한다. `npm.cmd run integration:prepare`를 실행하고, 패키지의 copy 목록이 이번에 바꾼 파일과 같은지 확인한다. 그다음 `node scripts/ontology-handoff.cjs apply <패키지>`를 실행한다.

@@ -54,6 +54,28 @@ describe('taskState (design 8)', () => {
     ).toBe('planned');
   });
 
+  it('a planned task whose start date is still ahead stays planned, however old the plan is', () => {
+    expect(
+      model.taskState(
+        task({ status: 'planned', assignedAt: '2026-11-01', startDate: '2027-01-10' }),
+        asOf,
+      ),
+    ).toBe('planned');
+    // Like the server progress question, the start day itself still waits; the day after, the 7-day rule applies.
+    expect(
+      model.taskState(
+        task({ status: 'planned', assignedAt: '2026-11-01', startDate: asOf }),
+        asOf,
+      ),
+    ).toBe('planned');
+    expect(
+      model.taskState(
+        task({ status: 'planned', assignedAt: '2026-11-01', startDate: '2026-12-08' }),
+        asOf,
+      ),
+    ).toBe('needs_check');
+  });
+
   it('work makes a task active, and late once its due date passed', () => {
     expect(model.taskState(task({ status: 'in_progress', subtasks: [work('2026-12-08')] }), asOf)).toBe(
       'active',

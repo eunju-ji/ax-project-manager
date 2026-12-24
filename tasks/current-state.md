@@ -13,8 +13,9 @@
 
 - 브랜치 `chore/ux-verification-loop`, PR #13. main 병합은 사용자가 한다.
 - 개발 원본은 `os-integration/local/source/`다. 반영 절차와 명령은 [OS 연동 개발 안내](../os-integration/README.md)를 따른다.
-- 결정 항목 D01–D12, D14, D15를 구현했다(D13은 gws-work 삭제로 해소). 로컬 Ontology에 복사해 OS 관리장 테스트 416개 통과, 타입 오류 0을 확인했다.
-- 진행 중: 타임라인 막대 통합과 오래된 예정 프로젝트의 '계획 확인'(요구 문서 `../Ontology/deliverables/ax-manager-handoff/project-timeline-and-review.md`). 로컬 구현·검증까지가 범위다.
+- 결정 항목 D01–D12, D14, D15를 구현했다(D13은 gws-work 삭제로 해소).
+- 타임라인 '기간' 막대 통합, '계획 확인' 질문, '대기' 프로젝트 상태를 구현했다(요구 문서 `../Ontology/deliverables/ax-manager-handoff/project-timeline-and-review.md`). 로컬 Ontology에 반영해 OS 관리장 테스트 467개 통과(13개는 DB가 필요해 건너뜀), 타입 오류 0을 확인했다. 판별 규칙은 [판별 규칙](../docs/판별-규칙.md)에 있다.
+- 사용자 검토 대기: 로컬 결과를 본 뒤 운영 반영을 결정한다. 확인이 필요한 정책 선택은 PR #13 본문과 마지막 보고에 정리했다.
 
 ## UX 루프
 
@@ -23,5 +24,5 @@
 
 ## 남은 일
 
-- 타임라인·계획 확인 작업을 마치고 사용자 검토를 받는다.
+- 타임라인·계획 확인 결과의 사용자 검토.
 - 운영 반영, 수집 재개, main 병합은 사용자 승인 뒤에 한다.

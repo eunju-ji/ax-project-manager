@@ -166,6 +166,8 @@
     if (t.status === 'in_progress' && (t.assignedAt || t.planConfirmedAt))
       return overdue ? 'late' : 'active';
     if (overdue) return 'needs_check';
+    // Same rule as the server progress question: no check until the planned start date has passed.
+    if (day(t.startDate) >= today) return 'planned';
     const since = day(t.planConfirmedAt || t.assignedAt);
     if (t.status === 'planned' && since && addDays(since, STALE_PLAN_DAYS) < today)
       return 'needs_check';

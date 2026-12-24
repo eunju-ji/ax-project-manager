@@ -1,18 +1,18 @@
 # UX 검증 항목 (UX 루프 작업 목록)
 
-2026-12-24 검토(정적 화면·React 셸·서버 문구)에서 나온 항목이다. UX 루프는 위에서부터 `완료(2026-12-24)` 상태인 **자동** 항목을 고른다.
+2026-12-24 검토(정적 화면·React 셸·서버 문구)에서 나온 항목이다. UX 루프는 위에서부터 `대기` 상태인 **자동** 항목을 고른다.
 
 - 구분: **자동**은 문구·표시·확인창·피드백 변경이다. 저장 데이터와 판별 결과는 바뀌지 않는다. **결정**은 답변 효과, 숨김 범위, 판별 규칙, 시트 구조처럼 데이터가 바뀌므로 사용자 결정이 필요하다.
-- 상태: 완료(2026-12-24) → 진행 → 완료(커밋) / 보류(사유) / 결정 완료(2026-12-24)
+- 상태: 대기 → 진행 → 완료(커밋) / 보류(사유) / 결정 대기
 - 위치는 `os-integration/local/source/` 기준이다.
 
 ## 자동
 
 | ID | 내용 | 위치 | 상태 |
 |---|---|---|---|
-| A01 | 오탈자 '시현 영상' → '시연 영상' | `src/apps/ax-project-manager/StatusOverview.tsx:52`, `public/ax-manager/manager.js:1931` | 대기 |
-| A02 | 화면 테마 이름 '1안 · 팀 업무', '2안 · 현황 → 이번 주'를 보기 이름으로 | `public/ax-manager/manager.js:246-247` | 대기 |
-| A03 | 리뷰함 새로고침 성공 시 '저장됨' 대신 '최신 상태로 불러왔습니다', 실패 시 다시 시도 버튼 | `public/ax-manager/manager.js:2634-2643`, `:1869` | 대기 |
+| A01 | 오탈자 '시현 영상' → '시연 영상' | `src/apps/ax-project-manager/StatusOverview.tsx:52`, `public/ax-manager/manager.js:1931` | 완료(2026-12-24) |
+| A02 | 화면 테마 이름 '1안 · 팀 업무', '2안 · 현황 → 이번 주'를 보기 이름으로 | `public/ax-manager/manager.js:246-247` | 완료(2026-12-24) |
+| A03 | 리뷰함 새로고침 성공 시 '저장됨' 대신 '최신 상태로 불러왔습니다', 실패 시 다시 시도 버튼 | `public/ax-manager/manager.js:2634-2643`, `:1869` | 완료(2026-12-24) |
 | A04 | '프로젝트 완료' 버튼에 확인 단계(진행 목록·집계에서 빠짐 안내) | `public/ax-manager/manager.js:2316-2320` | 대기 |
 | A05 | AI 대화 가져오기 오류 코드(too_large, invalid_json 등)를 한국어 문구로 | `src/apps/ax-project-manager/AiChatImport.tsx:30-33` | 대기 |
 | A06 | 계정 관리의 '공유 시트 편집 권한 설정'과 'Google 연결 해제'가 붙어 보임. 줄 분리, 설명 추가, 이름을 '시트 반영 계정으로 지정 (관리자)'로 | `src/apps/ax-project-manager/Accounts.tsx:137-146`, `src/app/ax-manager/sheet-access/route.ts` | 대기 |

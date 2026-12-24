@@ -11,6 +11,10 @@
     "integration:prepare": "node scripts/ontology-handoff.cjs prepare",
     "test:integration": "node --test os-integration/tests/*.test.cjs",
     "test:preview": "node os-integration/tests/preview.browser.cjs",
-    "preview:edit": "node scripts/manager-preview.cjs local --edit"
+    "preview:edit": "node scripts/manager-preview.cjs local --edit",
+    "ux:lint": "node scripts/ux-lint.cjs",
+    "ux:capture": "node scripts/ux-capture.cjs",
+    "loop:verify": "node scripts/loop-verify.cjs",
+    "loop:verify:os": "node scripts/loop-verify.cjs --ontology"
   }
 }

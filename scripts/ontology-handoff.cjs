@@ -13,6 +13,49 @@ const digest = (bytes) =>
 const readJSON = (filename) => JSON.parse(fs.readFileSync(filename, "utf8"));
 const hashFile = (filename) =>
   fs.existsSync(filename) ? digest(fs.readFileSync(filename)) : null;
+// Git on Windows rewrites LF as CRLF in Ontology, so text is compared without line endings.
+function normalizedHash(bytes) {
+  if (bytes.includes(0)) return digest(bytes);
+  const out = Buffer.alloc(bytes.length);
+  let n = 0;
+  for (let i = 0; i < bytes.length; i++)
+    if (!(bytes[i] === 0x0d && bytes[i + 1] === 0x0a)) out[n++] = bytes[i];
+  return digest(out.subarray(0, n));
+}
+const normalizedFile = (filename) =>
+  fs.existsSync(filename) ? normalizedHash(fs.readFileSync(filename)) : null;
+// The last version applied from this PC, per file. Only that version (or the committed
+// source at HEAD) counts as ours: an older version restored in Ontology is a separate edit.
+const ledgerFile =
+  process.env.AX_HANDOFF_LEDGER ||
+  path.join(project, ".cache/ontology-handoff/applied.json");
+function readLedger(ledger) {
+  if (!fs.existsSync(ledger)) return {};
+  const recorded = readJSON(ledger);
+  return Object.fromEntries(
+    Object.entries(recorded).filter(([, hash]) => typeof hash === "string"),
+  );
+}
+function appliedVersions(ledger = ledgerFile) {
+  const recorded = readLedger(ledger);
+  return (relative) => new Set(recorded[relative] ? [recorded[relative]] : []);
+}
+function committedVersion(relative) {
+  const { execFileSync } = require("node:child_process");
+  try {
+    const bytes = execFileSync(
+      "git",
+      ["-C", project, "show", "HEAD:os-integration/local/source/" + relative],
+      { maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] },
+    );
+    return new Set([normalizedHash(bytes)]);
+  } catch {
+    return new Set();
+  }
+}
+function knownVersions(relative) {
+  return new Set([...appliedVersions()(relative), ...committedVersion(relative)]);
+}
 
 function managedPath(relative) {
   const folders = [
@@ -89,7 +132,7 @@ function safePath(root, relative) {
   return result;
 }
 
-function planChanges(entries, sourceRoot, targetRoot) {
+function planChanges(entries, sourceRoot, targetRoot, known = knownVersions) {
   return entries.map((entry) => {
     if (!managedPath(entry.path))
       throw new Error("관리장 반영 범위 밖의 파일 " + entry.path);
@@ -98,10 +141,11 @@ function planChanges(entries, sourceRoot, targetRoot) {
     const sourceHash = hashFile(from);
     const targetHash = hashFile(to);
     if (!sourceHash) throw new Error("개발 원본 누락 " + entry.path);
+    const targetText = normalizedFile(to);
     const action =
-      sourceHash === targetHash
+      normalizedFile(from) === targetText
         ? "same"
-        : targetHash === entry.sha256
+        : targetHash === entry.sha256 || known(entry.path).has(targetText)
           ? "copy"
           : "conflict";
     return { path: entry.path, action, sourceHash, targetHash };
@@ -129,8 +173,8 @@ function verifyBaseline(location) {
   return captured.files.length;
 }
 
-function prepare(entries, sourceRoot, targetRoot, output) {
-  const changes = planChanges(entries, sourceRoot, targetRoot);
+function prepare(entries, sourceRoot, targetRoot, output, known = knownVersions) {
+  const changes = planChanges(entries, sourceRoot, targetRoot, known);
   const conflicts = changes.filter((change) => change.action === "conflict");
   if (conflicts.length)
     throw new Error(
@@ -161,7 +205,15 @@ function prepare(entries, sourceRoot, targetRoot, output) {
   return changes;
 }
 
-function applyPackage(bundle, targetRoot) {
+function recordApplied(ledger, bundle, changes) {
+  const next = { ...readLedger(ledger) };
+  for (const change of changes)
+    next[change.path] = normalizedFile(safePath(path.join(bundle, "source"), change.path));
+  fs.mkdirSync(path.dirname(ledger), { recursive: true });
+  fs.writeFileSync(ledger, JSON.stringify(next, null, 2) + "\n");
+}
+
+function applyPackage(bundle, targetRoot, ledger = ledgerFile) {
   const receipt = readJSON(path.join(bundle, "handoff.json"));
   if (path.resolve(receipt.target) !== path.resolve(targetRoot))
     throw new Error("반영 대상이 준비한 경로와 다릅니다");
@@ -215,6 +267,7 @@ function applyPackage(bundle, targetRoot) {
       );
     throw error;
   }
+  recordApplied(ledger, bundle, changes);
   return changes.length;
 }
 
@@ -274,6 +327,8 @@ function main() {
   if (command === "prepare") console.log("검토용 패키지", output);
 }
 module.exports = {
+  appliedVersions,
+  normalizedHash,
   planChanges,
   prepare,
   applyPackage,

@@ -243,8 +243,8 @@ const localVersions = new Map();
 const M = AXModel,
   projects = AX_DATA.projects;
 const THEMES = [
-  { id: 'linear-notion', name: '1안 · 팀 업무', hint: '프로젝트 · 태스크 · 작업 기록' },
-  { id: 'layout-2', name: '2안 · 현황 → 이번 주', hint: '현황 · 이번 주 · 일정' },
+  { id: 'linear-notion', name: '기록 중심 보기', hint: '프로젝트 · 태스크 · 작업 기록' },
+  { id: 'layout-2', name: '현황 중심 보기', hint: '현황 · 이번 주 · 일정' },
 ];
 const pinKey = 'ax-project-pins:' + workspaceId;
 function readPins() {
@@ -1866,7 +1866,7 @@ function reviewDrawer() {
                 `<article class="review-record">${reviewHeading('task', '완료 여부 확인', projects.find(p => p.id === r.project)?.name, r.title)}${state.reviewed.has(r.id) ? tag('처리됨') + editButton('다시 판단', 'review', 'reopen', r.id) : ''}<div>${editable() && !state.reviewed.has(r.id) ? `<button data-action="review-answer" data-id="${esc(r.id)}" data-value="완료">완료</button><button data-action="review-answer" data-id="${esc(r.id)}" data-value="진행 중">진행 중</button>` : ''}<button data-action="review-task" data-id="${esc(r.id)}">태스크 보기 ${icon('arrow', 13)}</button></div>${reviewDetails({ proposal: r.desc }, reviewTaskContext(projects.find(p => p.id === r.project)?.tasks.find(t => t.id === r.taskId)) + (r.source ? '<small>판단 근거 · ' + esc(r.source) + '</small>' : ''))}</article>`,
             )
             .join('') || empty('모두 확인했습니다.', '현재 남아 있는 확인 요청이 없습니다.')
-      }</div><footer><button data-action="reset-reviews">새로고침</button></footer></aside>`
+      }</div><footer><button data-action="reset-reviews">목록 새로 불러오기</button></footer></aside>`
     : '';
 }
 function folderBrowser(f) {
@@ -1928,7 +1928,7 @@ function modal() {
       const linked = p.tasks.filter(task => task.id === f.taskId || f.linkedTaskIds?.includes(task.id) || task.subtasks.some(work => work.sourceId === f.id));
       const original = f.previewable === false ? '' : externalUrl(f.url);
       const demoId = original && demoByPull.get(original.toLowerCase());
-      const player = demoId ? `<h3>시현 영상</h3><video controls preload="metadata" style="width:100%;max-height:55vh" aria-label="시현 영상" src="/api/ax-manager/demos?id=${encodeURIComponent(demoId)}"></video>` : '';
+      const player = demoId ? `<h3>시연 영상</h3><video controls preload="metadata" style="width:100%;max-height:55vh" aria-label="시연 영상" src="/api/ax-manager/demos?id=${encodeURIComponent(demoId)}"></video>` : '';
       const notes = [...new Set(linked.flatMap(task => task.subtasks.filter(work => work.sourceId === f.id).map(work => work.summary)).filter(Boolean))];
       return `<div class="modal-wrap"><div class="overlay-backdrop" data-action="close"></div><section class="file-dialog" role="dialog" aria-modal="true" aria-label="${esc(title)}"><header><strong>${esc(title)}</strong><button class="icon-button" data-action="close" aria-label="닫기">${icon('x', 18)}</button></header><div class="settings-body">${player}<h3>업무 근거</h3>${[...new Set([f.summary, ...notes].filter(Boolean))].map(note => `<p>${esc(note)}</p>`).join('') || '<p>저장된 자료 요약이 없습니다.</p>'}<h3>연결된 업무</h3><p>${esc(p.name)}</p>${linked.map(task => `<p><strong>${esc(task.title)}</strong>${task.summary ? `<br>${esc(task.summary)}` : ''}</p>`).join('')}</div><footer>${original ? `<a class="primary" href="${esc(original)}" target="_blank" rel="noopener noreferrer">원본 열기 ${icon('arrow', 13)}</a>` : '<small>열 수 있는 원본 링크가 없습니다.</small>'}</footer></section></div>`;
     }
@@ -2634,11 +2634,11 @@ function action(el) {
   if (a === 'reset-reviews') {
     void loadLocal()
       .then(() => {
-        saveStatus = '저장됨';
+        saveStatus = '최신 검토 목록을 불러왔습니다';
         render();
       })
       .catch(() => {
-        saveStatus = '불러오기 실패 · 다시 시도';
+        saveStatus = '검토 목록을 불러오지 못했습니다. 목록 새로 불러오기를 다시 누르세요';
         render();
       });
     return;

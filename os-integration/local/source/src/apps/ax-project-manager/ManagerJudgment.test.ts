@@ -319,3 +319,14 @@ it('sends a consolidation proposal answer without a task picker', async () => {
   expect(posts[0]).toEqual({ entity: 'review', id: 'rv-1', version: 3, choice: '기존 업무에 연결' });
   expect(form.querySelector<HTMLElement>('.choice-picker')!.hidden).toBe(true);
 });
+
+it('says the review list was reloaded instead of claiming a save', async () => {
+  const { doc } = await openReview();
+  const reload = doc.querySelector<HTMLButtonElement>('[data-action="reset-reviews"]')!;
+  expect(reload.textContent).toBe('목록 새로 불러오기');
+  reload.click();
+  await vi.waitFor(() =>
+    expect(doc.querySelector('.demo-mark[role="status"]')?.textContent).toBe('최신 검토 목록을 불러왔습니다'),
+  );
+  expect(doc.body.textContent).not.toContain('저장됨');
+});

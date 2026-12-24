@@ -49,7 +49,7 @@ export default function StatusOverview() {
       {items[0].task_id && <p>태스크 {items.length}개 · 완료 {items.filter(task => task.task_status === 'completed').length}개</p>}
       {items[0].task_id ? <table><thead><tr><th>태스크</th><th>상태</th><th>마감일</th></tr></thead>
         <tbody>{items.map(task => <tr key={task.task_id}><td>{task.task_title}{demos.filter(d => d.task_id===task.task_id).map(d =>
-          <details key={d.id}><summary>시현 영상</summary><video controls preload="none" aria-label="시현 영상" style={{maxWidth:'100%',width:480}} src={'/api/ax-manager/demos?id='+d.id}/></details>
+          <details key={d.id}><summary>시연 영상</summary><video controls preload="none" aria-label={'시연 영상 · ' + (task.task_title || '')} style={{maxWidth:'100%',width:480}} src={'/api/ax-manager/demos?id='+d.id}/></details>
         )}</td><td>{statusNames[task.task_status || ''] || '미정'}</td><td>{task.due_date || '미정'}</td></tr>)}</tbody></table>
         : <p>등록된 태스크가 없습니다.</p>}
     </section>)}

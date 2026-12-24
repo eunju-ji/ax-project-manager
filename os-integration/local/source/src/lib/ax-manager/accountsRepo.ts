@@ -61,32 +61,9 @@ export function disconnect(userId: string, id: string) {
 export async function accountProvider(userId: string, id: string) {
   const [row] = await withUserScope(userId, (tx) =>
     tx.execute<{
-      provider: 'google' | 'gws-work';
+      provider: string;
     }>(sql`SELECT provider FROM ax_manager_google_accounts
     WHERE user_id = ${userId} AND id = ${id}`),
   );
   return row?.provider;
-}
-
-export async function accountToken(userId: string, id: string) {
-  const [row] = await withUserScope(userId, (tx) =>
-    tx.execute(sql`SELECT refresh_token_enc
-    FROM ax_manager_google_accounts WHERE user_id = ${userId} AND id = ${id} AND provider='google'`),
-  );
-  return row?.refresh_token_enc as string | undefined;
-}
-
-export function recordRead(
-  userId: string,
-  id: string,
-  oldCipher: string,
-  newCipher: string,
-  outcome: { time: string; result: string; title: string | null; count: number | null },
-) {
-  return withUserScope(userId, (tx) =>
-    tx.execute(sql`UPDATE ax_manager_google_accounts
-    SET last_read_at = ${outcome.time}, last_read_result = ${outcome.result},
-      sheet_title = ${outcome.title}, row_count = ${outcome.count}, refresh_token_enc = ${newCipher}
-    WHERE user_id = ${userId} AND id = ${id} AND refresh_token_enc = ${oldCipher} RETURNING id`),
-  );
 }

@@ -240,7 +240,6 @@ function createPreview(
         )
           return json(request, response, {
             configured: false,
-            gwsConfigured: false,
             osEmail: "",
             accounts: [],
           });

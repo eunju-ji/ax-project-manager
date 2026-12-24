@@ -6,9 +6,6 @@ import { withUserScope, type UserScopedTx } from '@/lib/db/withUserScope';
 import { workspaceData } from './work';
 import { googleConnection } from './googleWorkImport';
 import { accountProvider } from './accountsRepo';
-import { GwsConnectionError, gwsWorkConnection } from './gwsWorkAuth';
-import { collectGwsSourcePage } from './gwsSources';
-import { publishGwsTeamSheet } from './gwsSheet';
 import { activeGithubAccount } from './githubRepo';
 import { judgeSourcePage, sourceProgress } from './judgeSourcePage';
 import { collectSourcePage } from './autoSources';
@@ -47,11 +44,7 @@ async function atStage<T>(label: string, action: () => Promise<T>): Promise<T> {
     const status =
       error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0;
     throw new SyncStageError(
-      (error instanceof GwsConnectionError
-        ? error.message
-        : label === 'AI 업무 분류' && status === 502
-          ? 'AI 결과 검증 · 재시도 대기'
-          : label) +
+      (label === 'AI 업무 분류' && status === 502 ? 'AI 결과 검증 · 재시도 대기' : label) +
         (Number.isInteger(status) && status >= 400 && status <= 599
           ? ' (HTTP ' + status + ')'
           : ''),
@@ -68,8 +61,6 @@ async function assertLease(tx: UserScopedTx, job: Job) {
 async function credentials(job: Job) {
   if (job.google_id) {
     const provider = await accountProvider(job.user_id, job.google_id);
-    if (provider === 'gws-work')
-      return { kind: provider, ...(await gwsWorkConnection(job.user_id, job.google_id)) };
     if (provider !== 'google') throw new Error('account_disconnected');
     return { kind: 'google' as const, ...(await googleConnection(job.user_id, job.google_id)) };
   }
@@ -109,31 +100,16 @@ async function collect(job: Job) {
   const progress = sourceProgress(job.cursor);
   const source = progress ? progress.source : job.cursor;
   const page = await atStage('자료 조회 실패 · 연결한 서비스의 읽기 권한을 확인하세요', () =>
-    account.kind === 'gws-work'
-      ? collectGwsSourcePage(
-          account.access,
-          source,
-          since,
-          outputSheet(),
-          collections,
-          {
-            email: account.email,
-            sub: account.googleSubject,
-            connectionId: account.connectionId,
-            epoch: account.epoch,
-          },
-          allowedSpaces,
-        )
-      : collectSourcePage(
-          account.kind,
-          account.access,
-          source,
-          since,
-          outputSheet(),
-          collections,
-          allowedSpaces,
-          initial.earliest,
-        ),
+    collectSourcePage(
+      account.kind,
+      account.access,
+      source,
+      since,
+      outputSheet(),
+      collections,
+      allowedSpaces,
+      initial.earliest,
+    ),
   );
   const records = page.records
     .filter((r) => Date.parse(r.date) >= Date.parse(initial.earliest))
@@ -301,36 +277,14 @@ async function publish(job: Job) {
     if (!member) throw new Error('workspace_not_found');
     await account.verify(tx);
     await assertLease(tx, job);
-    let outcome = '시트 반영 확인 완료';
-    let complete = true;
-    if (account.kind === 'gws-work') {
-      const [saved] = await tx.execute<{
-        state: unknown;
-      }>(sql`SELECT gws_sheet_state AS state FROM ax_manager_sync_jobs
-        WHERE id=${job.id} AND user_id=${user}`);
-      const result = await publishGwsTeamSheet(
-        snapshot.dataset,
-        account.access,
-        target,
-        account.connectionId,
-        saved.state,
-        { epoch: account.epoch, googleSubject: account.googleSubject },
-      );
-      complete = result.published;
-      outcome = result.outcome;
-      await tx.execute(
-        sql`UPDATE ax_manager_sync_jobs SET gws_sheet_state=${JSON.stringify(result.state)}::jsonb WHERE id=${job.id}`,
-      );
-    } else if (account.kind === 'google') {
-      if (!account.fileScoped)
-        throw new SyncStageError('Google 계정을 파일별 편집 권한으로 다시 연결하세요.');
-      await publishTeamSheet(snapshot.dataset, account.access, target);
-    } else {
+    if (account.kind !== 'google')
       throw new SyncStageError('시트 반영에는 Google 업무 계정이 필요합니다.');
-    }
-    await tx.execute(sql`UPDATE ax_manager_sync_jobs SET outcome=${outcome}, lease_until=now()+interval '10 minutes',
-      last_success=CASE WHEN ${complete} THEN now() ELSE last_success END WHERE id=${job.id}`);
-    return complete;
+    if (!account.fileScoped)
+      throw new SyncStageError('Google 계정을 파일별 편집 권한으로 다시 연결하세요.');
+    await publishTeamSheet(snapshot.dataset, account.access, target);
+    await tx.execute(sql`UPDATE ax_manager_sync_jobs SET outcome='시트 반영 확인 완료', lease_until=now()+interval '10 minutes',
+      last_success=now() WHERE id=${job.id}`);
+    return true;
   });
   await withUserScope(user, async (tx) => {
     const current = await workspaceData(tx, user, workspace, true);
@@ -381,11 +335,11 @@ export async function runNextSync() {
     await withUserScope(job.user_id, async (tx) => {
       if (job.kind === 'publish') {
         // An account that cannot open the workbook must not prevent another
-        // authorized editor from publishing. Keep the owner of an outstanding proposal.
+        // authorized editor from publishing.
         await tx.execute(sql`UPDATE ax_manager_workspaces SET sheet_publisher_job=NULL
           WHERE workspace_id=${job.workspace_id} AND sheet_publisher_job=${job.id}
           AND EXISTS (SELECT 1 FROM ax_manager_sync_jobs WHERE id=${job.id} AND lease=${job.lease}
-            AND user_id=${job.user_id} AND gws_sheet_state->>'pending' IS NULL)`);
+            AND user_id=${job.user_id})`);
       }
       await tx.execute(sql`UPDATE ax_manager_sync_jobs
       SET ready_at=now()+${conflict ? 1 : 60}*interval '1 second',lease=NULL,lease_until=NULL,outcome=${status}

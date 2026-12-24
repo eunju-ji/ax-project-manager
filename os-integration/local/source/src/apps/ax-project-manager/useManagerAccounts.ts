@@ -13,7 +13,7 @@ export type ManagerAccount = {
   id: string;
   email: string;
   canConfigureSheet?: boolean;
-  provider: 'google' | 'gws-work';
+  provider: 'google';
   lastReadAt: string | null;
   rowCount: number | null;
   lastReadResult: string | null;
@@ -23,8 +23,6 @@ export type ManagerAccount = {
 };
 
 export type AccountStatus = {
-  gwsConfigured?: boolean;
-  judgmentWorkerOnline?: boolean | null;
   configured: boolean;
   osEmail: string;
   accounts: ManagerAccount[];

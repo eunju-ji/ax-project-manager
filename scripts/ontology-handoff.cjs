@@ -68,9 +68,7 @@ function managedPath(relative) {
     "ax-manager-ai-chats.mjs",
     "ax-manager-judgment-worker.ts",
     "check-ax-manager-codex.ts",
-    "import-ax-manager-local-ledger.ts",
     "install-ax-manager-worker.ps1",
-    "seed-ax-manager-preview.mjs",
     "test-ax-manager-auto.cjs",
   ];
   return (

@@ -3,7 +3,6 @@ import type { NextRequest } from 'next/server';
 import {
   browserUser,
   callbackPath,
-  legacyCallbackPath,
   managerStatePrefix,
   configuration,
   redirectUri,
@@ -21,8 +20,8 @@ import { listWorkspaces } from './work';
 import { verifyGoogleTeamEditor } from './teamDrive';
 import { TeamJoinError } from './workspaceSetup';
 
-export async function completeManagerConsent(req: NextRequest, shared: boolean) {
-  const replyPath = shared ? callbackPath : legacyCallbackPath;
+export async function completeManagerConsent(req: NextRequest) {
+  const replyPath = callbackPath;
   function finish(message: string, status: number) {
     return managerConsentFailure(message, status, verifierCookie, replyPath);
   }
@@ -33,8 +32,8 @@ export async function completeManagerConsent(req: NextRequest, shared: boolean) 
   const params = req.nextUrl.searchParams;
   const verifier = req.cookies.get(verifierCookie)?.value ?? '';
   const rawState = params.get('state') ?? '';
-  const payload = shared ? rawState.slice(managerStatePrefix.length) : rawState;
-  const team = shared && payload.startsWith('team.');
+  const payload = rawState.slice(managerStatePrefix.length);
+  const team = payload.startsWith('team.');
   const state = team ? payload.slice(5) : payload;
   if (
     !validConsent(

@@ -3,17 +3,14 @@ import { NextRequest } from 'next/server';
 import {
   startConsent,
   validConsent,
-  sheetId,
   sheetsScope,
   callbackPath,
   managerStatePrefix,
   verifierCookie,
 } from './accounts';
-import { readManagerSheet } from './accountsSheet';
 import { teamScopes } from './autoConsent';
 import { GET as callback } from '@/app/api/integrations/google/callback/route';
 import { GET as connect, POST as teamConnect } from '@/app/api/ax-manager/accounts/connect/route';
-import { readAccountSheet } from './accountsRead';
 import { managerGoogleGrant, refreshManagerGoogleGrant } from './googleClient';
 import { encryptToken } from '@/lib/security/tokenCipher';
 
@@ -21,8 +18,6 @@ const stubs = vi.hoisted(() => ({
   osUser: { id: 'os-uid', email: 'os@example.test' },
   list: vi.fn(),
   link: vi.fn(),
-  accountToken: vi.fn(),
-  recordRead: vi.fn(),
   token: vi.fn(),
   workspaces: vi.fn(),
 }));
@@ -38,8 +33,6 @@ vi.mock('@/lib/auth/admin', () => ({ getServerUserContext: vi.fn() }));
 vi.mock('./accountsRepo', () => ({
   listAccounts: stubs.list,
   linkAccount: stubs.link,
-  accountToken: stubs.accountToken,
-  recordRead: stubs.recordRead,
 }));
 function env() {
   vi.stubEnv('AX_MANAGER_GOOGLE_CLIENT_ID', '');
@@ -373,74 +366,5 @@ describe('AX Manager business accounts', () => {
     );
     expect(response.status).toBe(403);
     expect(stubs.link).not.toHaveBeenCalled();
-  });
-  it('reads only the designated workbook; seven header-only tabs are a successful empty result', async () => {
-    const titles = [
-      '프로젝트 현황',
-      '이번 주·다음 주',
-      '태스크',
-      '작업 기록',
-      '확인·정정',
-      '근거 목록',
-      '변경 이력',
-    ];
-    const fetcher = vi
-      .fn()
-      .mockResolvedValueOnce(
-        Response.json({
-          properties: { title: 'AX팀 프로젝트 관리장' },
-          sheets: titles.map((title) => ({ properties: { title } })),
-        }),
-      )
-      .mockResolvedValueOnce(
-        Response.json({ valueRanges: titles.map(() => ({ values: [['']] })) }),
-      );
-    vi.stubGlobal('fetch', fetcher);
-    const summary = await readManagerSheet('access');
-    expect(summary.rowCount).toBe(0);
-    expect(summary.tabs).toHaveLength(7);
-    for (const [url] of fetcher.mock.calls)
-      expect(url).toContain('sheets.googleapis.com/v4/spreadsheets/' + sheetId);
-    const queried = new URL(fetcher.mock.calls[1][0]).searchParams.getAll('ranges');
-    expect(queried).toEqual(
-      titles.map(
-        (n, i) => "'" + n + "'!" + ['A4:A', 'C4:C', 'B4:B', 'E4:E', 'C4:C', 'E4:E', 'C4:C'][i],
-      ),
-    );
-  });
-  it.each([
-    ['SERVICE_DISABLED', 'Google Sheets API를 사용 설정'],
-    ['ACCESS_TOKEN_SCOPE_INSUFFICIENT', '시트 읽기 동의'],
-    ['unknown_reason', '거부했습니다(403)'],
-  ])('reports the safe Sheets failure to the account owner (%s)', async (reason, hint) => {
-    env();
-    stubs.accountToken.mockResolvedValue(encryptToken('mock-refresh'));
-    stubs.recordRead.mockResolvedValue([{ id: 'account' }]);
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce(Response.json({ access_token: 'mock-access' }))
-        .mockResolvedValueOnce(
-          Response.json(
-            { error: { message: 'private diagnostic', details: [{ reason }] } },
-            { status: 403 },
-          ),
-        ),
-    );
-    const response = await readAccountSheet('user', 'account');
-    const { error } = await response.json();
-    expect(error).toContain(hint);
-    expect(error).not.toContain('private diagnostic');
-    expect(stubs.recordRead.mock.calls[0][4].result).toBe(error);
-  });
-
-  it('never contacts Google after the active OS user disconnects an account', async () => {
-    const fetcher = vi.fn();
-    vi.stubGlobal('fetch', fetcher);
-    stubs.accountToken.mockResolvedValue(undefined);
-    expect((await readAccountSheet('user-a', 'account-b')).status).toBe(404);
-    expect(stubs.accountToken).toHaveBeenCalledWith('user-a', 'account-b');
-    expect(fetcher).not.toHaveBeenCalled();
   });
 });

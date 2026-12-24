@@ -76,7 +76,6 @@ it('guides a first visitor through direct consent and refreshes invited membersh
     if (url === '/api/ax-manager/accounts')
       return Response.json({
         configured: true,
-        gwsConfigured: false,
         osEmail: 'os@example.test',
         accounts: [],
       });
@@ -114,7 +113,6 @@ it.each([false, true])('shows sheet settings only for a permitted account (%s) a
       if (url === '/api/ax-manager/accounts')
         return Response.json({
           configured: true,
-          gwsConfigured: false,
           osEmail: 'os@example.test',
           accounts: [
             { id: 'old', email: 'private@example.test', provider: 'google', collection: null },
@@ -165,7 +163,6 @@ it.each([false, true])(
         if (url === '/api/ax-manager/accounts')
           return Response.json({
             configured: true,
-            gwsConfigured: false,
             osEmail: 'os@example.test',
             accounts: [
               {
@@ -212,24 +209,3 @@ it.each([false, true])(
     }
   },
 );
-
-it('offers direct Google connection even if an older server advertises the retired provider', async () => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (url: string) =>
-      url === '/api/ax-manager/work'
-        ? Response.json({ workspaces: [] })
-        : Response.json({
-            configured: true,
-            gwsConfigured: true,
-            accounts: [],
-            osEmail: 'user@example.test',
-          }),
-    ),
-  );
-  render(<AxProjectManagerApp />);
-  fireEvent.click(await screen.findByRole('button', { name: '업무 계정 연결' }));
-  expect(await screen.findByRole('button', { name: 'Google 연결' })).toBeVisible();
-  expect(screen.queryByText(/gws-work/i)).toBeNull();
-  expect(screen.queryByText(/ChatGPT 구독/)).toBeNull();
-});

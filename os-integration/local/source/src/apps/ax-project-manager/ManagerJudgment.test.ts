@@ -129,9 +129,9 @@ it('renders the progress bar, period and the closed project section without a re
   const filters = doc.querySelector('.project-toolbar .status-filters')!.textContent;
   expect(filters).toContain('전체 3');
   expect(filters).toContain('진행 중 2');
-  expect(filters).toContain('완료 1');
+  expect(filters).toContain('종료 1');
   const toggle = doc.querySelector<HTMLButtonElement>('[data-action="closed-projects"]')!;
-  expect(toggle.textContent).toContain('완료된 프로젝트 1');
+  expect(toggle.textContent).toContain('종료된 프로젝트 1');
   expect(doc.querySelector('.closed-projects-list')).toBeNull();
   toggle.click();
   const list = doc.querySelector('.closed-projects-list')!;
@@ -152,7 +152,7 @@ it('renders the progress bar, period and the closed project section without a re
   search.dispatchEvent(new doc.defaultView!.Event('input', { bubbles: true }));
   expect(scope('all').textContent).toContain('전체 1');
   expect(scope('active').textContent).toContain('진행 중 0');
-  expect(scope('closed').textContent).toContain('완료 1');
+  expect(scope('closed').textContent).toContain('종료 1');
 });
 
 async function openReview(responses: Array<(init?: RequestInit) => Response> = [], first = view()) {

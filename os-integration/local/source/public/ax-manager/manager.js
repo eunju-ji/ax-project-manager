@@ -689,7 +689,7 @@ function weekly() {
     .join('')}${unknownTasks.size ? `<tr class="owner-unknown"><th><span class="check-tag">작업자 미상</span></th><td>${unknownTasks.size}개</td><td>—</td></tr>` : ''}</tbody></table></div></aside></div>${summaryTasks(tasks)}</section>`;
 }
 function projectToolbar(openCount, closedCount) {
-  const scopes = [['all', '전체', openCount + closedCount], ['active', '진행 중', openCount], ['closed', '완료', closedCount]];
+  const scopes = [['all', '전체', openCount + closedCount], ['active', '진행 중', openCount], ['closed', '종료', closedCount]];
   const filters = scopes.map(([key, label, count]) =>
     `<button data-action="project-status" data-value="${key}" aria-pressed="${state.projectStatus === key}">${label} <span>${count}</span></button>`
   ).join('');
@@ -1279,8 +1279,11 @@ function sources(p) {
 function projectLifecycleButton(p) {
   if (!editable() || !isAdmin()) return '';
   const closed = p.state === 'closed';
-  const label = closed ? '다시 진행' : '프로젝트 완료';
+  const label = closed ? '다시 진행' : '종료하기';
   return `<button type="button" class="edit-action project-lifecycle manager-action action-primary" data-action="project-lifecycle" data-id="${esc(p.id)}" data-value="${closed ? 'active' : 'closed'}" title="${label}" aria-label="${esc(p.name)} ${label}" ${saving ? 'disabled' : ''}>${icon(closed ? 'resume' : 'flag', 15)}<span class="lifecycle-label">${label}</span></button>`;
+}
+function closeProjectMessage(p) {
+  return `'${p.name}' 프로젝트를 종료할까요?\n\n진행 중 목록과 진척 집계에서 빠지고 '종료된 프로젝트'로 옮겨집니다. 태스크와 작업 내역은 그대로 남고, '다시 진행'으로 되돌릴 수 있습니다.`;
 }
 function projectDetail(p) {
   return ganttSources(p);
@@ -1490,7 +1493,7 @@ function closedSection(list) {
     : '';
   return '<section class="closed-projects"><h2><button data-action="closed-projects" aria-expanded="' + state.closedOpen +
     '" aria-controls="closed-projects"><span aria-hidden="true">' + (state.closedOpen ? '⌄' : '›') +
-    '</span> 완료된 프로젝트 ' + list.length + '</button></h2>' + rows + '</section>';
+    '</span> 종료된 프로젝트 ' + list.length + '</button></h2>' + rows + '</section>';
 }
 function newLayout() {
   return state.theme === 'layout-2';
@@ -2315,7 +2318,8 @@ function action(el) {
   }
   if (a === 'project-lifecycle') {
     const p = anyProject().find(project => project.id === id);
-    if (editable() && isAdmin() && !saving && p && v === (p.state === 'closed' ? 'active' : 'closed'))
+    if (editable() && isAdmin() && !saving && p && v === (p.state === 'closed' ? 'active' : 'closed') &&
+        (v !== 'closed' || window.confirm(closeProjectMessage(p))))
       void sendCorrection('project', 'update', id, { state: v });
     return;
   }

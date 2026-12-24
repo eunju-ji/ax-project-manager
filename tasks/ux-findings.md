@@ -13,7 +13,7 @@
 | A01 | 오탈자 '시현 영상' → '시연 영상' | `src/apps/ax-project-manager/StatusOverview.tsx:52`, `public/ax-manager/manager.js:1931` | 완료(2026-12-24) |
 | A02 | 화면 테마 이름 '1안 · 팀 업무', '2안 · 현황 → 이번 주'를 보기 이름으로 | `public/ax-manager/manager.js:246-247` | 완료(2026-12-24) |
 | A03 | 리뷰함 새로고침 성공 시 '저장됨' 대신 '최신 상태로 불러왔습니다', 실패 시 다시 시도 버튼 | `public/ax-manager/manager.js:2634-2643`, `:1869` | 완료(2026-12-24) |
-| A04 | '프로젝트 완료' 버튼에 확인 단계(진행 목록·집계에서 빠짐 안내) | `public/ax-manager/manager.js:2316-2320` | 대기 |
+| A04 | '프로젝트 완료' 버튼에 확인 단계(진행 목록·집계에서 빠짐 안내) | `public/ax-manager/manager.js:2316-2320` | 완료(2026-12-24) |
 | A05 | AI 대화 가져오기 오류 코드(too_large, invalid_json 등)를 한국어 문구로 | `src/apps/ax-project-manager/AiChatImport.tsx:30-33` | 대기 |
 | A06 | 계정 관리의 '공유 시트 편집 권한 설정'과 'Google 연결 해제'가 붙어 보임. 줄 분리, 설명 추가, 이름을 '시트 반영 계정으로 지정 (관리자)'로 | `src/apps/ax-project-manager/Accounts.tsx:137-146`, `src/app/ax-manager/sheet-access/route.ts` | 대기 |
 | A07 | Google·GitHub 연결 해제 확인 단계, GitHub 해제 중복 클릭 방지, 404는 이미 해제로 처리 | `Accounts.tsx:60-82`, `GitHubAccounts.tsx:64-73` | 대기 |

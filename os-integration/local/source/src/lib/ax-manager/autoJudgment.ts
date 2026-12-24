@@ -24,6 +24,7 @@ import {
   defaultChoices,
   receiptOutcome,
   sourceGroup,
+  sourceGroups,
   type Applied,
   type Question,
   type Receipt,
@@ -44,6 +45,8 @@ export type Snapshot = Record<
 > & {
   autoEvidence?: Receipt[];
   autoProjectSignals?: ProjectSignal[];
+  /** Confident consolidation changes applied without a question (D14). */
+  autoActions?: Row[];
   workspacePersons?: { user_id: string; person_id: string }[];
   excluded?: { projects?: string[]; persons?: string[]; chat_spaces?: string[] };
 };
@@ -507,10 +510,11 @@ function suppressions(data: Snapshot) {
 }
 
 // A person answered that this source group only holds plans: no work is recorded from it.
+// A sheet tab is also blocked by an older answer about its whole file.
 function workBlocked(data: Snapshot, key: unknown) {
-  const group = sourceGroup(str(key));
+  const groups = sourceGroups(str(key));
   return data.suppressions.some(
-    (s) => !s.released_at && s.scope === 'work' && s.source_group === group,
+    (s) => !s.released_at && s.scope === 'work' && groups.includes(str(s.source_group)),
   );
 }
 
@@ -639,7 +643,8 @@ class Merge {
     question: Question = { kind: project || task ? 'attribution' : 'new-project' },
   ): string {
     const basis = [...new Set(records.map((r) => r.key))].sort();
-    const choices = question.choices ?? defaultChoices[question.kind];
+    // Each kind has fixed answers. Choices the model wrote are not used (D03).
+    const choices = defaultChoices[question.kind];
     // A private source's subject is never reused as a public review label.
     for (const value of [title, proposal, projectName, ...choices])
       if (value) {
@@ -647,7 +652,12 @@ class Merge {
         if (records.some((r) => kind(r) === 'message' && norm(r.title) === norm(value)))
           throw invalid();
       }
-    const key = id('RV', ...basis, norm(title));
+    // A released hiding answer (the admin showed its rows again) is not reused; a new
+    // question about the same records gets its own id.
+    const released = this.data.reviews.find(
+      (r) => r.review_id === id('RV', ...basis, norm(title)) && r.released_at,
+    );
+    const key = id('RV', ...basis, norm(title), ...(released ? [str(released.released_at)] : []));
     // Questions about different deliverables stay separate even from one source.
     const subject = task ?? project ?? null;
     const sameSubject = (r: Row) =>
@@ -657,6 +667,7 @@ class Merge {
       (r) =>
         r.kind === 'classification' &&
         !consolidationReview(r) &&
+        !r.released_at &&
         (r.review_id === key ||
           (sameSubject(r) &&
             Array.isArray(r.basis_links) &&
@@ -666,11 +677,15 @@ class Merge {
     if (existing) return str(existing.review_id);
     const group = sourceGroup(basis[0]);
     // A person already answered this source's question. The answer stands for later revisions.
+    // An answer about a whole sheet file, from before tabs were groups, covers its tabs. A
+    // released hiding answer no longer applies.
+    const groups = sourceGroups(basis[0]);
     const answered = this.data.reviews.find(
       (r) =>
         r.kind === 'classification' &&
         typeof r.answer === 'string' &&
-        r.source_group === group &&
+        !r.released_at &&
+        groups.includes(str(r.source_group)) &&
         r.question_kind === question.kind &&
         sameSubject(r),
     );
@@ -714,7 +729,7 @@ class Merge {
       'reviews',
       key,
       reviewFields({
-        question: { kind: question.kind, choices },
+        question: { kind: question.kind },
         group,
         task,
         project,
@@ -1861,7 +1876,8 @@ function applyDecision(
       question.taskId,
       question.projectId,
       question.projectName,
-      { kind: question.kind, choices: question.choices },
+      // The model's choices are not used: each kind has fixed answers (D03).
+      { kind: question.kind },
     );
     // An answered question settles new records by its answer instead of waiting again.
     return { reviewId, settled: merge.answered(reviewId, referenced) };
@@ -1957,7 +1973,7 @@ export async function judgeTeam(
       secret.test(r.title + '\n' + r.text) ||
       blocked.keys.has(r.key) ||
       blocked.keys.has(sourceFor(data, r)?.source_key) ||
-      blocked.groups.has(sourceGroup(r.key)) ||
+      sourceGroups(r.key).some((g) => blocked.groups.has(g)) ||
       data.excluded?.chat_spaces?.some((s) => r.key.includes(s) || r.url.includes(s))
     )
       continue;

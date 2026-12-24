@@ -14,6 +14,7 @@ import {
   type Snapshot,
 } from './autoJudgment';
 import { digest, secret, str } from './judgmentChecks';
+import { proposalChoices, type ProposalType } from './judgmentOutcome';
 import { JudgmentRejected } from './judgmentRejected';
 import type { QuestionKind } from './ledgerTypes';
 import {
@@ -195,13 +196,47 @@ function valid(data: Snapshot, a: ConsolidationAction, projectId: string, input:
   }
 }
 
-function apply(data: Snapshot, a: ConsolidationAction, ids: string[], now: string) {
-  if (a.type === 'merge_tasks') return mergeTasks(data, ids, a.into!, AUTOMATIC, now);
+function change(data: Snapshot, a: ConsolidationAction, ids: string[], now: string) {
+  // The history names the change and the model's reason (D14).
+  const note = '자동 처리: ' + a.reason;
+  if (a.type === 'merge_tasks') return mergeTasks(data, ids, a.into!, AUTOMATIC, now, note);
   if (a.type === 'move_task')
-    return ids.reduce((d, id) => moveTask(d, id, a.into!, AUTOMATIC, now), data);
+    return ids.reduce((d, id) => moveTask(d, id, a.into!, AUTOMATIC, now, note), data);
   if (a.type === 'rename_task')
-    return renameTask(data, ids[0], a.title!, a.summary!, AUTOMATIC, now);
-  return ids.reduce((d, id) => mergeProjects(d, id, a.into!, AUTOMATIC, now), data);
+    return renameTask(data, ids[0], a.title!, a.summary!, AUTOMATIC, now, note);
+  return ids.reduce((d, id) => mergeProjects(d, id, a.into!, AUTOMATIC, now, note), data);
+}
+
+const AUTO_ACTION_LIMIT = 200;
+
+// A confident change is applied and listed in the review box as handled automatically. The
+// values it replaced are kept so a person can undo a move or rename (D14).
+function apply(data: Snapshot, a: ConsolidationAction, ids: string[], now: string, run?: string) {
+  const task = (id: string) => data.tasks.find((t) => t.task_id === id);
+  const before =
+    a.type === 'move_task'
+      ? Object.fromEntries(ids.map((id) => [id, { project_id: task(id)?.project_id ?? null }]))
+      : a.type === 'rename_task'
+        ? { [ids[0]]: { title: task(ids[0])?.title ?? null, summary: task(ids[0])?.summary ?? null } }
+        : {};
+  const record = {
+    action_id: proposalKey(a, ids),
+    type: a.type,
+    ids,
+    into: a.into,
+    title: a.title,
+    summary: a.summary,
+    label: proposalTitle(data, a, ids),
+    reason: a.reason,
+    confidence: a.confidence,
+    question_kind: a.type === 'merge_projects' ? 'new-project' : 'attribution',
+    before,
+    applied_at: now,
+    run_id: run,
+  };
+  const next = change(data, a, ids, now);
+  next.autoActions = [...(next.autoActions ?? []), record].slice(-AUTO_ACTION_LIMIT);
+  return next;
 }
 
 function nameOf(data: Snapshot, id?: string) {
@@ -347,6 +382,9 @@ function askAbout(
       title: proposalTitle(data, a, ids),
       proposal: a.reason,
       confidence: a.confidence,
+      // A proposal is answered by accepting it or keeping things as they are (D02).
+      choices:
+        a.type === 'close_project' ? undefined : [...proposalChoices[a.type as ProposalType]],
       extra: {
         proposed_action: { type: a.type, ids, into: a.into, title: a.title, summary: a.summary },
       },
@@ -358,6 +396,22 @@ function askAbout(
   if (a.type === 'close_project' && projectRow(next, ids[0])?.state === 'active')
     next = setProjectState(next, ids[0], 'closing', AUTOMATIC, now);
   return next;
+}
+
+const appliedBefore = (data: Snapshot, a: ConsolidationAction, ids: string[]) =>
+  (data.autoActions ?? []).some((r) => r.action_id === proposalKey(a, ids));
+
+const CHANGED_FIELDS: Partial<Record<ConsolidationAction['type'], string[]>> = {
+  move_task: ['project_id'],
+  rename_task: ['title', 'summary'],
+};
+
+function personPlaced(data: Snapshot, a: ConsolidationAction, ids: string[]) {
+  const fields = CHANGED_FIELDS[a.type] ?? [];
+  return ids.some((id) => {
+    const t = data.tasks.find((row) => row.task_id === id);
+    return !!t && fields.some((field) => guarded(data, t, 'tasks', field));
+  });
 }
 
 export function applyConsolidation(
@@ -391,8 +445,11 @@ export function applyConsolidation(
     const automatic = !partial && a.type !== 'close_project' && a.confidence >= AUTO_APPLY_CONFIDENCE;
     // A proposal already asked (open or answered) waits for, or keeps, the person's answer.
     if (automatic && next.reviews.some((r) => r.review_id === proposalKey(a, ids))) continue;
+    // A change applied before (even if undone) is not applied again, and neither is one over
+    // a field a person set on the task.
+    if (automatic && (appliedBefore(next, a, ids) || personPlaced(next, a, ids))) continue;
     if (partial) slots--;
-    next = automatic ? apply(next, a, ids, now) : askAbout(next, a, ids, now, run);
+    next = automatic ? apply(next, a, ids, now, run) : askAbout(next, a, ids, now, run);
   }
   return next;
 }
@@ -405,6 +462,8 @@ export function stalePlans(data: Snapshot, now: string, backfillDone: boolean, r
   for (const t of next.tasks) {
     if (!liveTask(t) || hiddenTask(data, t.task_id)) continue;
     const taskId = str(t.task_id);
+    // An in-progress or completed task is not asked the seven-day question (an answer of
+    // 진행 중 included); a progress question still open about it is settled.
     if (t.status === 'in_progress' || t.status === 'completed') {
       for (const r of next.reviews.filter(
         (r) => r.status === 'open' && r.question_kind === 'progress' && r.subject_id === taskId,
@@ -450,25 +509,58 @@ export function stalePlans(data: Snapshot, now: string, backfillDone: boolean, r
   return next;
 }
 
+// The last work day comes only from dated worklogs a person can see: an undated record or one
+// a review answer hid is not work on that day.
 function lastWork(data: Snapshot, projectId: string) {
   const taskIds = new Set(
     data.tasks.filter((t) => t.project_id === projectId).map((t) => t.task_id),
   );
+  const hidden = new Set(
+    (data.suppressions ?? [])
+      .filter((s) => s.hidden === true && !s.released_at && s.target_type === 'worklog')
+      .map((s) => s.target_id),
+  );
   const dates = data.worklogs
     .filter((w) => w.project_id === projectId || taskIds.has(w.task_id))
+    .filter((w) => w.performed_at_precision !== 'unknown' && !hidden.has(w.worklog_id))
     .map((w) => str(w.performed_at))
     .filter((d) => !Number.isNaN(Date.parse(d)))
     .sort();
   return dates.at(-1);
 }
 
+// A 본부 프로젝트 the system moved to `closing` before hq projects were excluded goes back to
+// active and its closing question is settled. A state a person set is left alone.
+function reopenHq(data: Snapshot, p: Row, now: string, run?: string): Snapshot {
+  const projectId = str(p.project_id);
+  if (p.state !== 'closing' || p.merged_into || guarded(data, p, 'projects', 'state')) return data;
+  const next = setProjectState(data, projectId, 'active', AUTOMATIC, now);
+  for (const r of next.reviews.filter(
+    (r) => r.status === 'open' && r.question_kind === 'close-project' && r.subject_id === projectId,
+  ))
+    saveRow(
+      next,
+      'reviews',
+      str(r.review_id),
+      { status: 'resolved', decision: '근거 확인' },
+      { run, now, basis: [], confidence: 1, reason: 'AX 관리장 회차 끝 정리' },
+    );
+  return next;
+}
+
 // One-off projects whose live tasks are all done, or idle for fourteen days, move to
-// `closing` and get a close-project question. A state a person set is left alone.
+// `closing` and get a close-project question. A state a person set is left alone. Only an
+// admin closes a 본부 프로젝트 (hq), so it is never a candidate.
 export function closeCandidates(data: Snapshot, now: string, run?: string): Snapshot {
   let next = structuredClone(data);
   for (const p of data.projects) {
     const projectId = str(p.project_id);
-    if (!liveProject(data, p) || p.lifecycle !== 'oneoff' || p.state !== 'active') continue;
+    if (p.kind === 'hq') {
+      next = reopenHq(next, p, now, run);
+      continue;
+    }
+    if (!liveProject(data, p)) continue;
+    if (p.lifecycle !== 'oneoff' || p.state !== 'active') continue;
     if (guarded(data, p, 'projects', 'state')) continue;
     const tasks = tasksOf(data, projectId).filter((t) => t.status !== 'cancelled');
     if (!tasks.length) continue;

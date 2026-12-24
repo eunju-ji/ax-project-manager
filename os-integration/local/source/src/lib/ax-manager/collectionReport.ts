@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 
+const { kstMinute } = require('./kstTime.cjs') as { kstMinute(v?: string): string };
+
 export const reportTitle = '업데이트 결과';
 export const reportHeaders = ['구분', '판별 결과', '자료 수', '프로젝트', '태스크', '확인 내용'];
 
@@ -74,16 +76,26 @@ export function collectionReport(dataset: object, through?: number) {
     set.add(id);
     targets.set(l.evidence_key, set);
   }
+  // A question closed by an answer (decided) or by later evidence (resolved) is handled.
   const openReviews =
     d.reviews?.filter(
-      (r) => r.kind === 'classification' && r.team_safe && r.status !== 'decided',
+      (r) =>
+        r.kind === 'classification' &&
+        r.team_safe &&
+        r.status !== 'decided' &&
+        r.status !== 'resolved',
     ) ?? [];
   const reviews = new Set(openReviews.flatMap((r) => r.basis_links ?? []));
+  // Exclusions a person chose by answering a question, as opposed to the AI's judgment.
+  const answered = new Set(
+    d.reviews?.filter((r) => r.status === 'decided').flatMap((r) => r.basis_links ?? []) ?? [],
+  );
   const categories = [
     '업무 연결',
     '일부 연결·일부 보류',
     '판단 보류',
-    '분류 제외',
+    'AI가 제외',
+    '사람이 제외',
     '연결 대상 미확인',
   ];
   const counts = new Map(categories.map((c) => [c, 0]));
@@ -98,16 +110,24 @@ export function collectionReport(dataset: object, through?: number) {
         ? held(r)
           ? categories[1]
           : categories[0]
-        : categories[4]
+        : categories[5]
       : held(r)
         ? categories[2]
-        : categories[3];
+        : answered.has(r.key)
+          ? categories[4]
+          : categories[3];
     counts.set(category, (counts.get(category) ?? 0) + 1);
     if (reviews.has(r.key)) reviewCount++;
     const ref = createHash('sha256').update(r.key).digest('hex').slice(0, 12);
     const service =
       (
-        { drive: 'Drive', gmail: 'Gmail', chat: 'Chat', github: 'GitHub' } as Record<string, string>
+        {
+          drive: 'Drive',
+          gmail: 'Gmail',
+          chat: 'Chat',
+          github: 'GitHub',
+          ai: 'AI 대화',
+        } as Record<string, string>
       )[r.key.split(':')[0]] ?? '업무 자료';
     const reference = service + ' · #' + (index + 1) + ' · ' + ref;
     if (links?.size || r.sourceKey) {
@@ -140,15 +160,16 @@ export function collectionReport(dataset: object, through?: number) {
     '현재 태스크 또는 작업 기록에 연결',
     '업무 연결과 보류 판단이 함께 있음',
     '근거가 충분하지 않아 반영 보류',
-    '모델이 이번 팀 업무 반영에서 제외',
+    'AI가 자료를 읽고 팀 업무 반영에서 제외',
+    '사람이 검토함에서 답해 제외',
     '반영 표시는 있지만 현재 태스크 연결을 찾을 수 없음',
   ];
   const audit = through === undefined ? d.lastCollectionAudit : undefined;
   const coverage = audit
     ? [
-        ['원본 대조', '대조 시각', '', '', '', audit.checkedAt],
+        ['원본 대조', '대조 시각', '', '', '', kstMinute(audit.checkedAt) || audit.checkedAt],
         ...(audit.capturedAt
-          ? [['원본 대조', '원본 조회 시각', '', '', '', audit.capturedAt]]
+          ? [['원본 대조', '원본 조회 시각', '', '', '', kstMinute(audit.capturedAt) || audit.capturedAt]]
           : []),
         ...(audit.sources ?? []).map((s) => [
           '원본 대조',
@@ -208,7 +229,7 @@ export function collectionReport(dataset: object, through?: number) {
       evidence.length,
       '',
       '',
-      '고유 자료별 최신 판단. 아래 다섯 분류의 합계',
+      '고유 자료별 최신 판단. 아래 여섯 분류의 합계',
     ],
     ...categories.map((c, i) => ['집계', c, counts.get(c)!, '', '', notes[i]]),
     ['참고', '확인·정정에 열린 자료', reviewCount, '', '', '위 분류와 중복될 수 있음'],

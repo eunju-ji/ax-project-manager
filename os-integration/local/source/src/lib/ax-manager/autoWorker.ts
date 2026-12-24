@@ -17,6 +17,7 @@ import { historyStart } from './historyWindow';
 import { consolidate, roundProjects } from './consolidate';
 import { drainAiChatInbox } from './aiChats';
 import type { Snapshot } from './autoJudgment';
+import { outcomeText, readOutcome, type CollectionCode } from './collectionStatus';
 
 interface Job {
   id: string;
@@ -35,8 +36,45 @@ interface Job {
   new_collections: string[];
 }
 
-class SyncStageError extends Error {}
-async function atStage<T>(label: string, action: () => Promise<T>): Promise<T> {
+class SyncStageError extends Error {
+  constructor(
+    message: string,
+    readonly code: CollectionCode = 'failed',
+  ) {
+    super(message);
+  }
+}
+// Which account action a failed stage needs, decided from the provider's HTTP status. A
+// failure without a status (network, timeout) is retried; only a connection that is gone
+// asks the member to reconnect.
+type Stage = 'account' | 'source' | 'ai';
+const DISCONNECTED = new Set(['account_disconnected']);
+export function stageCode(stage: Stage, status: number, message = ''): CollectionCode {
+  if (stage === 'ai') return status === 502 ? 'waiting' : 'ai_unavailable';
+  if (status >= 500) return 'failed';
+  if (stage === 'account')
+    return status >= 400 || DISCONNECTED.has(message) ? 'needs_reconnect' : 'failed';
+  return status === 401 ? 'needs_reconnect' : status === 403 ? 'needs_permission' : 'failed';
+}
+/** Stored outcome after one collection page. */
+export function collectOutcome(judged: string, next: string | null, warnings: number) {
+  if (judged) return outcomeText('running', judged);
+  if (next !== null) return outcomeText('running', '수집 중');
+  return warnings ? outcomeText('partial', '일부 자료 재확인 예정') : outcomeText('done', '조회 완료');
+}
+/** Stored outcome after a failed job. Only codes and fixed wording reach the screen. */
+export function failureOutcome(error: unknown, kind: Job['kind']) {
+  const message = error instanceof Error ? error.message : '';
+  if (error instanceof TeamSheetConflict) return outcomeText(error.code, message);
+  if (error instanceof SyncStageError) return outcomeText(error.code, message);
+  if (message === 'test_sheet_required') return outcomeText('publish_off', '시트 자동 게시 꺼짐');
+  if (message === 'team_changed')
+    return outcomeText('running', '팀 변경사항을 포함해 다시 판단 중');
+  return kind === 'publish'
+    ? outcomeText('failed', '시트 갱신 실패 · 대상 시트 편집 권한과 탭 구성을 확인하세요')
+    : outcomeText('failed', '수집·판단 재시도 대기 · 연결 권한과 AI 설정을 확인하세요');
+}
+async function atStage<T>(stage: Stage, label: string, action: () => Promise<T>): Promise<T> {
   try {
     return await action();
   } catch (error) {
@@ -44,10 +82,15 @@ async function atStage<T>(label: string, action: () => Promise<T>): Promise<T> {
     const status =
       error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0;
     throw new SyncStageError(
-      (label === 'AI 업무 분류' && status === 502 ? 'AI 결과 검증 · 재시도 대기' : label) +
+      (stage === 'ai' && status === 502 ? 'AI 결과 검증 · 재시도 대기' : label) +
         (Number.isInteger(status) && status >= 400 && status <= 599
           ? ' (HTTP ' + status + ')'
           : ''),
+      stageCode(
+        stage,
+        Number.isInteger(status) ? status : 0,
+        error instanceof Error ? error.message : '',
+      ),
     );
   }
 }
@@ -75,7 +118,10 @@ async function credentials(job: Job) {
 
 async function collect(job: Job) {
   if (process.env.AX_MANAGER_AI_PROVIDER === 'codex-worker' && !workerOnline())
-    throw new SyncStageError('팀 업무 판별 서비스 연결 대기 · 연결되면 수집을 이어갑니다');
+    throw new SyncStageError(
+      '팀 업무 판별 서비스 연결 대기 · 연결되면 수집을 이어갑니다',
+      'ai_unavailable',
+    );
   const user = job.user_id,
     workspace = job.workspace_id;
   const initial = await withUserScope(user, async (tx) => {
@@ -89,7 +135,7 @@ async function collect(job: Job) {
     );
     return { ...team, actorName: actor.name, earliest: historyStart(identity.email) };
   });
-  const account = await atStage('계정 인증 갱신 실패 · 연결 상태를 확인하세요', () =>
+  const account = await atStage('account', '계정 인증 갱신 실패 · 연결 상태를 확인하세요', () =>
     credentials(job),
   );
   const since = new Date(
@@ -99,7 +145,7 @@ async function collect(job: Job) {
   const allowedSpaces = account.kind === 'github' ? undefined : new Set(account.chatSpaces);
   const progress = sourceProgress(job.cursor);
   const source = progress ? progress.source : job.cursor;
-  const page = await atStage('자료 조회 실패 · 연결한 서비스의 읽기 권한을 확인하세요', () =>
+  const page = await atStage('source', '자료 조회 실패 · 연결한 서비스의 읽기 권한을 확인하세요', () =>
     collectSourcePage(
       account.kind,
       account.access,
@@ -148,9 +194,9 @@ async function collect(job: Job) {
             : undefined,
       };
     });
-  const legacyRetry =
-    job.outcome?.startsWith('AI 결과 검증') || job.outcome?.startsWith('AI 판단 실패');
-  const result = await atStage('AI 업무 분류', () =>
+  const previous = readOutcome(job.outcome).detail;
+  const legacyRetry = previous.startsWith('AI 결과 검증') || previous.startsWith('AI 판단 실패');
+  const result = await atStage('ai', 'AI 업무 분류', () =>
     judgeSourcePage(
       initial.dataset,
       records,
@@ -192,7 +238,7 @@ async function collect(job: Job) {
       cycle_start=CASE WHEN ${next === null} THEN NULL ELSE cycle_start END,
       ready_at=CASE WHEN ${next === null} THEN public.ax_manager_next_collection(cycle_start) ELSE now() END,
       last_success=CASE WHEN ${result.madeProgress} THEN now() ELSE last_success END,
-      outcome=${result.outcome || (next === null ? (warnings.length ? '일부 자료 재확인 예정' : '조회 완료') : '수집 중')},
+      outcome=${collectOutcome(result.outcome, next, warnings.length)},
       warnings=ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(warnings)}::jsonb)),
       lease=NULL,lease_until=NULL WHERE id=${job.id}`);
   });
@@ -254,8 +300,8 @@ async function publish(job: Job) {
     const version = prefix + team.revision;
     if (row.publisher ? row.publisher !== job.id : row.published === version) {
       const outcome = row.publisher
-        ? '다른 팀원의 계정에서 시트 반영 진행 중'
-        : '시트 상태 확인 완료';
+        ? outcomeText('running', '다른 팀원의 계정에서 시트 반영 진행 중')
+        : outcomeText('done', '시트 상태 확인 완료');
       await tx.execute(sql`UPDATE ax_manager_sync_jobs SET ready_at=CASE WHEN ${!!row.publisher}
         THEN now()+interval '30 seconds' ELSE public.ax_manager_next_collection(now()) END,
         lease=NULL,lease_until=NULL,cycle_start=NULL,outcome=${outcome} WHERE id=${job.id}`);
@@ -267,7 +313,7 @@ async function publish(job: Job) {
     return { dataset: team.dataset, version };
   });
   if (!snapshot) return;
-  const account = await atStage('시트 반영용 계정 확인 실패', () => credentials(job));
+  const account = await atStage('account', '시트 반영용 계정 확인 실패', () => credentials(job));
   const published = await withUserScope(user, async (tx) => {
     // Member and account locks protect consent; only the publication job is locked
     // exclusively while the external workbook is read or changed.
@@ -280,9 +326,12 @@ async function publish(job: Job) {
     if (account.kind !== 'google')
       throw new SyncStageError('시트 반영에는 Google 업무 계정이 필요합니다.');
     if (!account.fileScoped)
-      throw new SyncStageError('Google 계정을 파일별 편집 권한으로 다시 연결하세요.');
+      throw new SyncStageError(
+        'Google 계정을 파일별 편집 권한으로 다시 연결하세요.',
+        'needs_reconnect',
+      );
     await publishTeamSheet(snapshot.dataset, account.access, target);
-    await tx.execute(sql`UPDATE ax_manager_sync_jobs SET outcome='시트 반영 확인 완료', lease_until=now()+interval '10 minutes',
+    await tx.execute(sql`UPDATE ax_manager_sync_jobs SET outcome=${outcomeText('done', '시트 반영 확인 완료')}, lease_until=now()+interval '10 minutes',
       last_success=now() WHERE id=${job.id}`);
     return true;
   });
@@ -322,16 +371,7 @@ export async function runNextSync() {
       if (removed.length) return true;
     }
     const conflict = message === 'team_changed';
-    const status =
-      error instanceof TeamSheetConflict || error instanceof SyncStageError
-        ? message
-        : message === 'test_sheet_required'
-          ? '시트 자동 게시 꺼짐'
-          : conflict
-            ? '팀 변경사항을 포함해 다시 판단 중'
-            : job.kind === 'publish'
-              ? '시트 갱신 실패 · 대상 시트 편집 권한과 탭 구성을 확인하세요'
-              : '수집·판단 재시도 대기 · 연결 권한과 AI 설정을 확인하세요';
+    const status = failureOutcome(error, job.kind);
     await withUserScope(job.user_id, async (tx) => {
       if (job.kind === 'publish') {
         // An account that cannot open the workbook must not prevent another

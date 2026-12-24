@@ -34,7 +34,7 @@ it('requires Google to confirm file authorization and editor access before writi
   ]) {
     const network = vi.fn().mockResolvedValue(Response.json({ ...metadata, trashed: false }));
     vi.stubGlobal('fetch', network);
-    await expect(publishTeamSheet({}, 'token', sheetId)).rejects.toThrow('편집 연결');
+    await expect(publishTeamSheet({}, 'token', sheetId)).rejects.toThrow('시트 반영 계정');
     expect(network).toHaveBeenCalledTimes(1);
   }
 });

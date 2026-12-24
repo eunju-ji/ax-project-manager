@@ -330,3 +330,169 @@ it('says the review list was reloaded instead of claiming a save', async () => {
   );
   expect(doc.body.textContent).not.toContain('저장됨');
 });
+
+it('says what each hiding answer would hide before answering (D04, D05)', async () => {
+  const owner = {
+    ...review,
+    questionKind: 'source-owner',
+    choices: ['작성자의 실제 수행', '계획 문서(작업으로 세지 않음)', '이 팀 업무 아님'],
+    impact: { notTeam: { tasks: 2, worklogs: 5 }, planOnly: { worklogs: 3 } },
+  };
+  const { form } = await openReview([], view({ classificationReviews: [owner] }));
+  const note = form.querySelector('.review-impact')!.textContent;
+  expect(note).toContain("'이 팀 업무 아님': 태스크 2개·작업 내역 5건을 숨깁니다.");
+  expect(note).toContain("'계획 문서(작업으로 세지 않음)': 작업 내역 3건을 숨기고");
+});
+
+it('counts progress tasks only and shows excluded tasks apart (D11)', async () => {
+  const withCancelled = structuredClone(projects);
+  withCancelled[0].tasks.push({ ...baseTask, id: 't9', title: '취소한 일', status: 'cancelled', subtasks: [] } as never);
+  const { doc } = await open([], view({ projects: withCancelled }));
+  const row = [...doc.querySelectorAll('.wbs-project-row')].find((r) => r.textContent?.includes('진행 프로젝트'))!;
+  expect(row.querySelector('small')?.textContent).toContain('태스크 3 · 취소 1');
+});
+
+it('lists automatic changes in the review box and undoes a move (D14)', async () => {
+  const auto = [
+    { id: 'RV-auto-1', title: '태스크 이동: 하는 일 → 다른 진행 프로젝트', reason: '목표가 같음', appliedAt: '2026-12-08T00:00:00Z', undoable: true },
+    { id: 'RV-auto-2', title: '태스크 합치기: 할 일 → 하는 일', reason: '같은 결과', appliedAt: '2026-12-08T00:00:00Z', undoable: false },
+  ];
+  const { doc, posts } = await open([], view({ autoActions: auto }));
+  doc.defaultView!.confirm = () => true;
+  doc.querySelector<HTMLButtonElement>('[data-action="reviews"]')!.click();
+  const section = doc.querySelector('.auto-actions')!;
+  expect(section.textContent).toContain('자동 처리됨');
+  expect(section.textContent).toContain('목표가 같음');
+  expect(section.textContent).toContain('합치기는 되돌릴 수 없습니다.');
+  expect(section.querySelectorAll('[data-action="auto-undo"]')).toHaveLength(1);
+  section.querySelector<HTMLButtonElement>('[data-action="auto-undo"]')!.click();
+  await vi.waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0]).toEqual({ entity: 'auto-action', op: 'undo', id: 'RV-auto-1' });
+  await vi.waitFor(() =>
+    expect(doc.querySelector('.demo-mark[role="status"]')?.textContent).toBe('자동 처리를 되돌렸습니다.'),
+  );
+  expect(doc.querySelector('.auto-actions')).toBeNull();
+});
+
+it('lets an admin show hidden material again and labels a closed project 종료 (D04)', async () => {
+  dom = new JSDOM(readFileSync('public/ax-manager/index.html', 'utf8'), {
+    url: 'http://localhost/ax-manager/index.html?workspaceId=test&view=admin',
+    runScripts: 'outside-only',
+  });
+  const posts: unknown[] = [];
+  const hidden = [{ id: 'RV-src', version: 2, title: '다른 팀 계획표', answer: '이 팀 업무 아님', decidedAt: '2026-12-08T00:00:00Z', tasks: 1, worklogs: 4 }];
+  const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      posts.push(JSON.parse(String(init.body)));
+      return Response.json({ ok: true });
+    }
+    return Response.json(view({ role: 'admin', hiddenSources: posts.length ? [] : hidden }));
+  });
+  dom.window.fetch = fetch as unknown as typeof dom.window.fetch;
+  dom.window.confirm = () => true;
+  for (const file of ['model', 'manager'])
+    dom.window.eval(readFileSync('public/ax-manager/' + file + '.js', 'utf8'));
+  const doc = dom.window.document;
+  await vi.waitFor(() => expect(doc.querySelector('.hidden-sources')).not.toBeNull());
+  const card = [...doc.querySelectorAll('.admin-project')].find((c) => c.textContent?.includes('끝난 행사'))!;
+  expect(card.querySelector('.admin-meta small')?.textContent).toBe('종료');
+  const section = doc.querySelector('.hidden-sources')!;
+  expect(section.textContent).toContain('다른 팀 계획표');
+  expect(section.textContent).toContain('태스크 1개 · 작업 내역 4건');
+  section.querySelector<HTMLButtonElement>('[data-action="hidden-release"]')!.click();
+  await vi.waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0]).toEqual({ entity: 'hidden', op: 'release', id: 'RV-src', version: 2 });
+  await vi.waitFor(() => expect(doc.querySelector('.hidden-sources')?.textContent).toContain('숨긴 자료가 없습니다.'));
+  await vi.waitFor(() =>
+    expect(doc.querySelector('.admin-status')?.textContent).not.toBe('저장 중'),
+  );
+});
+
+// project-timeline-and-review.md §2, §4 사례 1·2: one bar (기간), work-day dots, plan evidence only.
+it('draws one period bar to today with work-day dots, and only the plan for a planned project', async () => {
+  const log = (d: string, id: string) => ({ ...day(d), id });
+  const gantt = [
+    {
+      id: 'p-bar',
+      name: '막대 프로젝트',
+      kind: 'core',
+      state: 'active',
+      files: [],
+      tasks: [
+        {
+          ...baseTask,
+          id: 'tb',
+          title: '하는 중',
+          status: 'in_progress',
+          subtasks: [log('2026-12-01', 'b1'), log('2026-12-01', 'b2'), log('2026-12-05', 'b3')],
+        },
+        {
+          ...baseTask,
+          id: 'tc',
+          title: '끝낸 일',
+          status: 'completed',
+          completedAt: '2026-12-05T09:00:00Z',
+          subtasks: [log('2026-12-01', 'c1'), log('2026-12-05', 'c2')],
+        },
+      ],
+    },
+    {
+      id: 'p-plan',
+      name: '계획만 있는 프로젝트',
+      kind: 'core',
+      state: 'active',
+      files: [],
+      tasks: [
+        {
+          ...baseTask,
+          id: 'tp',
+          title: '1월에 시작',
+          status: 'planned',
+          startDate: '2027-01-10',
+          planEvidenceAt: '2026-12-01T01:00:00Z',
+          planEvidenceDateKind: 'decision',
+          plannedReason: '12/1 회의에서 1/10 시작으로 정했습니다.',
+        },
+      ],
+    },
+  ];
+  const { doc } = await open([], view({ projects: gantt, demoAsOf: '2026-12-10' }));
+  const labels = [...doc.querySelectorAll('.gantt-legend')[0].querySelectorAll('span')].map((s) => s.textContent);
+  expect(labels).toEqual(['기간', '완료', '계획', '작업일']);
+  expect(doc.querySelector('.gantt-continue, .lg-open')).toBeNull();
+  const projectRow = (name: string) =>
+    [...doc.querySelectorAll('.wbs-project-row')].find((r) => r.textContent?.includes(name))!;
+  const summary = projectRow('막대 프로젝트').querySelectorAll('.timeline-summary.gantt-period');
+  expect(summary).toHaveLength(1);
+  expect(summary[0].getAttribute('title')).toContain('기간 12/1–12/10 · 마지막 작업 12/5');
+  // A planned project shows its plan outline only: no bar, no work days.
+  const planRow = projectRow('계획만 있는 프로젝트');
+  expect(planRow.querySelector('.gantt-period')).toBeNull();
+  const expand = async (projectId: string, taskId: string) => {
+    doc.querySelector<HTMLElement>(`.wbs-title-toggle[data-id="${projectId}"]`)!.click();
+    await vi.waitFor(() => expect(doc.querySelector(`[data-gantt-task="${taskId}"]`)).not.toBeNull());
+  };
+  await expand('p-bar', 'tb');
+  const task = (id: string) => doc.querySelector(`[data-gantt-task="${id}"]`)!;
+  const bars = task('tb').querySelectorAll('.gantt-period');
+  expect(bars).toHaveLength(1);
+  // Open: 12/1 to the today line (12/10 middle) in a 31-day month.
+  const style = bars[0].getAttribute('style')!;
+  expect(style).toMatch(/^left:0%;width:30\.64/);
+  const dots = [...task('tb').querySelectorAll('.gantt-day')].map((d) => d.getAttribute('aria-label'));
+  expect(dots).toEqual(['12월 1일 · 작업 2건', '12월 5일 · 작업 1건']);
+  // Completed: ends on its completion day, not today.
+  const done = task('tc').querySelector('.gantt-period')!;
+  expect(done.className).toContain('completed');
+  expect(done.getAttribute('title')).toBe('기간 12/1–12/5 · 완료');
+  await expand('p-plan', 'tp');
+  // The plan outline is the only mark: the meeting day is not a work day.
+  expect(task('tp').querySelectorAll('.gantt-plan')).toHaveLength(0); // 1/10 is outside December
+  expect(task('tp').querySelector('.gantt-period')).toBeNull();
+  expect(task('tp').querySelectorAll('.gantt-day')).toHaveLength(0);
+  // Next month: the plan outline from 1/10, still no bar and no work day.
+  doc.querySelector<HTMLElement>('[data-action="timeline-month"][data-step="1"]')!.click();
+  await vi.waitFor(() => expect(task('tp').querySelectorAll('.gantt-plan')).toHaveLength(1));
+  expect(task('tp').querySelector('.gantt-period, .gantt-day')).toBeNull();
+  expect(projectRow('계획만 있는 프로젝트').querySelector('.gantt-plan')).not.toBeNull();
+});

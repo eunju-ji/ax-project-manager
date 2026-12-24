@@ -73,7 +73,9 @@ export const judgment = z
             projectId: label.optional(),
             projectName: label.optional(),
             kind: z.enum(QUESTION_KINDS),
-            choices: z.array(label).min(2).max(4),
+            // Ignored: each kind has fixed answers (D03). Accepted in any shape so a model
+            // that still writes choices (long or many) does not fail the whole judgment.
+            choices: z.unknown().optional(),
           })
           .strict(),
       )

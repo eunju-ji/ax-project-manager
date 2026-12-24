@@ -23,7 +23,9 @@ export function mockGoogle() {
       },
     ],
   }));
-  const rows = (tab: Tab) => sheets.find((s) => s.properties.title === tab)!.data[0].rowData;
+  // Tabs are found by sheetId so a test can give a tab its old title.
+  const sheet = (tab: Tab) => sheets[tabNames.indexOf(tab)];
+  const rows = (tab: Tab) => sheet(tab).data[0].rowData;
   const post = vi.fn();
   const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
     const path = new URL(url);
@@ -68,10 +70,13 @@ export function mockGoogle() {
               : {}),
           };
         });
+      } else if (request.updateSheetProperties) {
+        const { sheetId, title } = request.updateSheetProperties.properties;
+        sheets[sheetId].properties.title = title;
       } else expect(request.updateDimensionProperties).toBeDefined();
     }
     return Response.json({});
   });
   vi.stubGlobal('fetch', fetchMock);
-  return { rows, post, fetchMock };
+  return { rows, sheet, post, fetchMock };
 }

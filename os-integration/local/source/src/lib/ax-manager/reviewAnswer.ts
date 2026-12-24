@@ -4,7 +4,15 @@
 import { randomUUID } from 'node:crypto';
 import { consolidationReview, sourceGroup, type Snapshot } from './autoJudgment';
 import { norm, str } from './judgmentChecks';
-import { defaultChoices, type Receipt } from './judgmentOutcome';
+import {
+  allowedChoices,
+  inGroup,
+  NOT_TEAM,
+  PLAN_ONLY,
+  proposalChoices,
+  type ProposalType,
+  type Receipt,
+} from './judgmentOutcome';
 import type { ProjectState, QuestionKind } from './ledgerTypes';
 import { mergeProjects, mergeTasks, moveTask, renameTask, setProjectState } from './projectOps';
 
@@ -92,9 +100,17 @@ export class AnswerCtx {
   }
 
   /** Hides rows from the team views without deleting them. Releasing the suppression
-   * (`released_at`) shows them again. */
-  hide(type: 'task' | 'worklog', ids: Set<unknown>, reason: string) {
-    for (const id of ids) this.add('suppressions', this.targetSuppression(type, id, true), reason);
+   * (`released_at`) shows them again. `origin` names the answer so it can be released together. */
+  hide(type: 'task' | 'worklog', ids: Set<unknown>, reason: string, origin?: unknown) {
+    for (const id of ids)
+      this.add(
+        'suppressions',
+        {
+          ...this.targetSuppression(type, id, true),
+          ...(origin ? { origin_review: origin, created_at: this.now } : {}),
+        },
+        reason,
+      );
   }
 
   targetSuppression(type: 'task' | 'worklog', id: unknown, hidden: boolean): Row {
@@ -115,7 +131,7 @@ export class AnswerCtx {
       human_decision: true,
       released_at: null,
       source_keys: keys,
-      ...(group ? { source_group: group } : {}),
+      ...(group ? { source_group: group, origin_review: review.review_id, created_at: this.now } : {}),
       target_type: 'review',
       target_id: review.review_id,
     });
@@ -222,29 +238,40 @@ export class AnswerCtx {
   }
 }
 
-const sameSubject = (a: Row, b: Row) =>
+export const sameSubject = (a: Row, b: Row) =>
   (a.subject_id ?? null) === (b.subject_id ?? null) &&
   (a.subject_id != null || norm(a.proposed_project) === norm(b.proposed_project));
+
+/** The source group an answer covers. A question asked when a sheet's tabs still shared the
+ * file group is narrowed to its tab when all of its evidence comes from that one tab (D04). */
+export function reviewGroup(review: Row): string {
+  const stored = str(review.source_group);
+  const groups = new Set(
+    ((review.basis_links ?? []) as unknown[]).map((k) => sourceGroup(str(k))).filter(Boolean),
+  );
+  const [only] = groups;
+  return groups.size === 1 && inGroup(only, stored) ? only : stored;
+}
 
 /** Open questions answered together: same source group, kind and subject. */
 export function siblings(data: Ledger, review: Row): Row[] {
   if (consolidationReview(review)) return [review];
+  const group = reviewGroup(review);
   return data.reviews.filter(
     (r) =>
       r === review ||
       (r.kind === 'classification' &&
         r.team_safe === true &&
         r.status === 'open' &&
-        r.source_group === review.source_group &&
+        reviewGroup(r) === group &&
         r.question_kind === review.question_kind &&
         sameSubject(r, review)),
   );
 }
 
+/** The fixed answers of the question's kind or proposal. Stored model choices are not used. */
 export function choicesOf(review: Row): string[] {
-  return Array.isArray(review.choices)
-    ? review.choices.map(str)
-    : (defaultChoices[review.question_kind as QuestionKind] ?? []);
+  return allowedChoices(review.question_kind, review.proposed_action);
 }
 
 function subjectTask(ctx: AnswerCtx, review: Row) {
@@ -256,8 +283,17 @@ function subjectTask(ctx: AnswerCtx, review: Row) {
   return task;
 }
 
+// 진행 중 marks the plan as under way (D01). An in-progress task is not asked the seven-day
+// question; plan_confirmed_at only dates the answer, so a task set back to planned later is
+// checked from that day. 계속 예정 keeps the plan and restarts its seven-day check.
 const PROGRESS: Record<string, (ctx: AnswerCtx, task: Row) => void> = {
-  '진행 중': () => {},
+  '진행 중': (ctx, t) =>
+    ctx.update(
+      'tasks',
+      t,
+      { status: 'in_progress', plan_confirmed_at: ctx.now },
+      '검토 답변: 진행 중',
+    ),
   취소: (ctx, t) => ctx.update('tasks', t, { status: 'cancelled' }, '검토 답변: 취소'),
   '계속 예정': (ctx, t) =>
     ctx.update('tasks', t, { plan_confirmed_at: ctx.now }, '검토 답변: 계속 예정'),
@@ -266,6 +302,34 @@ const PROGRESS: Record<string, (ctx: AnswerCtx, task: Row) => void> = {
 function progress(ctx: AnswerCtx, review: Row, choice: string) {
   const task = subjectTask(ctx, review);
   if (task) PROGRESS[choice]?.(ctx, task);
+}
+
+const validDay = (v: unknown) => {
+  const s = str(v);
+  return s && !Number.isNaN(Date.parse(s)) ? (s.includes('T') ? seoulDay(s) : s.slice(0, 10)) : '';
+};
+
+/** Default completion day (D09): the task's last visible work day, else the latest evidence
+ * date of the question, else the day of the answer. The day can be edited in the task details. */
+export function completionDay(ctx: AnswerCtx, review: Row, task: Row): string {
+  const hidden = new Set(
+    ctx.data.suppressions
+      .filter((s) => s.hidden === true && !s.released_at && s.target_type === 'worklog')
+      .map((s) => s.target_id),
+  );
+  const today = seoulDay(ctx.now);
+  const latest = (values: unknown[]) =>
+    values.map(validDay).filter((d) => d && d <= today).sort().at(-1);
+  return (
+    latest(
+      ctx.data.worklogs
+        .filter((w) => w.task_id === task.task_id && !hidden.has(w.worklog_id))
+        .filter((w) => w.performed_at_precision !== 'unknown')
+        .map((w) => w.performed_at),
+    ) ??
+    latest(((review.evidence ?? []) as Row[]).map((e) => e.date)) ??
+    today
+  );
 }
 
 function completion(ctx: AnswerCtx, review: Row, choice: string) {
@@ -277,14 +341,14 @@ function completion(ctx: AnswerCtx, review: Row, choice: string) {
     task,
     {
       status: done ? 'completed' : 'in_progress',
-      completed_at: done ? str(task.completed_at) || seoulDay(ctx.now) : null,
+      completed_at: done ? str(task.completed_at) || completionDay(ctx, review, task) : null,
     },
     '검토 답변: ' + choice,
   );
 }
 
 const CLOSE: Record<string, ProjectState> = {
-  완료: 'closed',
+  종료: 'closed',
   '계속 진행': 'active',
   보류: 'paused',
 };
@@ -303,8 +367,8 @@ function groupKeys(ctx: AnswerCtx, reviews: Row[], group: string) {
     for (const e of (r.evidence ?? []) as Row[]) keys.add(str(e.source_key));
   }
   for (const l of ctx.data.links)
-    if (sourceGroup(str(l.evidence_key)) === group) keys.add(str(l.evidence_key));
-  for (const r of ctx.data.autoEvidence ?? []) if (sourceGroup(r.key) === group) keys.add(r.key);
+    if (inGroup(str(l.evidence_key), group)) keys.add(str(l.evidence_key));
+  for (const r of ctx.data.autoEvidence ?? []) if (inGroup(r.key, group)) keys.add(r.key);
   keys.delete('');
   return keys;
 }
@@ -320,28 +384,59 @@ function onlyFrom(ctx: AnswerCtx, type: 'task' | 'worklog', keys: Set<string>) {
   );
 }
 
+function hiddenIds(data: Ledger, type: 'task' | 'worklog') {
+  return new Set(
+    data.suppressions
+      .filter((s) => s.hidden === true && !s.released_at && s.target_type === type)
+      .map((s) => s.target_id),
+  );
+}
+
+// Worklogs only from the group, and tasks only from it whose work is all such worklogs.
+function groupRows(ctx: AnswerCtx, keys: Set<string>) {
+  const logs = onlyFrom(ctx, 'worklog', keys);
+  const tasks = new Set(
+    [...onlyFrom(ctx, 'task', keys)].filter((id) =>
+      ctx.data.worklogs.every((w) => w.task_id !== id || logs.has(w.worklog_id)),
+    ),
+  );
+  return { logs, tasks };
+}
+
+export const PLAN_REASON = '검토 답변: 계획일 뿐';
+
+// The group's work becomes hidden plans (D05). Hidden, not deleted: releasing shows it again.
 function planOnly(ctx: AnswerCtx, reviews: Row[], group: string, keys: Set<string>) {
   const logs = onlyFrom(ctx, 'worklog', keys);
   const affected = new Set(
     ctx.data.worklogs.filter((w) => logs.has(w.worklog_id)).map((w) => w.task_id),
   );
   for (const r of reviews) if (r.subject_type === 'task') affected.add(r.subject_id);
-  ctx.remove('worklog', logs, '검토 답변: 계획일 뿐');
+  ctx.hide('worklog', logs, PLAN_REASON, reviews[0].review_id);
   // Future work from this group is not recorded either; its plans still count.
-  ctx.add('suppressions', {
-    scope: 'work',
-    human_decision: true,
-    released_at: null,
-    source_group: group,
-    source_keys: [],
-    target_type: 'review',
-    target_id: reviews[0].review_id,
-  });
+  ctx.add(
+    'suppressions',
+    {
+      scope: 'work',
+      human_decision: true,
+      released_at: null,
+      source_group: group,
+      source_keys: [],
+      target_type: 'review',
+      target_id: reviews[0].review_id,
+      origin_review: reviews[0].review_id,
+      created_at: ctx.now,
+    },
+    PLAN_REASON,
+  );
+  const hidden = hiddenIds(ctx.data, 'worklog');
+  // A cancelled or completed task keeps its state; only its work is hidden.
   for (const t of ctx.data.tasks)
     if (
       affected.has(t.task_id) &&
       t.status !== 'cancelled' &&
-      !ctx.data.worklogs.some((w) => w.task_id === t.task_id)
+      t.status !== 'completed' &&
+      !ctx.data.worklogs.some((w) => w.task_id === t.task_id && !hidden.has(w.worklog_id))
     ) {
       const fields: Row = { status: 'planned' };
       if (!t.planned_reason) {
@@ -349,7 +444,7 @@ function planOnly(ctx: AnswerCtx, reviews: Row[], group: string, keys: Set<strin
         fields.planned_reason_source_key = null;
         fields.planned_judged_at = ctx.now;
       }
-      ctx.update('tasks', t, fields, '검토 답변: 계획일 뿐');
+      ctx.update('tasks', t, fields, PLAN_REASON);
     }
 }
 
@@ -357,14 +452,9 @@ function planOnly(ctx: AnswerCtx, reviews: Row[], group: string, keys: Set<strin
 // manual evidence stays visible, and so does any task that still has such a worklog.
 function notTeam(ctx: AnswerCtx, reviews: Row[], group: string, keys: Set<string>) {
   const reason = '검토 답변: 이 팀 업무 아님';
-  const logs = onlyFrom(ctx, 'worklog', keys);
-  const tasks = new Set(
-    [...onlyFrom(ctx, 'task', keys)].filter((id) =>
-      ctx.data.worklogs.every((w) => w.task_id !== id || logs.has(w.worklog_id)),
-    ),
-  );
-  ctx.hide('worklog', logs, reason);
-  ctx.hide('task', tasks, reason);
+  const { logs, tasks } = groupRows(ctx, keys);
+  ctx.hide('worklog', logs, reason, reviews[0].review_id);
+  ctx.hide('task', tasks, reason, reviews[0].review_id);
   // Rows that stay keep their other evidence. This group's links are rejected, not removed.
   for (const l of ctx.data.links)
     if (
@@ -380,35 +470,47 @@ function notTeam(ctx: AnswerCtx, reviews: Row[], group: string, keys: Set<string
         reason,
       );
   ctx.suppressKeys([...keys], reviews[0], group);
-  ctx.settle((r) => keys.has(r.key) || sourceGroup(r.key) === group, 'ignored');
+  ctx.settle((r) => keys.has(r.key) || inGroup(r.key, group), 'ignored');
   for (const r of ctx.data.reviews)
     if (r.status === 'open' && r.subject_type === 'task' && tasks.has(r.subject_id))
-      ctx.update('reviews', r, { status: 'decided', decision: '이 팀 업무 아님' }, reason);
+      ctx.update('reviews', r, { status: 'decided', decision: NOT_TEAM }, reason);
 }
 
 function sourceOwner(ctx: AnswerCtx, reviews: Row[], choice: string) {
-  const group = str(reviews[0].source_group);
+  const group = reviewGroup(reviews[0]);
   const keys = groupKeys(ctx, reviews, group);
-  if (choice === '이 팀 업무 아님') return notTeam(ctx, reviews, group, keys);
-  if (choice === '계획일 뿐') planOnly(ctx, reviews, group, keys);
+  if (choice === NOT_TEAM) return notTeam(ctx, reviews, group, keys);
+  if (choice === PLAN_ONLY) planOnly(ctx, reviews, group, keys);
   const ids = new Set(reviews.map((r) => r.review_id));
   const linked = new Set(ctx.data.links.map((l) => l.evidence_key));
   ctx.settle((r) => ids.has(r.reviewId) && linked.has(r.sourceKey ?? r.key), 'linked');
 }
 
-// Consolidation proposals: which choice accepts the proposed change.
-const ACCEPT: Record<string, string[]> = {
-  merge_tasks: ['기존 업무에 연결'],
-  move_task: ['다른 프로젝트'],
-  rename_task: ['기존 업무에 연결', '다른 프로젝트'],
-  merge_projects: ['기존 프로젝트의 태스크'],
-};
+/** What a source-owner answer would hide, shown on the card before answering (D04, D05).
+ * Rows already hidden are not counted. */
+export function answerImpact(dataset: object, review: Row) {
+  const data = { ...(dataset as Ledger) };
+  for (const t of ['tasks', 'worklogs', 'links', 'reviews', 'suppressions'] as const)
+    data[t] ??= [];
+  const ctx = new AnswerCtx(data, '', '', []);
+  const keys = groupKeys(ctx, siblings(data, review), reviewGroup(review));
+  const { logs, tasks } = groupRows(ctx, keys);
+  const hiddenTasks = hiddenIds(data, 'task'),
+    hiddenLogs = hiddenIds(data, 'worklog');
+  const shown = (ids: Set<unknown>, hidden: Set<unknown>) =>
+    [...ids].filter((id) => !hidden.has(id)).length;
+  return {
+    notTeam: { tasks: shown(tasks, hiddenTasks), worklogs: shown(logs, hiddenLogs) },
+    planOnly: { worklogs: shown(onlyFrom(ctx, 'worklog', keys), hiddenLogs) },
+  };
+}
 
+// Consolidation proposals: the first choice accepts the proposed change (D02).
 function applyProposal(ctx: AnswerCtx, action: Row, choice: string) {
-  const type = str(action.type),
+  const type = str(action.type) as ProposalType,
     ids = ((action.ids ?? []) as unknown[]).map(str),
     into = str(action.into);
-  if (!ACCEPT[type]?.includes(choice)) return;
+  if (proposalChoices[type]?.[0] !== choice) return;
   const { actor, now } = ctx;
   if (type === 'merge_tasks') ctx.data = mergeTasks(ctx.data, ids, into, actor, now);
   else if (type === 'move_task')
@@ -514,7 +616,11 @@ export function applyAnswer(ctx: AnswerCtx, reviewId: unknown, choice: string, t
     }
   for (const review of current()) {
     const before = structuredClone(review);
+    // The answer covers the narrowed group (D04). Stored so a later record from another tab
+    // of the file is not taken as already answered.
+    const narrowed = consolidationReview(review) ? str(review.source_group) : reviewGroup(review);
     Object.assign(review, {
+      ...(narrowed && narrowed !== review.source_group ? { source_group: narrowed } : {}),
       status: 'decided',
       decision: choice,
       answer: choice,

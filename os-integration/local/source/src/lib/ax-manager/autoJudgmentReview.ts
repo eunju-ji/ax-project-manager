@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { AnswerCtx, applyAnswer, choicesOf, failure, type Ledger } from './reviewAnswer';
+import { canonicalChoice } from './judgmentOutcome';
+import { AnswerCtx, answerImpact, applyAnswer, choicesOf, failure, type Ledger } from './reviewAnswer';
 
 type Row = Record<string, unknown>;
 type Data = Record<
@@ -88,6 +89,8 @@ export function classificationReviews(dataset: object) {
         evidence: evidenceRefs(data, r),
         // A consolidation proposal applies its own change; the page must not ask for a target.
         hasProposal: !!r.proposed_action && typeof r.proposed_action === 'object',
+        // What each hiding answer would hide, so the card can say so before answering (D04).
+        ...(r.question_kind === 'source-owner' ? { impact: answerImpact(data, r) } : {}),
       };
     });
 }
@@ -181,10 +184,15 @@ function answer(dataset: object, original: Row, input: object, actor: string, no
   if (!parsed.success || typeof original.question_kind !== 'string')
     throw failure('검토 응답을 확인하세요.');
   checkOpen(original, parsed.data.version);
-  if (!choicesOf(original).includes(parsed.data.choice)) throw failure('검토 응답을 확인하세요.');
+  // Old labels keep their meaning; anything else is not an answer to this question (D03).
+  const choice = canonicalChoice(original.question_kind, original.proposed_action, parsed.data.choice);
+  if (!choice)
+    throw failure(
+      '이 질문에서 고를 수 없는 답입니다. 검토함을 다시 불러와 ' + choicesOf(original).join(', ') + ' 중에서 고르세요.',
+    );
   const ctx = context(dataset, original, actor, now);
   const { task_id, project_id } = parsed.data;
-  applyAnswer(ctx, original.review_id, parsed.data.choice, { task_id, project_id });
+  applyAnswer(ctx, original.review_id, choice, { task_id, project_id });
   return {
     dataset: ctx.data,
     result: { ok: true, id: parsed.data.id, version: parsed.data.version + 1 },

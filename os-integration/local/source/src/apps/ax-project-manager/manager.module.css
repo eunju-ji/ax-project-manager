@@ -377,10 +377,34 @@
   background: #e8f4ee;
   font-size: 12px;
 }
+.connected[data-tone='error'] {
+  color: #8a2c1d;
+  background: #fbebe7;
+}
 .accounts .syncStatus {
   color: #68645e;
   font-size: 13px;
   margin: 6px 0 12px;
+}
+.syncNotice {
+  margin: 6px 0 12px;
+  font-size: 13px;
+}
+.syncNotice .syncStatus {
+  margin: 0;
+}
+.syncNotice p {
+  margin: 2px 0;
+}
+.syncNotice[data-tone='error'] .syncStatus {
+  color: #8a2c1d;
+  font-weight: 600;
+}
+.syncNotice[data-tone='warn'] .syncStatus {
+  color: #7a5400;
+}
+.syncNotice button {
+  margin-top: 6px;
 }
 .accountOptions {
   margin-top: 12px;
@@ -389,8 +413,15 @@
 .accounts summary {
   cursor: pointer;
 }
-.accountOptions button {
+.accountOption {
   margin-top: 10px;
+}
+.accountOption p {
+  margin: 4px 0 0;
+  color: #68645e;
+  font-size: 12px;
+}
+.accountOptions button {
   text-decoration: underline;
 }
 .installPrompt {

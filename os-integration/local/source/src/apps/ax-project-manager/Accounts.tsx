@@ -9,7 +9,11 @@ import {
 import styles from './manager.module.css';
 
 import ChatSpacePicker from './ChatSpacePicker';
-import { collectionStatus } from '@/lib/ax-manager/collectionStatus';
+import SyncNotice from './SyncNotice';
+import { collectionNotice, sheetNotice } from '@/lib/ax-manager/collectionStatus';
+
+const sheetAccountHelp =
+  'OS가 이 계정으로 AX팀 관리장 시트를 갱신합니다. 팀원은 설정하지 않아도 됩니다.';
 
 type Selection = {
   teamSpace?: boolean;
@@ -32,11 +36,13 @@ export default function Accounts({
   const [busy, setBusy] = useState('');
   async function connectGoogle(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    await startGoogle(new FormData(event.currentTarget).get('reuse') === '1');
+  }
+  async function startGoogle(reuse: boolean) {
     if (busy) return;
     setBusy('google');
     setMessage('');
     try {
-      const reuse = new FormData(event.currentTarget).get('reuse') === '1';
       const query = reuse ? '?reuse=1' + (account ? '&account=' + encodeURIComponent(account.id) : '') : '';
       const res = await fetch(endpoint + '/connect' + query, {
         method: 'POST',
@@ -57,8 +63,43 @@ export default function Accounts({
       setBusy('');
     }
   }
+  async function retry() {
+    if (!account || busy) return;
+    setBusy('retry');
+    setMessage('');
+    try {
+      const res = await fetch(endpoint + '/' + encodeURIComponent(account.id) + '/retry', {
+        method: 'POST',
+      });
+      const body = await res.json().catch(() => ({}));
+      setMessage(
+        res.ok
+          ? '업데이트를 다시 시작했습니다.'
+          : typeof body.error === 'string'
+            ? body.error
+            : '다시 시도하지 못했습니다. OS 로그인 상태를 확인하고 다시 누르세요.',
+      );
+    } catch {
+      setMessage('다시 시도하지 못했습니다. 네트워크 연결을 확인하고 다시 누르세요.');
+    } finally {
+      await refresh();
+      setBusy('');
+    }
+  }
   async function disconnect() {
     if (!account || busy) return;
+    // Sheet publishers of other members are not visible here; warn about this account's share.
+    const soleSheetAccount =
+      !!account.publishedAt &&
+      !status?.accounts.some((a) => a.id !== account.id && a.publishedAt);
+    if (
+      soleSheetAccount &&
+      !window.confirm(
+        account.email +
+          ' 계정은 시트 반영 계정입니다. 해제하면 이 계정으로 하던 AX팀 관리장 시트 갱신이 멈춥니다. 연결을 해제할까요?',
+      )
+    )
+      return;
     const path = endpoint + '/' + encodeURIComponent(account.id);
     setMessage('');
     setBusy('disconnect');
@@ -80,6 +121,15 @@ export default function Accounts({
       setBusy('');
     }
   }
+
+  const collection =
+    teamSpace && account?.collection
+      ? collectionNotice(account.collection, {
+          provider: 'Google',
+          lastSuccess: account.collectedAt,
+        })
+      : undefined;
+  const sheet = teamSpace && account ? sheetNotice(account.publication, account.publishedAt) : null;
 
   return (
     <section className={styles.accounts} aria-label="업무 계정">
@@ -124,12 +174,25 @@ export default function Accounts({
             ) : (
               <strong>{account.email}</strong>
             )}
-            <span className={styles.connected}>연결됨</span>
+            <span className={styles.connected} data-tone={collection?.tone}>
+              {collection?.connection ?? '연결됨'}
+            </span>
           </div>
-          {teamSpace && (
-            <p role="status" className={styles.syncStatus}>
-              {collectionStatus(account.collection)}
-            </p>
+          {collection && (
+            <SyncNotice
+              notice={collection}
+              busy={!!busy}
+              onReconnect={() => void startGoogle(true)}
+              onRetry={() => void retry()}
+            />
+          )}
+          {sheet && (
+            <SyncNotice
+              notice={sheet}
+              busy={!!busy}
+              onReconnect={() => void startGoogle(true)}
+              onRetry={() => void retry()}
+            />
           )}
           {teamSpace && account.collection && (
             <ChatSpacePicker key={account.id} accountId={account.id} />
@@ -137,13 +200,18 @@ export default function Accounts({
           <details className={styles.accountOptions}>
             <summary>계정 관리</summary>
             {teamSpace && account.canConfigureSheet === true && account.provider === 'google' && (
-              <a href={'/ax-manager/sheet-access?account=' + encodeURIComponent(account.id)}>
-                공유 시트 편집 권한 설정
-              </a>
+              <div className={styles.accountOption}>
+                <a href={'/ax-manager/sheet-access?account=' + encodeURIComponent(account.id)}>
+                  시트 반영 계정으로 지정 (관리자)
+                </a>
+                <p>{sheetAccountHelp}</p>
+              </div>
             )}
-            <button disabled={!!busy} onClick={disconnect}>
-              Google 연결 해제
-            </button>
+            <div className={styles.accountOption}>
+              <button disabled={!!busy} onClick={disconnect}>
+                Google 연결 해제
+              </button>
+            </div>
           </details>
         </>
       )}

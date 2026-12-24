@@ -2,9 +2,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import styles from './manager.module.css';
 import GitHubRepositorySetup from './GitHubRepositorySetup';
+import { collectionNotice } from '@/lib/ax-manager/collectionStatus';
 
 const root = '/api/ax-manager/github';
-type Account = { id: string; login: string; collection?: string; needsRepository?: boolean };
+type Account = {
+  id: string;
+  login: string;
+  collection?: string;
+  collectedAt?: string | null;
+  needsRepository?: boolean;
+};
 async function jsonResponse(response: Response) {
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'GitHub 요청에 실패했습니다.');
@@ -92,13 +99,22 @@ export default function GitHubAccounts({
       {connectError && <p role="alert">{connectError}</p>}
       {!teamSpace && <p>팀 초대 후 연결 가능</p>}
       {teamSpace && data && !data.configured && <p>현재 GitHub 연결을 사용할 수 없습니다.</p>}
-      {data?.accounts.map((account) => (
+      {data?.accounts.map((account) => {
+        const notice =
+          teamSpace && account.collection
+            ? collectionNotice(account.collection, { provider: 'GitHub' })
+            : undefined;
+        return (
         <div key={account.id}>
           <div className={styles.identityRow}>
             <strong>@{account.login}</strong>
-            <span className={styles.connected}>연결됨</span>
+            <span className={styles.connected} data-tone={notice?.tone}>
+              {notice?.connection ?? '연결됨'}
+            </span>
           </div>
-          {teamSpace && <GitHubRepositorySetup {...account} />}
+          {teamSpace && (
+            <GitHubRepositorySetup {...account} onReconnect={connect} onRetried={refresh} />
+          )}
           <details className={styles.accountOptions}>
             <summary>계정 관리</summary>
             <button
@@ -109,7 +125,8 @@ export default function GitHubAccounts({
             </button>
           </details>
         </div>
-      ))}
+        );
+      })}
       {message && <p role="status">{message}</p>}
     </section>
   );

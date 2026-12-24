@@ -1144,7 +1144,8 @@ describe('v6 judgment apply', () => {
     expect(review).toMatchObject({
       kind: 'classification',
       question_kind: 'attribution',
-      choices: ['팀 게시판', '별도'],
+      // The model's choices are replaced by the kind's fixed answers (D03).
+      choices: ['기존 업무에 연결', '다른 프로젝트', '별도 업무'],
       source_group: 'drive:123',
       team_safe: true,
       status: 'open',
@@ -1152,12 +1153,14 @@ describe('v6 judgment apply', () => {
   });
 
   it('questions grouped by source', async () => {
-    expect(sourceGroup('drive:sheet:tab:1:A1')).toBe('drive:sheet');
+    // A sheet tab is its own group (D04); the file's other records share the file group.
+    expect(sourceGroup('drive:sheet:tab:1:A1')).toBe('drive:sheet:tab:1');
+    expect(sourceGroup('drive:sheet:activity:2026-12-01')).toBe('drive:sheet');
     expect(sourceGroup('drive:sheet')).toBe('drive:sheet');
     expect(sourceGroup('gmail:abc')).toBe('gmail:abc');
     const rows = [1, 2].map((i) => ({
       ...evidence,
-      key: 'drive:sheet:tab:' + i + ':A1',
+      key: 'drive:sheet:tab:1:A' + (i * 8 - 7),
       title: '개인 업무일지',
       text: i + '행: 보고서 초안 작성 계획 정리',
     }));
@@ -1173,7 +1176,7 @@ describe('v6 judgment apply', () => {
     const reviews = data.reviews.filter((r) => r.kind === 'classification');
     expect(reviews).toHaveLength(1);
     expect(reviews[0]).toMatchObject({
-      source_group: 'drive:sheet',
+      source_group: 'drive:sheet:tab:1',
       question_kind: 'source-owner',
     });
     expect([...(reviews[0].basis_links as string[])].sort()).toEqual(rows.map((r) => r.key));
@@ -1443,8 +1446,9 @@ describe('v6 judgment schema', () => {
     const badReason = v6();
     badReason.ignored[0].reason = 'other';
     expect(judgment.safeParse(badReason).success).toBe(false);
+    // Question choices are ignored (D03), so any shape the model writes still parses.
     const oneChoice = v6();
     oneChoice.questions[0].choices = ['하나'];
-    expect(judgment.safeParse(oneChoice).success).toBe(false);
+    expect(judgment.safeParse(oneChoice).success).toBe(true);
   });
 });

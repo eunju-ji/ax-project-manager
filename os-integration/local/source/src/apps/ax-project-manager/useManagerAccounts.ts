@@ -17,8 +17,12 @@ export type ManagerAccount = {
   lastReadAt: string | null;
   rowCount: number | null;
   lastReadResult: string | null;
+  /** `[code] detail` outcomes, read with collectionStatus.ts. */
   collection: string | null;
   publication: string | null;
+  /** Last successful collection and last successful sheet write of this account. */
+  collectedAt?: string | null;
+  publishedAt?: string | null;
   warnings: string[] | null;
 };
 

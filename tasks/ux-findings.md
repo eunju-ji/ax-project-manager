@@ -15,7 +15,7 @@
 | A03 | 리뷰함 새로고침 성공 시 '저장됨' 대신 '최신 상태로 불러왔습니다', 실패 시 다시 시도 버튼 | `public/ax-manager/manager.js:2634-2643`, `:1869` | 완료(2026-12-24) |
 | A04 | '프로젝트 완료' 버튼에 확인 단계(진행 목록·집계에서 빠짐 안내) | `public/ax-manager/manager.js:2316-2320` | 완료(2026-12-24) |
 | A05 | AI 대화 가져오기 오류 코드(too_large, invalid_json 등)를 한국어 문구로 | `src/apps/ax-project-manager/AiChatImport.tsx:30-33` | 완료(2026-12-24) |
-| A06 | 계정 관리의 '공유 시트 편집 권한 설정'과 'Google 연결 해제'가 붙어 보임. 줄 분리, 설명 추가, 이름을 '시트 반영 계정으로 지정 (관리자)'로 | `src/apps/ax-project-manager/Accounts.tsx:137-146`, `src/app/ax-manager/sheet-access/route.ts` | 대기 |
+| A06 | 계정 관리의 '공유 시트 편집 권한 설정'과 'Google 연결 해제'가 붙어 보임. 줄 분리, 설명 추가, 이름을 '시트 반영 계정으로 지정 (관리자)'로 | `src/apps/ax-project-manager/Accounts.tsx:137-146`, `src/app/ax-manager/sheet-access/route.ts` | 완료(2026-12-24) |
 | A07 | Google·GitHub 연결 해제 확인 단계, GitHub 해제 중복 클릭 방지, 404는 이미 해제로 처리 | `Accounts.tsx:60-82`, `GitHubAccounts.tsx:64-73` | 대기 |
 | A08 | 질문 답변 전송 중 버튼 잠금·'보내는 중', 성공 시 결과 안내 | `public/ax-manager/manager.js:3075-3107`, `:3185-3212` | 대기 |
 | A09 | '기타' 버튼 이름을 실제 동작('다른 태스크에 연결…')에 맞추고 종료 질문에서는 숨김 | `public/ax-manager/manager.js:1831`, `freeTextFields` | 대기 |
@@ -35,7 +35,7 @@
 | A23 | 팀 계정 없는 사용자의 첫 화면(프로젝트 현황)에 업무 계정 연결 안내 배너 | `src/apps/ax-project-manager/index.tsx:261`, `StatusOverview.tsx` | 대기 |
 | A24 | 워크스페이스 만들기 확인 단계, 403 문구를 실제 사유로, 다시 시도 버튼, INSUFFICIENT_SCOPE 노출 제거 | `WorkspaceSetup.tsx:18-76` | 대기 |
 | A25 | Chat 스페이스 선택: 저장 안 한 변경 표시, 새로고침 전 확인 | `ChatSpacePicker.tsx:25-141` | 대기 |
-| A26 | 수집 경고의 `${task.kind}` 노출을 사람 이름으로 | `src/lib/ax-manager/autoSources.ts:1562` | 대기 |
+| A26 | 수집 경고의 `${task.kind}` 노출을 사람 이름으로 | `src/lib/ax-manager/autoSources.ts:1562` | 완료(2026-12-24) |
 | A27 | 15초 자동 갱신 중 권한 오류 시 안내 없이 새로고침 → 배너 | `public/ax-manager/manager.js:2967-2969`, `:3117-3126` | 대기 |
 | A28 | 미리보기에 '계정 연결됨' 상태 추가(계정 관리 메뉴·수집 상태 화면을 캡처할 수 있게) | `scripts/manager-preview.cjs`, `scripts/ux-capture.cjs` | 대기 |
 
@@ -43,18 +43,18 @@
 
 | ID | 내용 | 근거 위치 | 상태 |
 |---|---|---|---|
-| D01 | '진행 중' 답변이 아무 효과 없음 → in_progress로 바꿀지, 선택지 이름을 바꿀지 | `src/lib/ax-manager/reviewAnswer.ts:260` | 결정 대기 |
-| D02 | 합치기·이동·이름 변경 제안 전용 선택지(합치기/따로 두기 등) | `consolidate.ts:331-337`, `judgmentOutcome.ts:35-40` | 결정 대기 |
-| D03 | AI가 만든 선택지를 허용 목록으로 제한 | `autoJudgmentModel.ts:76`, `reviewAnswer.ts:268-295` | 결정 대기 |
-| D04 | '이 팀 업무 아님' 숨김 범위(파일 전체 → 탭), 영향 미리보기, 숨김 해제 | `judgmentOutcome.ts:31-33`, `reviewAnswer.ts:358-387` | 결정 대기 |
-| D05 | '계획일 뿐'의 작업 내역 삭제를 숨김으로, 이후 차단 범위 | `reviewAnswer.ts:323-354` | 결정 대기 |
-| D06 | 수집 상태를 문자열 정규식 대신 코드 값으로 저장하고 실패·승인 필요를 표시 | `collectionStatus.ts:1-7`, `autoWorker.ts:370-380` | 결정 대기 |
-| D07 | 시트 상태 값을 화면 상태(예정·지연·확인 필요 등)와 같게 | `autoSheetProjection.ts:149` | 결정 대기 |
-| D08 | 변경 이력 시트의 영어 사유·영문 상태·UTC 시각 | `autoSheetProjection.ts:486-507` | 결정 대기 |
-| D09 | 완료 답변의 완료일 기본값(답한 날 → 마지막 작업일) | `reviewAnswer.ts:280` | 결정 대기 |
-| D10 | resolved 질문을 처리 완료로 셈(시트·수집 결과 보고) | `autoSheetProjection.ts:418`, `collectionReport.ts:79` | 결정 대기 |
-| D11 | 진척 숫자 분모 통일(태스크 N개 vs 집계 대상) | `manager.js:740`, `model.js:113-135` | 결정 대기 |
-| D12 | 시트 반영 계정 상태 표시와 해제 시 경고(관리자 한 명뿐일 때 시트 갱신 중단) | `autoWorker.ts:276-290`, `accountsRepo.ts` | 결정 대기 |
+| D01 | '진행 중' 답변이 아무 효과 없음 → in_progress로 바꿀지, 선택지 이름을 바꿀지 | `src/lib/ax-manager/reviewAnswer.ts:260` | 완료(2026-12-24) |
+| D02 | 합치기·이동·이름 변경 제안 전용 선택지(합치기/따로 두기 등) | `consolidate.ts:331-337`, `judgmentOutcome.ts:35-40` | 완료(2026-12-24) |
+| D03 | AI가 만든 선택지를 허용 목록으로 제한 | `autoJudgmentModel.ts:76`, `reviewAnswer.ts:268-295` | 완료(2026-12-24) |
+| D04 | '이 팀 업무 아님' 숨김 범위(파일 전체 → 탭), 영향 미리보기, 숨김 해제 | `judgmentOutcome.ts:31-33`, `reviewAnswer.ts:358-387` | 완료(2026-12-24) |
+| D05 | '계획일 뿐'의 작업 내역 삭제를 숨김으로, 이후 차단 범위 | `reviewAnswer.ts:323-354` | 완료(2026-12-24) |
+| D06 | 수집 상태를 문자열 정규식 대신 코드 값으로 저장하고 실패·승인 필요를 표시 | `collectionStatus.ts:1-7`, `autoWorker.ts:370-380` | 완료(2026-12-24) |
+| D07 | 시트 상태 값을 화면 상태(예정·지연·확인 필요 등)와 같게 | `autoSheetProjection.ts:149` | 완료(2026-12-24) |
+| D08 | 변경 이력 시트의 영어 사유·영문 상태·UTC 시각 | `autoSheetProjection.ts:486-507` | 완료(2026-12-24) |
+| D09 | 완료 답변의 완료일 기본값(답한 날 → 마지막 작업일) | `reviewAnswer.ts:280` | 완료(2026-12-24) |
+| D10 | resolved 질문을 처리 완료로 셈(시트·수집 결과 보고) | `autoSheetProjection.ts:418`, `collectionReport.ts:79` | 완료(2026-12-24) |
+| D11 | 진척 숫자 분모 통일(태스크 N개 vs 집계 대상) | `manager.js:740`, `model.js:113-135` | 완료(2026-12-24) |
+| D12 | 시트 반영 계정 상태 표시와 해제 시 경고(관리자 한 명뿐일 때 시트 갱신 중단) | `autoWorker.ts:276-290`, `accountsRepo.ts` | 완료(2026-12-24) |
 | D13 | gws-work 계정이 계정 목록에 나오지 않음(이 연결을 계속 쓰는지) | `src/app/api/ax-manager/accounts/route.ts:15-16` | 해소(2026-12-24, gws-work 연결 코드 삭제 결정) |
-| D14 | 높은 신뢰도 자동 합치기·이동의 사유 기록과 '자동 처리됨' 표시 | `consolidate.ts:198-205` | 결정 대기 |
-| D15 | 시트 '이번 주·다음 주' 탭 이름과 '멈춤', '완료 기준' 열 | `autoSheetProjection.ts:15-305` | 결정 대기 |
+| D14 | 높은 신뢰도 자동 합치기·이동의 사유 기록과 '자동 처리됨' 표시 | `consolidate.ts:198-205` | 완료(2026-12-24) |
+| D15 | 시트 '이번 주·다음 주' 탭 이름과 '멈춤', '완료 기준' 열 | `autoSheetProjection.ts:15-305` | 완료(2026-12-24) |

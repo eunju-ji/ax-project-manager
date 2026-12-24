@@ -730,6 +730,12 @@ function progressMetric(value) {
     '<i class="seg-planned" style="width:' + share(value.planned) + '%"></i>' +
     '</span><small class="progress-detail">' + progressCounts(value).map(count => '<span class="metric-count">' + esc(count) + '</span>').join(' · ') + '</small></span>';
 }
+// Tasks left out of the progress count, e.g. " · 취소 2" (D11).
+function excludedNote(p) {
+  const c = M.excludedCounts({ ...p, tasks: p.tasks.map(effectiveTask) });
+  return [['취소', c.cancelled], ['합쳐짐', c.merged], ['참고', c.reference]]
+    .filter(([, n]) => n).map(([label, n]) => ' · ' + label + ' ' + n).join('');
+}
 function projectInfo(p) {
   const progress = M.executionProgress({ ...p, tasks: p.tasks.map(effectiveTask) }, AX_DATA.demoAsOf);
   return (
@@ -738,8 +744,8 @@ function projectInfo(p) {
     '</strong><span class="project-description">' +
     esc(p.desc) +
     '</span><span class="project-metadata">태스크 ' +
-    p.tasks.length +
-    '개 · 작업 내역 ' +
+    progress.total +
+    '개' + excludedNote(p) + ' · 작업 내역 ' +
     count(p) +
     '건</span>' +
     projectSignals(p) +
@@ -856,12 +862,14 @@ function projectWork(p) {
     .sort();
   return days.length ? { start: days[0], end: days.at(-1) } : null;
 }
-// A project row keeps running to today while one of its tasks (the filtered person's) is open.
-function projectStillOpen(p) {
+// A project row's one bar (기간): it runs to today while one of its tasks (the filtered
+// person's) with dated work is open. A closed project never runs to today.
+function projectBar(p) {
   const who = state.owner === '전체' ? '' : state.owner;
-  return ownerTasks(p.tasks, state.owner).some(
-    (t) => !['completed', 'cancelled'].includes(effectiveTask(t).status) && M.workSpan(t, who).start,
-  );
+  return M.projectBar(ownerTasks(p.tasks, state.owner).map(effectiveTask), who, AX_DATA.demoAsOf, p.state === 'closed');
+}
+function barTitle(bar) {
+  return '기간 ' + planDate(bar.start) + '–' + planDate(bar.end) + (bar.open && bar.last < bar.end ? ' · 마지막 작업 ' + planDate(bar.last) : '');
 }
 function periodCell(p) {
   const period = M.projectPeriod({ ...p, tasks: p.tasks.map(effectiveTask) }, AX_DATA.demoAsOf);
@@ -904,22 +912,9 @@ function wbsTimeline(list) {
       .map((p, i) => {
         const open = projectOpen(p),
           plan = projectPlan(p),
-          range = projectWork(p),
+          range = projectBar(p),
           progress = M.executionProgress({ ...p, tasks: p.tasks.map(effectiveTask) }, AX_DATA.demoAsOf),
-          cont = range && projectStillOpen(p) ? continuation(range.end, month) : '';
-        const left = range
-            ? (Math.max(0, (Date.parse(range.start) - Date.parse(month.start)) / 86400000) /
-                month.days) *
-              100
-            : 0,
-          right = range
-            ? (Math.min(
-                month.days,
-                (Date.parse(range.end) - Date.parse(month.start)) / 86400000 + 1,
-              ) /
-                month.days) *
-              100
-            : 0;
+          barStyle = range ? ganttBarStyle(range, month) : '';
         return (
           '<div class="timeline-row wbs-project-row ' +
           (open ? 'is-open' : '') +
@@ -940,7 +935,8 @@ function wbsTimeline(list) {
           '</strong></button>' +
           '</span>' +
           '<small>태스크 ' +
-          p.tasks.length +
+          M.progress({ ...p, tasks: p.tasks.map(effectiveTask) }, AX_DATA.demoAsOf).total +
+          excludedNote(p) +
           ' · 기록 ' +
           count(p) +
           '</small>' +
@@ -960,16 +956,14 @@ function wbsTimeline(list) {
           (plan && planSpan(plan, month)
             ? '<span class="gantt-plan" style="' + planSpan(plan, month) + '" title="계획 ' + planDate(plan.start) + '–' + planDate(plan.end) + '"></span>'
             : '') +
-          (right > left
-            ? '<button title="작업 ' +
-              planDate(range.start) +
-              '–' +
-              planDate(range.end) +
+          (barStyle
+            ? '<button title="' +
+              barTitle(range) +
               ' · ' +
               progressCaption(progress) +
-              '" class="timeline-summary gantt-actual bar-' +
+              '" class="timeline-summary gantt-actual gantt-period bar-' +
               (i % 3) +
-              '" data-action="project" data-id="' +
+              '" data-open="' + range.open + '" data-action="project" data-id="' +
               p.id +
               '" aria-expanded="' +
               open +
@@ -981,15 +975,12 @@ function wbsTimeline(list) {
               range.end +
               '까지 · ' +
               progressCaption(progress) +
-              '" style="left:' +
-              left +
-              '%;width:' +
-              (right - left) +
-              '%"></button>'
-            : (plan && planSpan(plan, month)) || cont
+              '" style="' +
+              barStyle +
+              '"></button>'
+            : plan && planSpan(plan, month)
               ? ''
               : '<span class="timeline-outside">이 달의 작업 없음</span>') +
-          cont +
           '</div></div>' +
           (open
             ? '<div class="wbs-expanded" id="project-' +
@@ -1065,7 +1056,7 @@ function ganttSources(p) {
 function taskSchedule(t) {
   return M.taskSchedule(t, AX_DATA.demoAsOf);
 }
-// Gantt (person view): solid bar = actual work (first..last dated worklog), faint outline = plan,
+// Gantt (person view): one bar = 기간 (first dated worklog to today while open), faint outline = plan,
 // dots = work days. With a person filter, only that person's tasks, days and span.
 const taskAssignees = (t) => [...new Set([t.owner, ...(t.assignedPersonIds || [])].filter(Boolean))];
 function ownerTasks(tasks, owner) {
@@ -1077,18 +1068,16 @@ function ownerTasks(tasks, owner) {
       );
 }
 function ganttLegend() {
-  return '<div class="gantt-legend" aria-label="범례"><span><i class="lg-actual"></i>실제 작업</span><span><i class="lg-completed"></i>완료</span><span><i class="lg-open"></i>진행 중</span><span><i class="lg-plan"></i>계획</span><span><i class="lg-day"></i>작업일</span></div>';
+  return '<div class="gantt-legend" aria-label="범례"><span title="첫 작업일부터, 진행 중이면 오늘까지, 끝났으면 완료일이나 마지막 작업일까지"><i class="lg-period"></i>기간</span><span><i class="lg-completed"></i>완료</span><span><i class="lg-plan"></i>계획</span><span><i class="lg-day"></i>작업일</span></div>';
 }
-// Open work: lighter bar from the day after the last work day up to the today line.
-function continuation(lastDay, month, skip = false) {
-  const today = M.day(AX_DATA.demoAsOf);
-  if (skip || !lastDay || lastDay >= today) return '';
+// Position of one bar (기간) in the month. A bar that reaches today stops at the today
+// line, so completing a task today does not lengthen it; any other bar covers its last day.
+function ganttBarStyle(bar, month) {
   const off = (d) => (Date.parse(d) - Date.parse(month.start)) / 86400000,
-    left = (Math.max(0, off(lastDay) + 1) / month.days) * 100,
-    right = (Math.min(month.days, off(today) + 0.5) / month.days) * 100;
-  return right > left
-    ? `<span class="gantt-continue" style="left:${left}%;width:${right - left}%" title="진행 중 · 마지막 작업 ${planDate(lastDay)}" aria-hidden="true"></span>`
-    : '';
+    tail = bar.end === M.day(AX_DATA.demoAsOf) ? 0.5 : 1,
+    left = (Math.max(0, off(bar.start)) / month.days) * 100,
+    right = (Math.min(month.days, off(bar.end) + tail) / month.days) * 100;
+  return right > left ? 'left:' + left + '%;width:' + (right - left) + '%' : '';
 }
 function taskTimeline(p, month) {
   const owner = state.owner;
@@ -1141,16 +1130,15 @@ function taskTimeline(p, month) {
           planStart && planEnd >= planStart && span(planStart, planEnd)
             ? `<span class="gantt-plan" style="${span(planStart, planEnd)}" title="계획 ${planDate(planStart)}–${planDate(planEnd)}"></span>`
             : '';
-        // Completed: the bar ends on the completion day. Open: a lighter
-        // continuation runs from the day after the last work day to today.
+        // One bar (기간): open runs from the first work day to today; completed ends on
+        // its completion day, cancelled on its last work day.
         const finished = effectiveTask(t).status === 'completed',
-          doneDay = finished ? M.day(t.completedAt || '') : '',
-          barEnd = doneDay && work.start && doneDay > work.end ? doneDay : work.end;
-        const actual =
-          (work.start && span(work.start, barEnd)
-            ? `<button class="timeline-bar task-gantt-bar gantt-actual ${status}" style="${span(work.start, barEnd)}" data-action="task" data-task="${esc(t.id)}" aria-expanded="${open}" aria-controls="${controls}" title="작업 ${planDate(work.start)}–${planDate(barEnd)}${finished ? ' · 완료' : ''}" aria-label="${name} 작업 ${esc(work.start)}부터 ${esc(barEnd)}까지${finished ? ' · 완료' : ''}"></button>`
-            : '') +
-          (work.start && !finished ? continuation(work.end, month, t.status === 'cancelled') : '');
+          bar = M.taskBar(effectiveTask(t), owner === '전체' ? '' : owner, AX_DATA.demoAsOf),
+          barStyle = bar ? ganttBarStyle(bar, month) : '',
+          note = finished ? ' · 완료' : effectiveTask(t).status === 'cancelled' ? ' · 취소' : '';
+        const actual = barStyle
+          ? `<button class="timeline-bar task-gantt-bar gantt-actual gantt-period ${status}" data-open="${bar.open}" style="${barStyle}" data-action="task" data-task="${esc(t.id)}" aria-expanded="${open}" aria-controls="${controls}" title="${barTitle(bar)}${note}" aria-label="${name} 기간 ${esc(bar.start)}부터 ${esc(bar.end)}까지${note}"></button>`
+          : '';
         const dots = work.days
           .filter((d) => d >= month.start && d <= month.end)
           .map((d) => {
@@ -1394,7 +1382,7 @@ function adminView() {
         .map(([key, name]) => `<option value="${key}">${name}</option>`).join('');
       return `<li class="admin-project" data-project="${esc(p.id)}" draggable="${!saving && !moveNeedsRefresh}">
         <button class="admin-project-title" data-action="admin-project" data-id="${esc(p.id)}">${esc(p.name)}</button><span class="admin-grip" aria-hidden="true"></span>
-        <div class="admin-meta"><span>${icon('people', 14)}${esc(ownerName(p.owner) || '담당자 미정')}</span><span>${icon('file', 13)} 태스크 ${p.tasks.length}</span>${p.state === 'closed' ? '<small>완료</small>' : ''}</div>
+        <div class="admin-meta"><span>${icon('people', 14)}${esc(ownerName(p.owner) || '담당자 미정')}</span><span>${icon('file', 13)} 태스크 ${M.progress({ ...p, tasks: p.tasks.map(effectiveTask) }, AX_DATA.demoAsOf).total}${excludedNote(p)}</span>${p.state === 'closed' ? '<small>종료</small>' : ''}</div>
         <select data-admin-move="${esc(p.id)}" aria-label="${esc(p.name)} 이동할 위치" ${saving || moveNeedsRefresh ? 'disabled' : ''}>
           <option value="">이동</option>${options}
         </select></li>`;
@@ -1407,9 +1395,43 @@ function adminView() {
     <p>카드를 끌거나 이동 메뉴에서 분류를 선택하세요.</p></div>${shellOwnsNavigation() ? '' : `<button class="admin-back manager-action action-ghost" data-action="admin-close">${icon('back', 14)} 업무로 돌아가기</button>`}</header>
     <div class="admin-board" aria-busy="${saving}">${columns.core}<div class="admin-destinations">${columns.hq}${columns.ops}</div></div>
     <div class="admin-status" role="status" tabindex="-1">${esc(moveMessage)}</div>
+    ${hiddenSourcesSection()}
     ${moveNeedsRefresh ? '<button class="admin-back" data-action="admin-refresh">다시 불러오기</button>' : ''}</section>`;
 }
 
+// Material hidden by review answers. An admin can show it again (D04).
+function hiddenSourcesSection() {
+  const items = AX_DATA.hiddenSources || [];
+  return `<section class="hidden-sources" aria-labelledby="hidden-sources-heading"><h2 id="hidden-sources-heading">숨긴 자료 <span>${items.length}</span></h2>${items.length
+    ? '<ul>' + items.map((h) => `<li><strong>${esc(h.title)}</strong><small>${esc(h.answer)} · ${esc(M.day(h.decidedAt))} · 태스크 ${h.tasks}개 · 작업 내역 ${h.worklogs}건</small><button class="admin-back" data-action="hidden-release" data-id="${esc(h.id)}" ${saving ? 'disabled' : ''}>다시 보이기</button></li>`).join('') + '</ul>'
+    : '<p>숨긴 자료가 없습니다.</p>'}</section>`;
+}
+function releaseMessage(h) {
+  return `'${h.title}' 자료를 다시 보이게 할까요?
+
+숨긴 태스크 ${h.tasks}개와 작업 내역 ${h.worklogs}건이 다시 보이고, 이 자료에서 새로 수집한 내용도 다시 반영합니다.`;
+}
+// Sends an undo (release or auto-action undo) and reloads. Errors stay on screen.
+async function sendUndo(body, done) {
+  saving = true;
+  saveStatus = '저장 중';
+  render();
+  try {
+    const res = await fetch(workUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) {
+      const error = (await res.json().catch(() => ({}))).error || '';
+      throw new Error(/[가-힣]/.test(error) ? error : '되돌리지 못했습니다. 다시 시도하세요.');
+    }
+    await loadLocal();
+    saveStatus = done;
+  } catch (e) {
+    saveStatus = e instanceof Error ? e.message : '되돌리지 못했습니다.';
+    if (state.admin) moveMessage = saveStatus;
+  } finally {
+    saving = false;
+    render();
+  }
+}
 async function moveProject(id, kind) {
   if (!state.admin || !isAdmin() || saving || moveNeedsRefresh) return;
   const project = anyProject().find(p => p.id === id);
@@ -1838,7 +1860,7 @@ function choiceQuestion(r, task) {
         .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)
         .join('')}</select></label><label class="pick-task" hidden>태스크 <select name="task_id"><option value="">태스크 선택</option>${reviewTaskOptions()}</select></label><button name="choice-confirm" value="보내기">선택해서 보내기</button></div>
       <div class="other-answer" hidden>${freeTextFields(r)}</div>
-      <span role="status"></span></form>`
+      ${impactNote(r)}<span role="status"></span></form>`
       : ''
   }${reviewDetails(r, reviewTaskContext(task))}</article>`;
 }
@@ -1857,6 +1879,28 @@ function workerReview({ project, task, log }) {
     ? `<form class="worker-review-form" data-log="${esc(log.id)}">${workerChoices()}<button>작업자 저장</button><span role="status"></span></form>`
     : ''}${reviewDetails({}, '<p>태스크 · ' + esc(task.title) + '</p>')}</article>`;
 }
+// What a hiding answer would hide, before it is chosen (D04, D05). The server sends the
+// source-owner choices in a fixed order: actual work, plan document, not this team's work.
+function impactNote(r) {
+  const i = r.impact;
+  if (!i) return '';
+  const [, plan = '', notTeam = ''] = r.choices || [];
+  return '<p class="review-impact">' +
+    esc(`'${notTeam}': 태스크 ${i.notTeam.tasks}개·작업 내역 ${i.notTeam.worklogs}건을 숨깁니다.`) + '<br>' +
+    esc(`'${plan}': 작업 내역 ${i.planOnly.worklogs}건을 숨기고, 이 자료에서는 작업 내역을 더 만들지 않습니다.`) +
+    ' 숨긴 자료는 관리자가 다시 보이게 할 수 있습니다.</p>';
+}
+// Confident consolidation changes applied without a question (D14). Moves and renames can be undone.
+function autoActionsSection() {
+  const items = AX_DATA.autoActions || [];
+  if (!items.length) return '';
+  const canUndo = editable() && viewerConnected;
+  return '<section class="auto-actions" aria-label="자동 처리됨"><h3>자동 처리됨 <span>' + items.length + '</span></h3>' +
+    items.map((a) => `<article class="review-record auto-action">${reviewHeading('task', '자동 처리됨', '', a.title)}<p class="review-reason">${esc(a.reason)}</p><small>${esc(M.day(a.appliedAt))} · AI 정리</small>${a.undoable
+      ? (canUndo ? `<div><button data-action="auto-undo" data-id="${esc(a.id)}">되돌리기</button></div>` : '')
+      : '<small class="review-hint">합치기는 되돌릴 수 없습니다. 필요하면 태스크 상세에서 직접 고치세요.</small>'}</article>`).join('') +
+    '</section>';
+}
 function reviewDrawer() {
   return state.reviews
     ? `<div class="overlay-backdrop" data-action="close"></div><aside class="review-drawer" role="dialog" aria-modal="true" aria-label="검토함"><header><div><h2>검토 필요 <span>${reviewCount()}</span></h2></div><button class="icon-button" data-action="close" aria-label="검토함 닫기">${icon('x', 18)}</button></header><div class="drawer-scroll">${
@@ -1869,7 +1913,7 @@ function reviewDrawer() {
                 `<article class="review-record">${reviewHeading('task', '완료 여부 확인', projects.find(p => p.id === r.project)?.name, r.title)}${state.reviewed.has(r.id) ? tag('처리됨') + editButton('다시 판단', 'review', 'reopen', r.id) : ''}<div>${editable() && !state.reviewed.has(r.id) ? `<button data-action="review-answer" data-id="${esc(r.id)}" data-value="완료">완료</button><button data-action="review-answer" data-id="${esc(r.id)}" data-value="진행 중">진행 중</button>` : ''}<button data-action="review-task" data-id="${esc(r.id)}">태스크 보기 ${icon('arrow', 13)}</button></div>${reviewDetails({ proposal: r.desc }, reviewTaskContext(projects.find(p => p.id === r.project)?.tasks.find(t => t.id === r.taskId)) + (r.source ? '<small>판단 근거 · ' + esc(r.source) + '</small>' : ''))}</article>`,
             )
             .join('') || empty('모두 확인했습니다.', '현재 남아 있는 확인 요청이 없습니다.')
-      }</div><footer><button data-action="reset-reviews">목록 새로 불러오기</button></footer></aside>`
+      }${autoActionsSection()}</div><footer><button data-action="reset-reviews">목록 새로 불러오기</button></footer></aside>`
     : '';
 }
 function folderBrowser(f) {
@@ -2393,6 +2437,21 @@ function action(el) {
     correctionEditor = null;
     render(state.admin ? '#admin-heading' : '[data-action="admin"]');
     window.scrollTo({ top: 0, behavior: 'instant' });
+    return;
+  }
+  if (a === 'hidden-release') {
+    const item = (AX_DATA.hiddenSources || []).find((h) => h.id === id);
+    if (isAdmin() && !saving && item && window.confirm(releaseMessage(item)))
+      void sendUndo({ entity: 'hidden', op: 'release', id, version: item.version }, '숨긴 자료를 다시 보이게 했습니다.');
+    return;
+  }
+  if (a === 'auto-undo') {
+    const item = (AX_DATA.autoActions || []).find((x) => x.id === id);
+    if (editable() && viewerConnected && !saving && item?.undoable &&
+        window.confirm(`'${item.title}'을 되돌릴까요?
+
+자동 처리 전 상태로 돌아가고, 같은 제안은 다시 적용하지 않습니다.`))
+      void sendUndo({ entity: 'auto-action', op: 'undo', id }, '자동 처리를 되돌렸습니다.');
     return;
   }
   if (a === 'admin-refresh' && isAdmin() && state.admin && !saving) {
@@ -3008,6 +3067,8 @@ async function loadLocal(background = false) {
   AX_DATA.reviews = data.reviews;
   AX_DATA.classificationReviews = data.classificationReviews || [];
   AX_DATA.worklogReviewIds = data.worklogReviewIds || {};
+  AX_DATA.autoActions = data.autoActions || [];
+  AX_DATA.hiddenSources = data.hiddenSources || [];
   correctionReady = data.correctionReady === true;
   correctionData = data.correctionData || { persons: [], tasks: [], worklogs: [], reviews: [] };
   const ledgerLogIds = new Set(correctionData.worklogs.map(log => log.id));

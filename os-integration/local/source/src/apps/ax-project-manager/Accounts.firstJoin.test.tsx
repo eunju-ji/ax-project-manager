@@ -135,7 +135,7 @@ it.each([false, true])('shows sheet settings only for a permitted account (%s) a
   const account = screen.getByRole('combobox', { name: /연결 계정/ });
   expect(account).toHaveValue('new');
   fireEvent.click(screen.getByText('계정 관리'));
-  expect(Boolean(screen.queryByText('공유 시트 편집 권한 설정'))).toBe(canConfigureSheet);
+  expect(Boolean(screen.queryByText('시트 반영 계정으로 지정 (관리자)'))).toBe(canConfigureSheet);
   expect(screen.getByRole('button', { name: 'Google 연결 해제' })).toBeVisible();
   fireEvent.change(account, { target: { value: 'old' } });
   expect(screen.queryByRole('button', { name: /Chat.*공간 선택/ })).toBeNull();

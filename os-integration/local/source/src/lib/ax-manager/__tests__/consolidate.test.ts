@@ -332,6 +332,37 @@ describe('close candidates', () => {
     expect(openQuestions(closeCandidates(out, now), 'close-project')).toHaveLength(1);
   });
 
+  it('takes the last work day only from dated worklogs that are not hidden', () => {
+    const data = base();
+    data.worklogs.push(
+      { worklog_id: 'w2', task_id: 't3', project_id: 'B', title: '정리', performed_at: daysAgo(15) },
+      // An undated record and a hidden worklog are not recent work.
+      {
+        worklog_id: 'w3',
+        task_id: 't3',
+        project_id: 'B',
+        title: '날짜 모름',
+        performed_at: daysAgo(1),
+        performed_at_precision: 'unknown',
+      },
+      { worklog_id: 'w4', task_id: 't3', project_id: 'B', title: '숨김', performed_at: daysAgo(2) },
+    );
+    data.suppressions.push({
+      suppression_id: 's',
+      target_type: 'worklog',
+      target_id: 'w4',
+      hidden: true,
+      released_at: null,
+    });
+    const out = closeCandidates(data, now);
+    expect(out.projects.find((p) => p.project_id === 'B')?.state).toBe('closing');
+    // Shown again, the hidden worklog is recent work and the project stays active.
+    data.suppressions[0].released_at = now;
+    expect(closeCandidates(data, now).projects.find((p) => p.project_id === 'B')?.state).toBe(
+      'active',
+    );
+  });
+
   it('oneoff with all live tasks completed becomes closing', () => {
     const data = base();
     data.worklogs.push({

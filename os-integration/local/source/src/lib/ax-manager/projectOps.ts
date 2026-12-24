@@ -13,6 +13,8 @@ const KEY = {
   worklogs: 'worklog_id',
 } as const;
 const AUTOMATIC = 'system';
+// An optional note (e.g. the reason of an automatic consolidation) follows the change name.
+const because = (reason: string, note?: string) => (note ? reason + ' · ' + note : reason);
 
 type Ctx = { data: Snapshot; actor: string; now: string; reason: string; force?: boolean };
 
@@ -50,9 +52,10 @@ export function mergeTasks(
   into: string,
   actor: string,
   now: string,
+  note?: string,
 ): Snapshot {
   const next = structuredClone(data);
-  const ctx = { data: next, actor, now, reason: '태스크 합치기' };
+  const ctx = { data: next, actor, now, reason: because('태스크 합치기', note) };
   const target = find(next, 'tasks', into);
   if (!target) return next;
   const merged = new Set<unknown>();
@@ -157,10 +160,11 @@ export function mergeProjects(
   intoRequested: string,
   actor: string,
   now: string,
+  note?: string,
 ): Snapshot {
   const into = finalProject(data, intoRequested);
   const next = structuredClone(data);
-  const ctx = { data: next, actor, now, reason: '프로젝트 합치기' };
+  const ctx = { data: next, actor, now, reason: because('프로젝트 합치기', note) };
   if (find(data, 'projects', from)?.merged_into) return next;
   const src = find(next, 'projects', from),
     dst = find(next, 'projects', into);
@@ -200,11 +204,12 @@ export function moveTask(
   projectId: string,
   actor: string,
   now: string,
+  note?: string,
 ): Snapshot {
   const next = structuredClone(data);
   const t = find(next, 'tasks', taskId);
   if (t && find(next, 'projects', projectId))
-    apply({ data: next, actor, now, reason: '태스크 이동' }, 'tasks', t, {
+    apply({ data: next, actor, now, reason: because('태스크 이동', note) }, 'tasks', t, {
       project_id: projectId,
     });
   return next;
@@ -217,11 +222,12 @@ export function renameTask(
   summary: string,
   actor: string,
   now: string,
+  note?: string,
 ): Snapshot {
   const next = structuredClone(data);
   const t = find(next, 'tasks', taskId);
   if (t)
-    apply({ data: next, actor, now, reason: '태스크 이름 변경' }, 'tasks', t, { title, summary });
+    apply({ data: next, actor, now, reason: because('태스크 이름 변경', note) }, 'tasks', t, { title, summary });
   return next;
 }
 

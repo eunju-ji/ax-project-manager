@@ -93,18 +93,52 @@ it('shows the sheet account, names the admin menu and warns before disconnecting
     ),
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Google 연결 해제' }));
-  expect(confirm.mock.calls[0][0]).toContain('시트 갱신이 멈춥니다');
+  expect(confirm.mock.calls[0][0]).toContain('시트 갱신이 멈추고');
+  expect(confirm.mock.calls[0][0]).toContain('업무 기록을 더 가져오지 않습니다');
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it('disconnects a member account without the sheet warning', async () => {
+it('asks before disconnecting a member account, without the sheet warning', async () => {
   const fetcher = vi.fn(async () => Response.json({ ok: true }));
   vi.stubGlobal('fetch', fetcher);
-  const confirm = vi.spyOn(window, 'confirm');
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
   show({});
   fireEvent.click(screen.getByRole('button', { name: 'Google 연결 해제' }));
   await vi.waitFor(() =>
     expect(fetcher).toHaveBeenCalledWith('/api/ax-manager/accounts/' + id, { method: 'DELETE' }),
   );
-  expect(confirm).not.toHaveBeenCalled();
+  expect(confirm.mock.calls[0][0]).toContain('member@example.test 연결을 해제할까요?');
+  expect(confirm.mock.calls[0][0]).not.toContain('시트 갱신');
+  expect(await screen.findByText('member@example.test 연결을 해제했습니다.')).toBeVisible();
+});
+
+it('keeps a member account when the disconnect is cancelled', () => {
+  const fetcher = vi.fn(async () => Response.json({ ok: true }));
+  vi.stubGlobal('fetch', fetcher);
+  vi.spyOn(window, 'confirm').mockReturnValue(false);
+  show({});
+  fireEvent.click(screen.getByRole('button', { name: 'Google 연결 해제' }));
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('treats an already removed Google account as disconnected and hides the status code', async () => {
+  const fetcher = vi.fn(async () =>
+    Response.json({ error: '이미 해제된 연결입니다.' }, { status: 404 }),
+  );
+  vi.stubGlobal('fetch', fetcher);
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  show({});
+  fireEvent.click(screen.getByRole('button', { name: 'Google 연결 해제' }));
+  expect(await screen.findByText('member@example.test 연결은 이미 해제되어 있습니다.')).toBeVisible();
+  expect(screen.queryByText(/404|못했습니다/)).toBeNull();
+});
+
+it('names a failed Google disconnect without the HTTP status', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 500 })));
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  show({});
+  fireEvent.click(screen.getByRole('button', { name: 'Google 연결 해제' }));
+  expect(
+    await screen.findByText('연결을 해제하지 못했습니다. 잠시 뒤 다시 눌러 주세요.'),
+  ).toBeVisible();
 });

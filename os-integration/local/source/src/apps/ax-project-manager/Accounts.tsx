@@ -92,29 +92,28 @@ export default function Accounts({
     const soleSheetAccount =
       !!account.publishedAt &&
       !status?.accounts.some((a) => a.id !== account.id && a.publishedAt);
-    if (
-      soleSheetAccount &&
-      !window.confirm(
-        account.email +
-          ' 계정은 시트 반영 계정입니다. 해제하면 이 계정으로 하던 AX팀 관리장 시트 갱신이 멈춥니다. 연결을 해제할까요?',
-      )
-    )
-      return;
+    const question = soleSheetAccount
+      ? account.email +
+        ' 계정은 시트 반영 계정입니다. 해제하면 이 계정으로 하던 AX팀 관리장 시트 갱신이 멈추고, 이 계정에서 업무 기록을 더 가져오지 않습니다. 연결을 해제할까요?'
+      : account.email + ' 연결을 해제할까요? 해제하면 이 계정에서 업무 기록을 더 가져오지 않습니다.';
+    if (!window.confirm(question)) return;
     const path = endpoint + '/' + encodeURIComponent(account.id);
     setMessage('');
     setBusy('disconnect');
     try {
       const res = await fetch(path, { method: 'DELETE' });
-      if (!res.ok) {
+      if (!res.ok && res.status !== 404) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(typeof body.error === 'string' ? body.error : String(res.status));
+        throw new Error(typeof body.error === 'string' ? body.error : '');
       }
       onRefreshMembership?.();
-      setMessage(account.email + ' 연결을 해제했습니다.');
+      setMessage(
+        account.email + (res.status === 404 ? ' 연결은 이미 해제되어 있습니다.' : ' 연결을 해제했습니다.'),
+      );
     } catch (error) {
       setMessage(
-        '요청을 완료하지 못했습니다. ' +
-          (error instanceof Error ? error.message : '다시 시도해 주세요.'),
+        '연결을 해제하지 못했습니다. ' +
+          (error instanceof Error && error.message ? error.message : '잠시 뒤 다시 눌러 주세요.'),
       );
     } finally {
       await refresh();

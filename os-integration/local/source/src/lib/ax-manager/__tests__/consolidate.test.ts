@@ -462,11 +462,19 @@ describe('large project consolidation', () => {
     }
   });
 
-  it('preserves a human-edited task and its linked work even on a confident merge', async () => {
+  it('asks instead of merging a human-edited task, even on a confident merge', async () => {
     const data = base();
     data.history.push({ entity_type: 'tasks', entity_id: 't1', actor_id: 'person',
       before: { title: '자료' }, after: { title: '연말 리뷰 자료' } });
     model.mockResolvedValue({ actions: [action({ type: 'merge_tasks', ids: ['t1'], into: 't2' })] });
-    expect(await consolidate(data, ['A'], now, false)).toEqual(data);
+    const out = await consolidate(data, ['A'], now, false);
+    expect(out.tasks).toEqual(data.tasks);
+    expect(out.worklogs).toEqual(data.worklogs);
+    expect(out.autoActions ?? []).toHaveLength(0);
+    expect(openQuestions(out, 'attribution')).toMatchObject([
+      { subject_id: 't1', proposed_action: { type: 'merge_tasks', ids: ['t1'], into: 't2' } },
+    ]);
+    // Asked once: the next round keeps the same question.
+    expect(openQuestions(await consolidate(out, ['A'], now, false), 'attribution')).toHaveLength(1);
   });
 });

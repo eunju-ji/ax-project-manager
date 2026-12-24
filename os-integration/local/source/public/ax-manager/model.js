@@ -113,9 +113,9 @@
   const countable = (p) =>
     p.tasks.filter((t) => t.planSource !== 'reference' && !t.merged_into && t.status !== 'cancelled');
   // Tasks left out of the progress count (D11), shown next to it instead of in it.
+  // Merged tasks never reach the view (view.cjs drops them), so they are not counted here.
   const excludedCounts = (p) => ({
     cancelled: p.tasks.filter((t) => t.planSource !== 'reference' && !t.merged_into && t.status === 'cancelled').length,
-    merged: p.tasks.filter((t) => !!t.merged_into).length,
     reference: p.tasks.filter((t) => t.planSource === 'reference' && !t.merged_into).length,
   });
   // Counts per design 8: done / active (work recorded) / planned (no work yet, needs_check included).
@@ -216,10 +216,19 @@
         }
       : p;
   };
+  // Waiting projects (대기, answered 진행 안 함) leave the open list, every count and the
+  // history views, and are not closed either. They are listed last.
   const splitClosed = (rows) => ({
-    open: rows.filter((p) => p.state !== 'closed'),
+    open: rows.filter((p) => p.state !== 'closed' && p.state !== 'waiting'),
     closed: rows.filter((p) => p.state === 'closed'),
+    waiting: rows.filter((p) => p.state === 'waiting'),
   });
+  // Why a project waits: the plan-check answer or an admin's change, with its day.
+  const waitingReason = (p, format = md) => {
+    const d = day(p.waitingAt || '');
+    if (p.waitingReason === '진행 안 함') return '진행 안 함' + (d ? '(' + format(d) + ' 답변)' : '');
+    return '대기로 변경' + (d ? '(' + format(d) + ')' : '');
+  };
   const deliverableRoles = ['산출물', '검토', '요청', '참고'];
   const roleRank = (f) =>
     deliverableRoles.includes(f.role) ? deliverableRoles.indexOf(f.role) : deliverableRoles.length;
@@ -645,7 +654,8 @@
         thisWeek: { range: thisWeek, completed: [], continuing: [], starting: [] },
         stalled: [],
       };
-    const rows = (view.projects || []).flatMap((project) =>
+    // A waiting project's tasks are in no weekly group, completed ones included.
+    const rows = (view.projects || []).filter((project) => project.state !== 'waiting').flatMap((project) =>
       (project.tasks || [])
         .filter((t) => eligible(t) && t.status !== 'cancelled')
         .map((task) => ({ project, task })),
@@ -710,7 +720,7 @@
   // Plain text: grouped by project, one line per task, worklog titles indented.
   const weeklyReportText = (report, name = (id) => id) => {
     const range = (r) => md(r.start) + '~' + md(r.end);
-    const groups = [...reportGroups, [null, 'stalled', '멈춤']];
+    const groups = [...reportGroups, [null, 'stalled', '확인 필요']];
     return groups
       .map(([week, key, label]) => {
         const list = week ? report[week][key] : report[key];
@@ -788,6 +798,7 @@
     taskState,
     projectPeriod,
     splitClosed,
+    waitingReason,
     beforeClose,
     closedSummary,
     deadline,

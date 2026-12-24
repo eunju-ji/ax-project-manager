@@ -9,6 +9,7 @@ import {
   inGroup,
   NOT_TEAM,
   PLAN_ONLY,
+  PLAN_STOP,
   proposalChoices,
   type ProposalType,
   type Receipt,
@@ -359,6 +360,27 @@ function closeProject(ctx: AnswerCtx, review: Row, choice: string) {
     ctx.data = setProjectState(ctx.data, id, CLOSE[choice], ctx.actor, ctx.now);
 }
 
+// Plan check on a one-off plan with no work. No answer creates work or a work day, and no
+// task is completed or cancelled. 계속 예정 and 진행 중 restart the fourteen-day count from
+// the answer day; 진행 안 함 moves the project to waiting (대기) and keeps its plan and history.
+function planCheck(ctx: AnswerCtx, review: Row, choice: string) {
+  const id = str(review.subject_id);
+  const project = ctx.data.projects.find((p) => p.project_id === id && !p.merged_into);
+  if (review.subject_type !== 'project' || !project)
+    throw failure('이미 변경된 프로젝트입니다. 검토함을 다시 불러오세요.', 409);
+  if (project.state !== 'active')
+    throw failure('프로젝트 상태가 이미 바뀌었습니다. 검토함을 다시 불러오세요.', 409);
+  if (choice === '계속 예정')
+    ctx.update('projects', project, { plan_checked_at: ctx.now }, '검토 답변: 계속 예정');
+  else if (choice === '진행 중')
+    ctx.update('projects', project, { progress_confirmed_at: ctx.now }, '검토 답변: 진행 중');
+  else if (choice === PLAN_STOP)
+    ctx.data = setProjectState(ctx.data, id, 'waiting', ctx.actor, ctx.now, undefined, false, {
+      fields: { waiting_reason: PLAN_STOP },
+      reason: '검토 답변: ' + PLAN_STOP,
+    });
+}
+
 /** Every evidence key that belongs to the questions' source group. */
 function groupKeys(ctx: AnswerCtx, reviews: Row[], group: string) {
   const keys = new Set<string>();
@@ -612,6 +634,7 @@ export function applyAnswer(ctx: AnswerCtx, reviewId: unknown, choice: string, t
       if (kind === 'progress') progress(ctx, review, choice);
       else if (kind === 'completion') completion(ctx, review, choice);
       else if (kind === 'close-project') closeProject(ctx, review, choice);
+      else if (kind === 'plan-check') planCheck(ctx, review, choice);
       else resolved.set(id, placement(ctx, review, choice, target));
     }
   for (const review of current()) {

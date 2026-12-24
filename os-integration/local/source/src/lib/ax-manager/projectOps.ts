@@ -231,6 +231,35 @@ export function renameTask(
   return next;
 }
 
+// A waiting project (진행 안 함) comes back only with real work: a dated worklog nobody hid,
+// performed after the Korean day it started waiting. Plan evidence alone never brings it back.
+export function resumeWaiting(data: Snapshot, projectId: string, now: string): Snapshot {
+  const p = find(data, 'projects', projectId);
+  const since = p?.state === 'waiting' ? koreanDay(p.waiting_at) : '';
+  if (!since) return data;
+  const taskIds = new Set(data.tasks.filter((t) => t.project_id === projectId).map((t) => t.task_id));
+  const hidden = new Set(
+    (data.suppressions ?? [])
+      .filter((s) => s.hidden === true && !s.released_at && s.target_type === 'worklog')
+      .map((s) => s.target_id),
+  );
+  const worked = data.worklogs.some(
+    (w) =>
+      (w.project_id === projectId || taskIds.has(w.task_id)) &&
+      w.performed_at_precision !== 'unknown' &&
+      !hidden.has(w.worklog_id) &&
+      koreanDay(w.performed_at) > since,
+  );
+  return worked ? setProjectState(data, projectId, 'active', AUTOMATIC, now, undefined, true) : data;
+}
+const koreanDay = (v: unknown) => {
+  const s = str(v);
+  if (!s || Number.isNaN(Date.parse(s))) return '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(s)
+    ? s
+    : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date(s));
+};
+
 export function setProjectState(
   data: Snapshot,
   projectId: string,
@@ -239,26 +268,34 @@ export function setProjectState(
   now: string,
   outcome?: string,
   force = false,
+  extra: { fields?: Row; reason?: string } = {},
 ): Snapshot {
   const next = structuredClone(data);
   const p = find(next, 'projects', projectId);
   if (!p) return next;
   const reopened = p.state === 'closed' && state === 'active';
+  // A waiting project (진행 안 함) goes back to active only by a person or by new dated work.
+  const resumed = p.state === 'waiting' && state === 'active';
   apply(
     {
       data: next,
       actor,
       now,
       force,
-      reason: reopened ? '새 근거로 다시 열림' : '프로젝트 상태 변경',
+      reason:
+        extra.reason ??
+        (reopened ? '새 근거로 다시 열림' : resumed && actor === AUTOMATIC ? '새 작업으로 다시 진행' : '프로젝트 상태 변경'),
     },
     'projects',
     p,
     {
       state,
       ...(state === 'closed' ? { closed_at: now } : {}),
+      ...(state === 'waiting' && p.state !== 'waiting' ? { waiting_at: now } : {}),
       ...(outcome !== undefined ? { outcome } : {}),
       ...(reopened ? { reopened_at: now } : {}),
+      ...(resumed ? { resumed_at: now } : {}),
+      ...extra.fields,
     },
   );
   return next;

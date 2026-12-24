@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { assertManagerSheet } from './sheetLocation';
 import { canEditManagerSheet } from './googleSheetAccess';
 import {
+  addedHeaders,
   legacyHeaders,
   legacyTabTitles,
   nativeTabs,
@@ -104,7 +105,30 @@ export function planTab(
     (h) => [h, ...(legacyHeaders[tab]?.[h] ?? [])].find((t) => names.includes(t)) ?? h,
   );
   const columns = titles.map((h) => names.indexOf(h));
-  if (columns.some((c, i) => c < 0 || c !== names.lastIndexOf(titles[i])))
+  // A column added to the tab later is appended to an older workbook, after every used column.
+  // Row baselines are keyed by the column's place in nativeTabs, so existing rows keep their
+  // cells and only gain the new ones.
+  let width = columnCount;
+  const added: Request[] = [];
+  const missing = headers.flatMap((h, i) => (columns[i] < 0 ? [i] : []));
+  if (missing.length && missing.every((i) => addedHeaders[tab]?.includes(headers[i]))) {
+    added.push({ appendDimension: { sheetId, dimension: 'COLUMNS', length: missing.length } });
+    for (const i of missing) {
+      columns[i] = width++;
+      added.push({
+        updateCells: {
+          start: { sheetId, rowIndex: 2, columnIndex: columns[i] },
+          rows: [{ values: [{ userEnteredValue: { stringValue: headers[i] } }] }],
+          fields: 'userEnteredValue',
+        },
+      });
+    }
+  }
+  if (
+    columns.some(
+      (c, i) => c < 0 || (!(missing.includes(i) && added.length) && c !== names.lastIndexOf(titles[i])),
+    )
+  )
     throw new Error(tab + ' 탭의 3행 열 제목을 확인하세요.');
   const renamedHeaders = headers.flatMap((h, i) =>
     titles[i] === h
@@ -130,7 +154,7 @@ export function planTab(
         );
       }),
     );
-  if (reportFormulas) return renamedHeaders; // The workbook already derives its own weekly report from tasks.
+  if (reportFormulas) return [...added, ...renamedHeaders]; // The workbook already derives its own weekly report from tasks.
   let markerColumn = names.indexOf(marker);
   if (markerColumn !== names.lastIndexOf(marker))
     throw new Error(tab + ' 탭에 중복된 동기화 열이 있습니다.');
@@ -188,7 +212,7 @@ export function planTab(
       setCell(2, markerColumn, { stringValue: marker });
       return;
     }
-    markerColumn = columnCount;
+    markerColumn = width;
     requests.unshift({ appendDimension: { sheetId, dimension: 'COLUMNS', length: 1 } });
     setCell(2, markerColumn, { stringValue: marker });
     requests.push({
@@ -341,7 +365,7 @@ export function planTab(
   }
   if (next > rowCount)
     requests.unshift({ appendDimension: { sheetId, dimension: 'ROWS', length: next - rowCount } });
-  return [...renamedHeaders, ...requests];
+  return [...added, ...renamedHeaders, ...requests];
 }
 
 // Imported Google tasks use a digest internally. Retain the native task and project IDs when

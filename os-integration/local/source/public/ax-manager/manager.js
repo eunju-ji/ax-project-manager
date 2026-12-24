@@ -61,8 +61,10 @@ let connectedPersonIds = [];
 // Closed projects leave the table, counts, progress and pickers (design 8); they are listed below.
 // Their work up to the close stays in the history (weekly view, heatmap).
 let closedProjects = [];
+// Waiting projects (대기, answered 진행 안 함) are in no count, history or picker; listed last.
+let waitingProjects = [];
 const historyProjects = () => projects.concat(closedProjects.map(M.beforeClose));
-const anyProject = () => projects.concat(closedProjects);
+const anyProject = () => projects.concat(closedProjects, waitingProjects);
 let viewerConnected = true;
 const ownerName = (id) =>
   rosterNames.get(id) ?? correctionData.persons.find((p) => p.id === id)?.name ?? id;
@@ -193,6 +195,7 @@ async function sendCorrection(entity, op, id, fields) {
     if (projectStateChange && !state.admin) {
       state.projectStatus = fields.state;
       state.closedOpen = fields.state === 'closed';
+      state.waitingOpen = fields.state === 'waiting';
       if (fields.state === 'active') state.openProjects.add(id);
     }
     if (boardMove) {
@@ -353,6 +356,7 @@ const state = {
   reviewAnswers: new Map(),
   taskStates: new Map(),
   closedOpen: false,
+  waitingOpen: false,
   admin: new URLSearchParams(location.search).get('view') === 'admin',
   modal: null,
 };
@@ -433,7 +437,7 @@ function matchingProjects(source) {
   });
 }
 function filtered() {
-  return state.projectStatus === 'closed' ? [] : M.sortProjects(matchingProjects(projects));
+  return ['closed', 'waiting'].includes(state.projectStatus) ? [] : M.sortProjects(matchingProjects(projects));
 }
 function records() {
   return M.weekRecords(historyProjects(), week()).filter(
@@ -688,8 +692,9 @@ function weekly() {
     })
     .join('')}${unknownTasks.size ? `<tr class="owner-unknown"><th><span class="check-tag">작업자 미상</span></th><td>${unknownTasks.size}개</td><td>—</td></tr>` : ''}</tbody></table></div></aside></div>${summaryTasks(tasks)}</section>`;
 }
-function projectToolbar(openCount, closedCount) {
-  const scopes = [['all', '전체', openCount + closedCount], ['active', '진행 중', openCount], ['closed', '종료', closedCount]];
+function projectToolbar(openCount, closedCount, waitingCount = 0) {
+  const scopes = [['all', '전체', openCount + closedCount + waitingCount], ['active', '진행 중', openCount], ['closed', '종료', closedCount],
+    ...(waitingCount || state.projectStatus === 'waiting' ? [['waiting', '대기', waitingCount]] : [])];
   const filters = scopes.map(([key, label, count]) =>
     `<button data-action="project-status" data-value="${key}" aria-pressed="${state.projectStatus === key}">${label} <span>${count}</span></button>`
   ).join('');
@@ -733,7 +738,7 @@ function progressMetric(value) {
 // Tasks left out of the progress count, e.g. " · 취소 2" (D11).
 function excludedNote(p) {
   const c = M.excludedCounts({ ...p, tasks: p.tasks.map(effectiveTask) });
-  return [['취소', c.cancelled], ['합쳐짐', c.merged], ['참고', c.reference]]
+  return [['취소', c.cancelled], ['참고', c.reference]]
     .filter(([, n]) => n).map(([label, n]) => ' · ' + label + ' ' + n).join('');
 }
 function projectInfo(p) {
@@ -1266,9 +1271,17 @@ function sources(p) {
 }
 function projectLifecycleButton(p) {
   if (!editable() || !isAdmin()) return '';
-  const closed = p.state === 'closed';
+  const closed = p.state === 'closed' || p.state === 'waiting';
   const label = closed ? '다시 진행' : '종료하기';
   return `<button type="button" class="edit-action project-lifecycle manager-action action-primary" data-action="project-lifecycle" data-id="${esc(p.id)}" data-value="${closed ? 'active' : 'closed'}" title="${label}" aria-label="${esc(p.name)} ${label}" ${saving ? 'disabled' : ''}>${icon(closed ? 'resume' : 'flag', 15)}<span class="lifecycle-label">${label}</span></button>`;
+}
+// An admin sets an open project aside as 대기 from its detail page; '다시 진행' brings it back.
+function projectWaitButton(p) {
+  if (!editable() || !isAdmin() || ['closed', 'waiting'].includes(p.state)) return '';
+  return `<button type="button" class="edit-action manager-action action-ghost" data-action="project-wait" data-id="${esc(p.id)}" aria-label="${esc(p.name)} 대기로 두기" ${saving ? 'disabled' : ''}>대기로 두기</button>`;
+}
+function waitProjectMessage(p) {
+  return `'${p.name}' 프로젝트를 대기로 둘까요?\n\n진행 중 목록과 진척·완료 집계에서 빠지고 목록 맨 아래 '대기'로 옮겨집니다. 태스크와 계획 근거는 그대로 남고, 완료나 취소로 바뀌지 않습니다. '다시 진행'으로 되돌릴 수 있고, 대기로 둔 날 이후의 작업 내역이 생기면 자동으로 다시 진행됩니다.`;
 }
 function closeProjectMessage(p) {
   return `'${p.name}' 프로젝트를 종료할까요?\n\n진행 중 목록과 진척 집계에서 빠지고 '종료된 프로젝트'로 옮겨집니다. 태스크와 작업 내역은 그대로 남고, '다시 진행'으로 되돌릴 수 있습니다.`;
@@ -1279,18 +1292,20 @@ function projectDetail(p) {
 function projectArea() {
   const active = matchingProjects(projects);
   const closed = matchingProjects(closedProjects);
-  const list = state.projectStatus === 'closed' ? [] : M.sortProjects(active);
-  const visibleClosed = state.projectStatus === 'active' ? [] : closed;
+  const waiting = matchingProjects(waitingProjects);
+  const list = ['closed', 'waiting'].includes(state.projectStatus) ? [] : M.sortProjects(active);
+  const visibleClosed = ['all', 'closed'].includes(state.projectStatus) ? closed : [];
+  const visibleWaiting = ['all', 'waiting'].includes(state.projectStatus) ? waiting : [];
   const view = linearList;
   return (
-    projectToolbar(active.length, closed.length) +
+    projectToolbar(active.length, closed.length, waiting.length) +
     '<div id="project-results">' +
     KINDS.map(([kind, label]) => {
         const rows = list
           .filter((p) => projectKind(p) === kind)
           .sort((a, b) => Number(state.pins.has(b.id)) - Number(state.pins.has(a.id)));
         // An empty 본부 group is shown only to an admin, who can move projects into it.
-        if (state.projectStatus === 'closed' || (kind === 'hq' && !rows.length && !isAdmin())) return '';
+        if (['closed', 'waiting'].includes(state.projectStatus) || (kind === 'hq' && !rows.length && !isAdmin())) return '';
         return (
           '<section class="project-kind" data-kind="' +
           kind +
@@ -1310,9 +1325,10 @@ function projectArea() {
         );
       })
       .join('') +
-    (list.length || visibleClosed.length ? '' : empty('검색 결과가 없습니다.', '검색어나 필터를 바꿔 보세요.')) +
+    (list.length || visibleClosed.length || visibleWaiting.length ? '' : empty('검색 결과가 없습니다.', '검색어나 필터를 바꿔 보세요.')) +
     '</div>' +
     closedSection(visibleClosed) +
+    waitingSection(visibleWaiting) +
     (newLayout() ? '' : heatmap())
   );
 }
@@ -1348,14 +1364,14 @@ function adminProjectDetail(p) {
     sections.get(topic).push(task);
   }
   const kind = KINDS.find(([key]) => key === projectKind(p))?.[1];
-  const projectState = { closed: '종료', closing: '종료 검토 중', active: '진행 중' }[p.state];
+  const projectState = { closed: '종료', closing: '종료 검토 중', active: '진행 중', paused: '보류', waiting: '대기' }[p.state];
   const files = M.sortedSources(p.files);
   return `<section class="admin-view admin-detail">
     <button class="admin-back" data-action="admin-board">${icon('back', 15)} 프로젝트 이동</button>
     <header class="admin-detail-intro"><h1 id="admin-heading" tabindex="-1">${esc(p.name)}</h1>
       ${purpose.map(line => `<p>${esc(line)}</p>`).join('')}
       ${p.outcome && !purpose.includes(p.outcome) ? `<p><strong>결과</strong> ${esc(p.outcome)}</p>` : ''}
-      <div class="admin-status-actions"><dl>${[['담당', ownerName(p.owner) || '미정'], ['분류', kind], ['상태', projectState]].filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${projectLifecycleButton(p)}</div>
+      <div class="admin-status-actions"><dl>${[['담당', ownerName(p.owner) || '미정'], ['분류', kind], ['상태', projectState]].filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${projectWaitButton(p)}${projectLifecycleButton(p)}</div>
       <span role="status">${esc(saveStatus)}</span>
     </header><div class="admin-detail-columns">
     <section class="admin-detail-block"><h2>태스크 <small>${tasks.length}개</small></h2>
@@ -1382,7 +1398,7 @@ function adminView() {
         .map(([key, name]) => `<option value="${key}">${name}</option>`).join('');
       return `<li class="admin-project" data-project="${esc(p.id)}" draggable="${!saving && !moveNeedsRefresh}">
         <button class="admin-project-title" data-action="admin-project" data-id="${esc(p.id)}">${esc(p.name)}</button><span class="admin-grip" aria-hidden="true"></span>
-        <div class="admin-meta"><span>${icon('people', 14)}${esc(ownerName(p.owner) || '담당자 미정')}</span><span>${icon('file', 13)} 태스크 ${M.progress({ ...p, tasks: p.tasks.map(effectiveTask) }, AX_DATA.demoAsOf).total}${excludedNote(p)}</span>${p.state === 'closed' ? '<small>종료</small>' : ''}</div>
+        <div class="admin-meta"><span>${icon('people', 14)}${esc(ownerName(p.owner) || '담당자 미정')}</span><span>${icon('file', 13)} 태스크 ${M.progress({ ...p, tasks: p.tasks.map(effectiveTask) }, AX_DATA.demoAsOf).total}${excludedNote(p)}</span>${p.state === 'closed' ? '<small>종료</small>' : p.state === 'waiting' ? '<small>대기</small>' : ''}</div>
         <select data-admin-move="${esc(p.id)}" aria-label="${esc(p.name)} 이동할 위치" ${saving || moveNeedsRefresh ? 'disabled' : ''}>
           <option value="">이동</option>${options}
         </select></li>`;
@@ -1409,7 +1425,7 @@ function hiddenSourcesSection() {
 function releaseMessage(h) {
   return `'${h.title}' 자료를 다시 보이게 할까요?
 
-숨긴 태스크 ${h.tasks}개와 작업 내역 ${h.worklogs}건이 다시 보이고, 이 자료에서 새로 수집한 내용도 다시 반영합니다.`;
+숨긴 태스크 ${h.tasks}개와 작업 내역 ${h.worklogs}건이 다시 보이고, 이 자료에서 새로 수집한 내용도 다시 반영합니다. 이미 제외된 예전 자료는 자동으로 되살아나지 않고, 바뀐 자료부터 다시 판별합니다.`;
 }
 // Sends an undo (release or auto-action undo) and reloads. Errors stay on screen.
 async function sendUndo(body, done) {
@@ -1516,6 +1532,23 @@ function closedSection(list) {
   return '<section class="closed-projects"><h2><button data-action="closed-projects" aria-expanded="' + state.closedOpen +
     '" aria-controls="closed-projects"><span aria-hidden="true">' + (state.closedOpen ? '⌄' : '›') +
     '</span> 종료된 프로젝트 ' + list.length + '</button></h2>' + rows + '</section>';
+}
+// The last group of the list: plans answered 진행 안 함 (or set aside by an admin).
+function waitingSection(list) {
+  if (!list.length) return '';
+  const rows = state.waitingOpen
+    ? '<ul class="closed-projects-list waiting-projects-list" id="waiting-projects">' +
+      list
+        .map((p) => '<li data-project="' + esc(p.id) + '"><div class="closed-project-info"><strong>' + esc(p.name) + '</strong>' +
+          '<span class="closed-period">' + esc(M.waitingReason(p)) + '</span>' +
+          '<p>계획 근거와 결정 이력은 남아 있습니다. 대기로 둔 날 이후 작업 내역이 생기면 다시 진행됩니다.</p>' +
+          '</div>' + projectLifecycleButton(p) + '</li>')
+        .join('') +
+      '</ul>'
+    : '';
+  return '<section class="closed-projects waiting-projects"><h2><button data-action="waiting-projects" aria-expanded="' + state.waitingOpen +
+    '" aria-controls="waiting-projects"><span aria-hidden="true">' + (state.waitingOpen ? '⌄' : '›') +
+    '</span> 대기 ' + list.length + '</button></h2>' + rows + '</section>';
 }
 function newLayout() {
   return state.theme === 'layout-2';
@@ -1684,9 +1717,9 @@ function layoutTodo() {
       .join('') +
     '</tr></thead>';
   return (
-    '<section class="layout-todo"><h2>이번 주·다음 주</h2>' +
+    '<section class="layout-todo"><h2>주간 보고</h2>' +
     layoutPeople() +
-    '<div class="summary-table-scroll" tabindex="0" role="region" aria-label="이번 주·다음 주"><table>' +
+    '<div class="summary-table-scroll" tabindex="0" role="region" aria-label="주간 보고"><table>' +
     headings +
     '<tbody>' +
     groups
@@ -1820,6 +1853,7 @@ const questionLabels = {
   'new-project': '새 프로젝트 확인',
   completion: '완료 확인',
   'close-project': '프로젝트 종료 확인',
+  'plan-check': '계획 확인',
 };
 // A review has a home project when it is about a task or project, or names an existing project.
 function reviewHome(r) {
@@ -1849,13 +1883,18 @@ function openChoicePicker(form, choice, target) {
   form.querySelector('[role="status"]').textContent =
     target === 'project' ? '프로젝트를 선택하세요.' : '연결할 태스크를 선택하세요.';
 }
+// A 본부 프로젝트 plan is set aside (진행 안 함) by an admin only; others see why the button is off.
+const HQ_PLAN_STOP_HINT = '본부 프로젝트를 진행 안 함(대기)으로 바꾸는 것은 관리자만 할 수 있습니다.';
 function choiceQuestion(r, task) {
   const off = viewerConnected ? '' : ' disabled';
+  const locked = (c) => (r.adminOnlyChoices || []).includes(c) && sessionInfo?.role !== 'admin';
+  // A plan check is answered by its three choices only; free text has nothing to link.
+  const choices = r.questionKind === 'plan-check' ? r.choices : [...r.choices, '기타'];
   return `<article class="review-record">${reviewHeading(reviewScope(r), questionLabels[r.questionKind] || reviewLabels[reviewScope(r)], r.projectName, r.title)}${
     editable()
-      ? `<form class="classification-form question-form" data-review="${esc(r.id)}"><div class="review-choices">${[...r.choices, '기타']
-          .map((c) => `<button name="choice" value="${esc(c)}" class="${c === '기타' ? 'review-secondary' : ''}"${off}>${esc(c)}</button>`)
-          .join('')}</div>${viewerConnected ? '' : '<p class="review-hint">업무 계정을 연결하면 답할 수 있습니다.</p>'}
+      ? `<form class="classification-form question-form" data-review="${esc(r.id)}"><div class="review-choices">${choices
+          .map((c) => `<button name="choice" value="${esc(c)}" class="${c === '기타' ? 'review-secondary' : ''}"${locked(c) ? ' disabled title="' + esc(HQ_PLAN_STOP_HINT) + '"' : off}>${esc(c)}</button>`)
+          .join('')}</div>${viewerConnected ? '' : '<p class="review-hint">업무 계정을 연결하면 답할 수 있습니다.</p>'}${choices.some(locked) ? '<p class="review-hint">' + esc(HQ_PLAN_STOP_HINT) + '</p>' : ''}
       <div class="choice-picker" hidden><label class="pick-project">프로젝트 <select name="project_id"><option value="">프로젝트 선택</option>${projects
         .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)
         .join('')}</select></label><label class="pick-task" hidden>태스크 <select name="task_id"><option value="">태스크 선택</option>${reviewTaskOptions()}</select></label><button name="choice-confirm" value="보내기">선택해서 보내기</button></div>
@@ -2309,6 +2348,7 @@ function render(focusKey = '', fallbackFocus = '') {
 function reveal(id, task) {
   state.projectStatus = 'all';
   if (closedProjects.some((p) => p.id === id)) state.closedOpen = true;
+  if (waitingProjects.some((p) => p.id === id)) state.waitingOpen = true;
   state.project = id;
   state.tab = 'topic';
   state.reviews = false;
@@ -2360,9 +2400,20 @@ function action(el) {
     render('[data-action="layout-owner"][data-value="' + state.layoutOwner + '"]');
     return;
   }
+  if (a === 'project-wait') {
+    const p = anyProject().find(project => project.id === id);
+    if (editable() && isAdmin() && !saving && p && !['closed', 'waiting'].includes(p.state) && window.confirm(waitProjectMessage(p)))
+      void sendCorrection('project', 'update', id, { state: 'waiting' });
+    return;
+  }
+  if (a === 'waiting-projects') {
+    state.waitingOpen = !state.waitingOpen;
+    render('[data-action="waiting-projects"]');
+    return;
+  }
   if (a === 'project-lifecycle') {
     const p = anyProject().find(project => project.id === id);
-    if (editable() && isAdmin() && !saving && p && v === (p.state === 'closed' ? 'active' : 'closed') &&
+    if (editable() && isAdmin() && !saving && p && v === (['closed', 'waiting'].includes(p.state) ? 'active' : 'closed') &&
         (v !== 'closed' || window.confirm(closeProjectMessage(p))))
       void sendCorrection('project', 'update', id, { state: v });
     return;
@@ -2608,6 +2659,7 @@ function action(el) {
     } else {
       state.projectStatus = v;
       if (v === 'closed') state.closedOpen = true;
+      if (v === 'waiting') state.waitingOpen = true;
     }
     render('[data-action="' + a + '"][data-value="' + v + '"]');
     return;
@@ -3064,6 +3116,7 @@ async function loadLocal(background = false) {
   const split = M.splitClosed(data.projects);
   projects.splice(0, projects.length, ...split.open);
   closedProjects = split.closed;
+  waitingProjects = split.waiting;
   AX_DATA.reviews = data.reviews;
   AX_DATA.classificationReviews = data.classificationReviews || [];
   AX_DATA.worklogReviewIds = data.worklogReviewIds || {};
@@ -3156,7 +3209,7 @@ async function sendReviewAnswer(body, message) {
       if (res.status === 400 && /프로젝트를 선택/.test(error || '')) return true;
       throw new Error(
         res.status === 403
-          ? '업무 계정을 연결한 팀원만 답할 수 있습니다.'
+          ? /[가-힣]/.test(error || '') ? error : '업무 계정을 연결한 팀원만 답할 수 있습니다.'
           : res.status === 400 && /[가-힣]/.test(error || '')
             ? error
             : '답변을 저장하지 못했습니다.',

@@ -520,7 +520,7 @@ describe('fix 6: an automatic change is applied once and never over a person', (
     expect(twice.autoActions).toHaveLength(1);
   });
 
-  it('skips a move of a task a person placed', async () => {
+  it('asks instead of moving a task a person placed', async () => {
     const data = ledger();
     find(data, 'tasks', 'task_id', 't-a').project_id = 'p2';
     const placed = moveTask(data as unknown as Snapshot, 't-a', 'p1', actor, now) as unknown as Data;
@@ -530,6 +530,9 @@ describe('fix 6: an automatic change is applied once and never over a person', (
     const out = (await consolidate(placed as unknown as Snapshot, ['p1'], later, false)) as unknown as Data;
     expect(find(out, 'tasks', 'task_id', 't-a').project_id).toBe('p1');
     expect(out.autoActions ?? []).toHaveLength(0);
+    const [q] = out.reviews.filter((r) => r.status === 'open');
+    expect(q).toMatchObject({ subject_id: 't-a', proposed_action: { type: 'move_task', into: 'p2' } });
+    expect(classificationReviews(out).find((r) => r.id === q.review_id)?.choices).toEqual(['옮기기', '그대로 두기']);
   });
 });
 

@@ -11,6 +11,9 @@ export const nativeTabs = {
     '지원·결정 필요',
     '프로젝트 폴더',
     '프로젝트 ID',
+    // Added after the first workbooks; the publisher appends these columns to an older tab.
+    '상태',
+    '사유',
   ],
   '주간 보고': ['기간', '프로젝트', '할 일', '담당자', '시작일', '마감일', '업무 상태'],
   태스크: [
@@ -85,6 +88,8 @@ export const legacyTabTitles: Partial<Record<Tab, string[]>> = { '주간 보고'
 export const legacyHeaders: Partial<Record<Tab, Record<string, string[]>>> = {
   태스크: { 설명: ['완료 기준'] },
 };
+/** Columns added to a tab later. An older workbook without them gets them appended. */
+export const addedHeaders: Partial<Record<Tab, string[]>> = { '프로젝트 현황': ['상태', '사유'] };
 type Value = string | number | null;
 export type OutputRow = { key: string; cells: Value[] };
 type Raw = Record<string, unknown>;
@@ -110,6 +115,11 @@ type Project = {
   name: string;
   kind: string;
   owner: string;
+  state?: string;
+  closedAt?: string;
+  outcome?: string;
+  waitingAt?: string;
+  waitingReason?: string;
   tasks: Task[];
   files: {
     id: string;
@@ -147,6 +157,7 @@ const model = require('../../../public/ax-manager/model.js') as {
     projects: Project[],
     range: { start: string; end: string },
   ): { subtask: Log; task: Task }[];
+  waitingReason(project: Project, format?: (day: string) => string): string;
 };
 const { kstMinute } = require('./kstTime.cjs') as { kstMinute(v?: string): string };
 const label = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -162,6 +173,20 @@ const screenStates: Record<string, string> = {
   planned: '예정',
   cancelled: '취소',
 };
+// Project state as the screen names it (판별-규칙 7절).
+const projectStates: Record<string, string> = {
+  active: '진행 중',
+  closing: '종료 검토 중',
+  paused: '보류',
+  closed: '종료',
+  waiting: '대기',
+};
+const projectReason = (p: Project) =>
+  p.state === 'waiting'
+    ? model.waitingReason(p, (d) => d)
+    : p.state === 'closed'
+      ? ['종료' + (model.day(p.closedAt) ? '(' + model.day(p.closedAt) + ')' : ''), p.outcome].filter(Boolean).join(' · ')
+      : '';
 const taskStateLabel = (t: Task, asOf: string) =>
   screenStates[model.taskState(t, asOf)] ?? '진행 중';
 // A stored status in the change history has no date to judge lateness against.
@@ -215,6 +240,9 @@ const historyFields: Record<string, string> = {
   summary: '요약',
   completion_basis: '완료 근거',
   eta: '종료 예정',
+  state: '프로젝트 상태',
+  plan_checked_at: '계획 확인',
+  progress_confirmed_at: '진행 확인',
 };
 export function projectSheet(dataset: object) {
   const raw = dataset as Raw;
@@ -286,12 +314,15 @@ export function projectSheet(dataset: object) {
       p.kind === 'hq' ? '본부 프로젝트' : p.kind === 'ops' ? 'AX운영' : '프로젝트',
       p.owner,
       stages.join(', '),
-      ratio.done + ' / ' + ratio.total,
+      // A waiting project is out of every completion count.
+      p.state === 'waiting' ? '' : ratio.done + ' / ' + ratio.total,
       [...new Set(deltas)].join('\n'),
       [next?.title, next?.weeklySummary].filter(Boolean).join('\n'),
       null,
       null,
       p.id,
+      projectStates[p.state ?? 'active'] ?? '진행 중',
+      projectReason(p),
     );
     for (const t of p.tasks) {
       tasks.set(t.id, { project: p, task: t });
@@ -531,6 +562,8 @@ export function projectSheet(dataset: object) {
       if (value == null) return '';
       if (field === 'status' && kind === 'tasks') return storedState(value);
       if (field === 'status' && kind === 'reviews') return reviewState(value);
+      if (field === 'state' && kind === 'projects') return projectStates[label(value)] ?? label(value);
+      if (field === 'plan_checked_at' || field === 'progress_confirmed_at') return appliedAt(value);
       if (['assignee_id', 'performer_id'].includes(field)) return persons.get(value) || '';
       if (field === 'performer_ids' && Array.isArray(value)) return value.map(id => persons.get(id)).filter(Boolean).join(', ');
       if (field === 'project_id') return projects.get(label(value))?.name || '';

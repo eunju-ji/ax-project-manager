@@ -30,7 +30,7 @@ import {
   type Receipt,
 } from './judgmentOutcome';
 
-import { setProjectState } from './projectOps';
+import { resumeWaiting, setProjectState } from './projectOps';
 import { roleRank } from './workCards';
 
 export { sourceGroup };
@@ -986,6 +986,14 @@ class Merge {
     this.data.history = next.history;
   }
 
+  // A waiting project comes back only with real dated work after it started waiting (projectOps).
+  resumeWaiting(key: string) {
+    const next = resumeWaiting(this.data, key, this.now);
+    if (next === this.data) return;
+    this.data.projects = next.projects;
+    this.data.history = next.history;
+  }
+
   // Follow project merges to the surviving project.
   mergedProject(key: string, explicit = false) {
     const seen = new Set<string>();
@@ -1180,6 +1188,7 @@ class Merge {
     );
     this.link('worklog', key, r, [r.key], 1);
     this.startPlanned(str(task.task_id), [r.key], 1);
+    this.resumeWaiting(str(task.project_id));
   }
 
   creator(r: Item, confidence: number) {
@@ -1805,6 +1814,7 @@ class Merge {
       this.link('worklog', key, r, [r.key], confidence);
       this.startPlanned(taskKey, [r.key], confidence);
     }
+    this.resumeWaiting(projectKey);
     if (!records.some((r) => r.assignees?.length)) this.ownerFromWork(taskKey, basis, confidence);
     return attached;
   }

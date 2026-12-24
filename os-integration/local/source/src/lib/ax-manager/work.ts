@@ -34,7 +34,7 @@ function worklogReviewIds(dataset: object, visible: Set<string>) {
 // The correction engine checks entity versions and appends human before/after history.
 const { makeView } = require('./upstream/server/core/view.cjs') as {
   makeView: (dataset: object) => Record<string, unknown> & {
-    projects: Array<{ id: string; name: string; tasks: Array<{ id: string; title: string; subtasks: {id:string}[] }> }>;
+    projects: Array<{ id: string; name: string; state?: string; tasks: Array<{ id: string; title: string; subtasks: {id:string}[] }> }>;
     correctionData: { persons: Array<{id:string; aliases?:string[]}>; tasks: Array<{ id: string; version: number }> };
   };
 };
@@ -185,7 +185,8 @@ const v6Task = (t: {status?: string; assigned_at?: string; plan_confirmed_at?: s
 export function missingWorkReviews(dataset: object, view = makeView(dataset)) {
   const {tasks} = dataset as {tasks: {task_id:string;status?:string;version?:number;empty_work_ack?:string;assigned_at?:string;plan_confirmed_at?:string}[]};
   const byId = new Map(tasks.map(t => [t.task_id, t]));
-  return view.projects.flatMap(p => p.tasks.flatMap(t => {
+  // A waiting project (진행 안 함) is out of the open list; its plans are not asked for work.
+  return view.projects.filter(p => p.state !== 'waiting').flatMap(p => p.tasks.flatMap(t => {
     const row = byId.get(t.id);
     if (!row || t.subtasks.length || v6Task(row) || (row.empty_work_ack === 'planned' && row.status !== 'completed')) return [];
     return [{id:'missing-work:'+t.id, version:row.version || 1, status:'open' as const,
@@ -287,7 +288,7 @@ export function correctWork(userId: string, workspaceId: string, input: unknown)
     const update =
       releaseHidden(dataset, input, userId, now, role) ??
       undoAutoAction(dataset, input, userId, now) ??
-      resolveClassification(dataset, input, userId, now) ??
+      resolveClassification(dataset, input, userId, now, role) ??
       correct(dataset, input, userId, randomUUID(), now, false, role, isReview);
     const projectStateChange = answer?.entity === 'project' && answer.op === 'update' && answer.fields?.state !== undefined;
     if (!projectStateChange) fillPlansFromWork(update.dataset, now);

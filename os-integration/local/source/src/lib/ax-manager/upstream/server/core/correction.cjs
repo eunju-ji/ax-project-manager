@@ -21,7 +21,7 @@ function correctProject(dataset,input,actor,id,now,role){
  for(const [k,v] of Object.entries(fields)){
   if(typeof v!=='string')fail('invalid_value');
   if(k==='name'&&(!v.trim()||[...v.trim()].length>80)||k==='goal'&&[...v].length>200)fail('length_limit');
-  if(k==='state'&&!['closed','active'].includes(v))fail('invalid_enum');
+  if(k==='state'&&!['closed','active','waiting'].includes(v))fail('invalid_enum');
   if(k==='kind'&&!projectKinds.includes(v))fail('invalid_enum');
  }
  secret(fields);
@@ -55,14 +55,21 @@ function correctProject(dataset,input,actor,id,now,role){
   if('kind'in fields)after.kind=fields.kind;
   if('goal'in fields)after.purpose=fields.goal;
   if('state'in fields){
-   const closing=fields.state==='closed';
-   if(closing===(before.state==='closed'))fail('invalid_transition',409);
-   after.state=fields.state;
-   if(closing)after.closed_at=now;
-   else after.reopened_at=now;
+   // closed: from any open state. waiting (대기): an open project set aside, never a closed one.
+   // active: back from closed (다시 진행) or from waiting.
+   const to=fields.state,from=before.state||'active';
+   const allowed=to==='closed'?from!=='closed':to==='waiting'?!['closed','waiting'].includes(from):['closed','waiting'].includes(from);
+   if(!allowed)fail('invalid_transition',409);
+   after.state=to;
+   if(to==='closed')after.closed_at=now;
+   else if(to==='waiting'){after.waiting_at=now;after.waiting_reason='직접 변경';}
+   else if(from==='closed')after.reopened_at=now;
+   else after.resumed_at=now;
+   // Pending closing and plan questions are answered by this state, so they leave the review box.
+   const answers={closed:{'close-project':'완료','plan-check':'프로젝트 종료'},waiting:{'close-project':'대기로 변경','plan-check':'진행 안 함'},active:{'close-project':'계속 진행'}}[to];
    for(const review of next.reviews||[]){
-    if(review.status!=='open'||review.question_kind!=='close-project'||review.subject_type!=='project'||review.subject_id!==input.id)continue;
-    const old=structuredClone(review),answer=closing?'완료':'계속 진행';
+    if(review.status!=='open'||!answers[review.question_kind]||review.subject_type!=='project'||review.subject_id!==input.id)continue;
+    const old=structuredClone(review),answer=answers[review.question_kind];
     Object.assign(review,{status:'decided',decision:answer,answer,decided_by:actor,decided_at:now,version:(review.version||1)+1});
     log('reviews',review.review_id,old,structuredClone(review),'human project state');
    }
@@ -163,7 +170,7 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member',c
   if(!connectedReview || !['member','admin'].includes(role))fail('connected_member_required',403);
   if(Object.keys(input.fields).length!==1 || !('owner' in input.fields) || 'task_version' in input)fail('invalid_field');
   const view=require('./view.cjs').makeView(dataset);
-  const task=view.projects.filter(project=>project.state!=='closed')
+  const task=view.projects.filter(project=>!['closed','waiting'].includes(project.state))
     .flatMap(project=>project.tasks).find(task=>task.id===input.id);
   if(!task || ['completed','cancelled'].includes(task.status) || task.ownerId || task.assignedPersonIds?.length)
    fail('assignment_review_closed',409);

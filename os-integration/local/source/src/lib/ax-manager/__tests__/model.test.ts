@@ -522,7 +522,7 @@ describe('weekly report on the synthetic ledger', () => {
 });
 
 describe('progress denominator (D11)', () => {
-  it('counts only tasks in the progress and reports cancelled, merged and reference tasks apart', () => {
+  it('counts only tasks in the progress and reports cancelled and reference tasks apart', () => {
     const project = {
       tasks: [
         task({ id: 'a', status: 'completed' }),
@@ -534,7 +534,7 @@ describe('progress denominator (D11)', () => {
       ],
     };
     expect(model.progress(project, asOf).total).toBe(2);
-    expect(model.excludedCounts(project)).toEqual({ cancelled: 2, merged: 1, reference: 1 });
+    expect(model.excludedCounts(project)).toEqual({ cancelled: 2, reference: 1 });
   });
 });
 

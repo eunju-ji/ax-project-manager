@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { canonicalChoice } from './judgmentOutcome';
+import { canonicalChoice, HQ_PLAN_STOP_DENIED, PLAN_STOP } from './judgmentOutcome';
 import { AnswerCtx, answerImpact, applyAnswer, choicesOf, failure, type Ledger } from './reviewAnswer';
 
 type Row = Record<string, unknown>;
@@ -91,12 +91,25 @@ export function classificationReviews(dataset: object) {
         hasProposal: !!r.proposed_action && typeof r.proposed_action === 'object',
         // What each hiding answer would hide, so the card can say so before answering (D04).
         ...(r.question_kind === 'source-owner' ? { impact: answerImpact(data, r) } : {}),
+        // Only an admin may answer 진행 안 함 for a 본부 프로젝트; the card says so beforehand.
+        ...(hqPlanCheck(data, r) ? { adminOnlyChoices: [PLAN_STOP] } : {}),
       };
     });
 }
 
+const hqPlanCheck = (data: Data, r: Row) =>
+  r.question_kind === 'plan-check' &&
+  r.subject_type === 'project' &&
+  data.projects?.find((p) => p.project_id === r.subject_id)?.kind === 'hq';
+
 /** Returns null for legacy tasks/worklogs/completion reviews, which use their own correction engine. */
-export function resolveClassification(dataset: object, input: unknown, actor: string, now: string) {
+export function resolveClassification(
+  dataset: object,
+  input: unknown,
+  actor: string,
+  now: string,
+  role = 'member',
+) {
   const header = z.object({ entity: z.literal('review'), id: z.string() }).safeParse(input);
   if (!header.success) return null;
   const original = (dataset as Data).reviews?.find(
@@ -104,7 +117,7 @@ export function resolveClassification(dataset: object, input: unknown, actor: st
   );
   if (!original) return null;
   if (input && typeof input === 'object' && 'choice' in input)
-    return answer(dataset, original, input, actor, now);
+    return answer(dataset, original, input, actor, now, role);
   const parsed = inputSchema.safeParse(input);
   if (!parsed.success) throw failure('업무 확인 요청의 선택 내용을 확인하세요.');
   checkOpen(original, parsed.data.version);
@@ -179,7 +192,7 @@ function context(dataset: object, original: Row, actor: string, now: string) {
   );
 }
 
-function answer(dataset: object, original: Row, input: object, actor: string, now: string) {
+function answer(dataset: object, original: Row, input: object, actor: string, now: string, role: string) {
   const parsed = answerSchema.safeParse(input);
   if (!parsed.success || typeof original.question_kind !== 'string')
     throw failure('검토 응답을 확인하세요.');
@@ -190,6 +203,8 @@ function answer(dataset: object, original: Row, input: object, actor: string, no
     throw failure(
       '이 질문에서 고를 수 없는 답입니다. 검토함을 다시 불러와 ' + choicesOf(original).join(', ') + ' 중에서 고르세요.',
     );
+  if (choice === PLAN_STOP && hqPlanCheck(dataset as Data, original) && role !== 'admin')
+    throw failure(HQ_PLAN_STOP_DENIED, 403);
   const ctx = context(dataset, original, actor, now);
   const { task_id, project_id } = parsed.data;
   applyAnswer(ctx, original.review_id, choice, { task_id, project_id });

@@ -50,7 +50,12 @@ export const defaultChoices: Record<QuestionKind, string[]> = {
   'new-project': ['기존 프로젝트의 태스크', '새 프로젝트', '무시'],
   completion: ['완료', '진행 중'],
   'close-project': ['종료', '계속 진행', '보류'],
+  'plan-check': ['계속 예정', '진행 중', '진행 안 함'],
 };
+/** 진행 안 함 on a 본부 프로젝트 plan check is an admin's answer (hq projects are an admin's). */
+export const PLAN_STOP = '진행 안 함';
+export const HQ_PLAN_STOP_DENIED =
+  '본부 프로젝트를 진행 안 함(대기)으로 바꾸는 것은 관리자만 할 수 있습니다. 관리자에게 요청하세요.';
 export type ProposalType = 'merge_tasks' | 'move_task' | 'rename_task' | 'merge_projects';
 /** A consolidation proposal is answered by accepting (first) or keeping things as they are. */
 export const proposalChoices: Record<ProposalType, [string, string]> = {

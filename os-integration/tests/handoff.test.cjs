@@ -14,7 +14,7 @@ const {
   planChanges,
   prepare,
   applyPackage,
-  verifyBaseline,
+  adopt,
   safePath,
   sourceEntries,
 } = require("../../scripts/ontology-handoff.cjs");
@@ -129,14 +129,19 @@ test("secret paths, traversal and unrelated OS paths are rejected", (t) => {
     /범위 밖/,
   );
 });
-test("captured local and production variants retain their original bytes", () => {
-  const root = path.resolve(__dirname, "../baselines");
-  assert.ok(verifyBaseline(path.join(root, "local-20261214")) > 100);
-  assert.equal(verifyBaseline(path.join(root, "production-20261214")), 5);
+test("adopting the current Ontology copies lets later source changes through", (t) => {
+  const f = setup(t),
+    ledger = path.join(f.root, "applied.json");
+  fs.writeFileSync(path.join(f.target, relative), "new");
+  const entries = [{ path: relative, sha256: null }];
+  assert.equal(adopt(entries, f.source, f.target, ledger), 1);
+  fs.writeFileSync(path.join(f.source, relative), "newer");
+  assert.equal(planChanges(entries, f.source, f.target, appliedVersions(ledger))[0].action, "copy");
+  assert.equal(planChanges(entries, f.source, f.target, () => new Set())[0].action, "conflict");
 });
-test("both preview variants serve synthetic data and reject writes", async (t) => {
-  for (const variant of ["local", "production"]) {
-    const server = createPreview(variant);
+test("the preview serves synthetic data and rejects writes", async (t) => {
+  {
+    const server = createPreview("local");
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const origin = "http://127.0.0.1:" + server.address().port;

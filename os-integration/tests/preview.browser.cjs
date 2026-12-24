@@ -1,5 +1,5 @@
 "use strict";
-const { chromium } = require("../../app/node_modules/@playwright/test");
+const { chromium } = require("../../scripts/ontology-require.cjs").ontologyRequire("@playwright/test");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createPreview } = require("../../scripts/manager-preview.cjs");
@@ -125,7 +125,8 @@ async function main() {
   const output = path.resolve(__dirname, "../../.cache/manager-preview");
   fs.mkdirSync(output, { recursive: true });
   try {
-    for (const variant of ["local", "production"]) {
+    {
+      const variant = "local";
       const server = createPreview(variant);
       await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
       const page = await browser.newPage({
@@ -134,7 +135,7 @@ async function main() {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       try {
-        if (variant === "local") {
+        {
           await page.route("**/api/ax-manager/work*", async route => {
             const response = await route.fetch();
             if (response.status() === 304) return route.fulfill({ response });
@@ -151,7 +152,7 @@ async function main() {
         await page.goto("http://127.0.0.1:" + server.address().port);
         await page.locator("#main").waitFor({ state: "visible" });
         await page.getByText("프로젝트 관리장", { exact: true }).first().waitFor();
-        if (variant === "local") {
+        {
           await checkOverviewColumns(page);
           check(!(await page.locator(".weekly-report-section, [data-action='layout-stalled']").count()),
             "홈에 별도 주간 보고나 멈춤 버튼이 남았습니다");
@@ -195,11 +196,10 @@ async function main() {
           fullPage: true,
         });
         await page.locator('[data-action="project"][data-id="P-manager"]').first().click();
-        if (variant === "local")
           await page.locator(".gantt-resources").getByText(/AI 대화/).first().waitFor();
         await page.locator('[data-action="task"][data-task="T-mgr-weekly"]').first().click();
         await page.locator(".task-drawer").waitFor({ state: "visible" });
-        if (variant === "local") {
+        {
           const props = await drawerProperties(page);
           const want = {
             "계획 기간": "12/7 ~ 12/16",

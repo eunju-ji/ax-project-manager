@@ -3,8 +3,6 @@
   "private": true,
   "scripts": {
     "preview:local": "node scripts/manager-preview.cjs local",
-    "preview:production": "node scripts/manager-preview.cjs production",
-    "preview:standalone": "npm --prefix app run dev",
     "integration:status": "node scripts/ontology-handoff.cjs status",
     "integration:verify": "node scripts/ontology-handoff.cjs verify",
     "integration:typecheck": "node scripts/manager-typecheck.cjs",

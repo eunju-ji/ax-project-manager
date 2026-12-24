@@ -6,8 +6,6 @@ const crypto = require("node:crypto");
 const project = path.resolve(__dirname, "..");
 const integration = path.join(project, "os-integration");
 const source = path.join(integration, "local/source");
-const baseline = path.join(integration, "baselines/local-20261214");
-const manifest = path.join(baseline, "manifest.json");
 const digest = (bytes) =>
   crypto.createHash("sha256").update(bytes).digest("hex");
 const readJSON = (filename) => JSON.parse(fs.readFileSync(filename, "utf8"));
@@ -152,27 +150,6 @@ function planChanges(entries, sourceRoot, targetRoot, known = knownVersions) {
   });
 }
 
-function verifyBaseline(location) {
-  const captured = readJSON(path.join(location, "manifest.json"));
-  for (const entry of captured.files) {
-    if (
-      hashFile(safePath(path.join(location, "source"), entry.path)) !==
-      entry.sha256
-    ) {
-      throw new Error("보존본 해시 불일치 " + entry.path);
-    }
-  }
-  for (const entry of captured.hostFiles || []) {
-    if (
-      hashFile(safePath(path.join(location, "host-context"), entry.path)) !==
-      entry.sha256
-    ) {
-      throw new Error("OS 공통 빌드 문맥 보존본 해시 불일치 " + entry.path);
-    }
-  }
-  return captured.files.length;
-}
-
 function prepare(entries, sourceRoot, targetRoot, output, known = knownVersions) {
   const changes = planChanges(entries, sourceRoot, targetRoot, known);
   const conflicts = changes.filter((change) => change.action === "conflict");
@@ -211,6 +188,17 @@ function recordApplied(ledger, bundle, changes) {
     next[change.path] = normalizedFile(safePath(path.join(bundle, "source"), change.path));
   fs.mkdirSync(path.dirname(ledger), { recursive: true });
   fs.writeFileSync(ledger, JSON.stringify(next, null, 2) + "\n");
+}
+
+// Records the Ontology copies that already match the source as our handed-off versions,
+// so later source changes to those files can be applied without a captured baseline.
+function adopt(entries, sourceRoot, targetRoot, ledger = ledgerFile) {
+  const same = planChanges(entries, sourceRoot, targetRoot).filter((c) => c.action === "same");
+  const next = { ...readLedger(ledger) };
+  for (const change of same) next[change.path] = normalizedFile(safePath(targetRoot, change.path));
+  fs.mkdirSync(path.dirname(ledger), { recursive: true });
+  fs.writeFileSync(ledger, JSON.stringify(next, null, 2) + "\n");
+  return same.length;
 }
 
 function applyPackage(bundle, targetRoot, ledger = ledgerFile) {
@@ -276,13 +264,8 @@ function main() {
   const target = path.resolve(
     process.env.ONTOLOGY_CHECKOUT || path.join(project, "../Ontology"),
   );
-  const captured = readJSON(manifest);
   if (command === "verify") {
-    console.log("로컬 보존본", verifyBaseline(baseline), "파일 검증");
-    const production = path.join(integration, "baselines/production-20261214");
-    if (fs.existsSync(path.join(production, "manifest.json")))
-      console.log("운영 화면 보존본", verifyBaseline(production), "파일 검증");
-    const entries = sourceEntries(source, captured.files);
+    const entries = sourceEntries(source, []);
     for (const entry of entries)
       if (!hashFile(safePath(source, entry.path)))
         throw new Error("개발 파일 누락 " + entry.path);
@@ -298,7 +281,11 @@ function main() {
     );
     return;
   }
-  const entries = sourceEntries(source, captured.files);
+  const entries = sourceEntries(source, []);
+  if (command === "adopt") {
+    console.log("현재 Ontology와 같은 파일을 반영 기록에 등록", adopt(entries, source, target), "파일");
+    return;
+  }
   const output = path.join(
     project,
     ".cache/ontology-handoff",
@@ -309,7 +296,7 @@ function main() {
       ? prepare(entries, source, target, output)
       : planChanges(entries, source, target);
   if (!["prepare", "status"].includes(command))
-    throw new Error("status | verify | prepare | apply <패키지>");
+    throw new Error("status | verify | prepare | apply <패키지> | adopt");
   console.log(
     JSON.stringify(
       {
@@ -332,7 +319,7 @@ module.exports = {
   planChanges,
   prepare,
   applyPackage,
-  verifyBaseline,
+  adopt,
   safePath,
   sourceEntries,
 };

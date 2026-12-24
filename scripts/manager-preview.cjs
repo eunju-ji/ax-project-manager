@@ -73,17 +73,8 @@ function createPreview(
   if (ledgerPath && connected) {
     ledger.demoNotice ||= "로컬 원장";
   }
-  if (!["local", "production"].includes(variant))
-    throw new Error("local 또는 production을 선택하세요");
-  const root = path.resolve(
-    __dirname,
-    "../os-integration",
-    variant === "local"
-      ? "local/source/public/ax-manager"
-      : "baselines/production-20261214/source/public/ax-manager",
-  );
-  if (!fs.existsSync(path.join(root, "index.html")))
-    throw new Error("선택한 화면 보존본이 없습니다");
+  if (variant !== "local") throw new Error("미리보기는 local 화면만 지원합니다");
+  const root = path.resolve(__dirname, "../os-integration/local/source/public/ax-manager");
   const shell = connected ? loadPreviewShell() : null;
   function json(request, response, data) {
     const body = JSON.stringify(data);
@@ -323,12 +314,12 @@ if (require.main === module) {
   const ledgerPath = at > 0 ? path.resolve(process.argv[at + 1]) : undefined;
   const roleAt = process.argv.indexOf("--role");
   const role = roleAt > 0 ? process.argv[roleAt + 1] : "admin";
-  const port = Number(process.env.PORT || (variant === "local" ? 8771 : 8772));
+  const port = Number(process.env.PORT || 8771);
   const server = createPreview(variant, {
     editable,
     ledgerPath,
     role,
-    connected: variant === "local",
+    connected: true,
     openPlanSources: process.argv.includes("--open-plan-sources"),
   });
   server.on("error", (error) => {

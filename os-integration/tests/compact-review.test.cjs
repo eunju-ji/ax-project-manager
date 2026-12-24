@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { chromium } = require("../../app/node_modules/@playwright/test");
+const { chromium } = require("../../scripts/ontology-require.cjs").ontologyRequire("@playwright/test");
 const { createPreview, sampleView } = require("../../scripts/manager-preview.cjs");
 
 test("검토함은 각 유형의 결정을 노출하고 설명과 근거를 접는다", async () => {

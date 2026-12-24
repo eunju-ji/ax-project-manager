@@ -11,7 +11,7 @@ const ontology = path.resolve(process.env.ONTOLOGY_CHECKOUT || path.join(project
 const node = process.execPath;
 
 const steps = [
-  { name: "보존본·원본 확인", cwd: project, cmd: node, args: ["scripts/ontology-handoff.cjs", "verify"] },
+  { name: "원본 범위 확인", cwd: project, cmd: node, args: ["scripts/ontology-handoff.cjs", "verify"] },
   { name: "통합 테스트", cwd: project, cmd: node, args: ["--test", ...testFiles()] },
   { name: "타입 검사", cwd: project, cmd: node, args: ["scripts/manager-typecheck.cjs"] },
   { name: "문구 검사", cwd: project, cmd: node, args: ["scripts/ux-lint.cjs"] },

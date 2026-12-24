@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require('../../app/node_modules/@playwright/test');
+const { chromium } = require("../../scripts/ontology-require.cjs").ontologyRequire("@playwright/test");
 const { createPreview } = require('../../scripts/manager-preview.cjs');
 
 test('project title, pin and completion are separate controls on desktop and mobile', async () => {

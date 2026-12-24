@@ -3,7 +3,7 @@
 // Each screen produces a PNG and the visible text (shell and embedded manager) as .txt.
 const fs = require("node:fs");
 const path = require("node:path");
-const { chromium } = require("../app/node_modules/@playwright/test");
+const { chromium } = require("./ontology-require.cjs").ontologyRequire("@playwright/test");
 const { createPreview } = require("./manager-preview.cjs");
 
 const screens = [

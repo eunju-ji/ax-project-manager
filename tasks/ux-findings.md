@@ -24,7 +24,7 @@
 | A12 | 완료 여부 질문 버튼·결과 문구를 검토함과 상세에서 통일 | `public/ax-manager/manager.js:1866`, `:2016` | 완료(2026-12-25) |
 | A13 | 업무 계정 미연결 시 비활성 답변 버튼 옆에 '업무 계정 연결하기' 버튼 | `public/ax-manager/manager.js:1828-1853` | 완료(2026-12-25) |
 | A14 | 연결 실패 화면의 gws-work·OAuth·GitHub App·AX_TF 노출, '설정을 확인하세요'를 주체 있는 문구로 | `src/lib/ax-manager/accounts.ts:115-142`, `src/app/api/ax-manager/**/callback`, `teamDrive.ts` | 완료(2026-12-25) |
-| A15 | OAuth 복귀 후 '연결 완료' 안내 1회, `account` 쿼리 제거 | `src/apps/ax-project-manager/index.tsx:55`, `ChatSpacePicker.tsx:40-51` | 대기 |
+| A15 | OAuth 복귀 후 '연결 완료' 안내 1회, `account` 쿼리 제거 | `src/apps/ax-project-manager/index.tsx:55`, `ChatSpacePicker.tsx:40-51` | 완료(2026-12-25) |
 | A16 | 관리장 시트: 탭 0개일 때 끝나지 않는 로딩, 401/403에 '잠시 후' 안내 → 상태 구분 | `src/apps/ax-project-manager/SheetReader.tsx:102-147` | 대기 |
 | A17 | 용어집 적용: 프로젝트 종료/태스크 완료, 작업 내역, 마감/예상 종료, 빈 값 표기, '미상' 통일 | 문구 검사 규칙 `term-*` | 대기 |
 | A18 | 날짜 표기 통일(짧은·긴 표기, 기간 구분자, 해 넘김 연도) | `public/ax-manager/manager.js`, `model.js:173-227` | 대기 |

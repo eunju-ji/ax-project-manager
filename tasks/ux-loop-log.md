@@ -4,6 +4,26 @@
 
 절차는 [UX 루프 운영 절차](../docs/runbooks/ux-loop.md)를 따른다. 새 기록은 이 줄 아래 맨 위에 추가한다.
 
+## 2026-12-25 18:00 KST · 9회차(정기 실행)
+
+- 처리: A15 Google 업무 계정 연결(OAuth) 복귀 후 '<이메일> Google 업무 계정을 연결했습니다.'를 한 번 보이고 주소의 `account`·`connected` 쿼리를 지움. 복귀 주소에 `connected=google`을 붙여 시트 반영 계정 화면의 '업무 계정으로 돌아가기'(`account`만 붙음)와 구분. Chat 수집 공간 선택은 주소 대신 `openOnMount`로 펼침
+- 고른 이유: 맨 위 `대기` 자동 항목
+- 바뀐 파일: `src/lib/ax-manager/accounts.ts`(`returnToManager`), `src/apps/ax-project-manager/Accounts.tsx`, `ChatSpacePicker.tsx`, `index.tsx`(메뉴 이동 때 `connected`도 지움), 테스트 `Accounts.firstJoin.test.tsx`(OAuth 복귀/돌아가기 링크 2개 추가), `ChatSpacePicker.test.tsx`(주소 대신 prop), `accounts.test.ts`(복귀 주소 기대값)
+- 동작 변화: 시트 반영 계정 화면에서 돌아오면 Chat 수집 공간 선택이 더는 자동으로 펼쳐지지 않음(연결 복귀 때만). 저장 데이터·상태 코드·쿠키 그대로
+- 검증:
+  - 시작 `loop-verify` 6단계 통과, 수정 후 6단계 통과, 검토 반영 후 6단계 통과
+  - 독립 검토(dev-kit:code-reviewer, 같은 턴): 차단 결함 없음. 권고 반영: `showPanel`에서 `connected`도 지움(복귀 직후 메뉴 이동 뒤 뒤로 가기로 안내가 다시 뜨는 경우), 쿼리 읽기·정리를 `/ax-manager` 경로에서만. 기록만: 다른 계정을 골랐다가 복귀 계정으로 돌아오면 공간 목록이 다시 펼쳐짐(이전과 같은 동작), 목록에 없는 계정 id로 복귀한 경우 테스트 없음
+  - `loop-verify --ontology` 1차에 7단계 모두 통과
+  - OS 관리장 테스트: 파일 45 통과·2 건너뜀, 테스트 486 통과·13 건너뜀(`Accounts.firstJoin.test.tsx` 12개, `ChatSpacePicker.test.tsx` 2개, `accounts.test.ts` 15개)
+  - 문구 검사: 22건(기준 22건, 변화 없음)
+- Ontology 반영: 패키지 `.cache/ontology-handoff/2026-12-25T09-08-44-030Z`(7개 파일). copy 목록과 바꾼 파일 일치, 충돌 0
+- 캡처: `.cache/ux-captures/2026-12-25T09-12-13-691Z`(14장). 미리보기에 계정 연결 상태가 없어(A28) 계정 화면 안내는 캡처에 없음. 테스트로만 확인
+- 실계정 미확인: 실제 Google OAuth 복귀 화면은 확인하지 않음(코드와 테스트로만 확인)
+- 순서 변경: 새 테스트가 OS에서만 돌아가서 Ontology 반영과 OS 테스트를 커밋보다 먼저 했다
+- 새 검토(8번): 하루 첫 실행이 아니고 자동 항목이 남아 있어 하지 않음
+- 새 결정 대기: 없음(D16, D17 그대로)
+- 커밋: `c8094a9`(A15), 기록 커밋은 이어서
+
 ## 2026-12-25 16:00 KST · 8회차(정기 실행)
 
 - 처리: A14 업무 계정 연결 실패 화면·연결 API 오류 문구에서 'Google OAuth 설정', 'GitHub App 설정', 'AX_TF', 주체 없는 '설정을 확인하세요'를 빼고 '…연결이 아직 준비되지 않았습니다. 관리장 운영자에게 문의하세요'로. 실패 페이지 제목 '업무 계정 연결을 확인하세요' → '업무 계정을 연결하지 못했습니다'. 공유 드라이브 편집 멤버 확인 실패, 팀 참여 실패('팀 관리자', 'Ontology 로그인 이메일') 문구를 용어집에 맞춤

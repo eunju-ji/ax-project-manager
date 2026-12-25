@@ -555,14 +555,8 @@ function summaryLabel(range) {
       : weekLabel(range);
 }
 // Everything a person still has to confirm on one task. The same list drives the tags on the
-// page and the 확인 필요 section of the task drawer.
-const reviewCheckLabels = {
-  attribution: '프로젝트 확인',
-  'new-project': '프로젝트 확인',
-  'source-owner': '담당 확인',
-  completion: '완료 확인',
-  progress: '진행 확인',
-};
+// page and the 확인 필요 section of the task drawer. A question tag uses the same name as its
+// card in the 검토함 (questionLabels).
 function taskChecks(t) {
   if (!t) return [];
   const checks = [],
@@ -574,7 +568,7 @@ function taskChecks(t) {
   for (const r of (AX_DATA.classificationReviews || []).filter(
     (r) => r.subjectType === 'task' && r.subjectId === t.id,
   ))
-    add('review', r.missingWork ? '작업 내역 확인' : reviewCheckLabels[r.questionKind] || '분류 확인');
+    add('review', r.missingWork ? '작업 내역 확인' : reviewCardName(r));
   // Schedule (plan, expected end, progress) is not a review item; dates are edited in the drawer.
   if (needsTaskAssignee(t)) add('owner', '담당자');
   const noDate = t.subtasks.filter((s) => s.performedAtPrecision === 'unknown' || !s.performedAt).length,
@@ -1809,7 +1803,7 @@ function classificationForm(r) {
     <button value="작업 기록">작업 기록 저장</button>${r.canConfirmPlan ? '<button class="review-secondary" value="예정 확인">예정된 업무로 확인</button>' : ''}
     <span role="status"></span></form>` : ''}${reviewDetails({ ...r, proposal: r.proposal || (r.canConfirmPlan ? '연결된 작업 내역이 없습니다. 실제로 진행한 일이 있나요?' : '완료로 표시된 태스크에 작업 내역이 없습니다. 어떤 작업을 마쳤나요?') }, reviewTaskContext(task))}</article>`;
   if (r.questionKind && r.choices?.length) return choiceQuestion(r, task);
-  return `<article class="review-record">${reviewHeading(reviewScope(r), '업무 연결 확인', r.projectName, r.title)}${
+  return `<article class="review-record">${reviewHeading(reviewScope(r), reviewCardName(r), r.projectName, r.title)}${
     editable()
       ? `<form class="classification-form" data-review="${esc(r.id)}">${freeTextFields(r)}<span role="status"></span></form>`
       : ''
@@ -1855,6 +1849,11 @@ const questionLabels = {
   'close-project': '프로젝트 종료 확인',
   'plan-check': '계획 확인',
 };
+// The name a question card shows in the 검토함; the task tag uses the same name (A11).
+function reviewCardName(r) {
+  if (!(r.questionKind && r.choices?.length)) return '업무 연결 확인';
+  return questionLabels[r.questionKind] || reviewLabels[reviewScope(r)];
+}
 // A review has a home project when it is about a task or project, or names an existing project.
 function reviewHome(r) {
   return (
@@ -1885,15 +1884,18 @@ function openChoicePicker(form, choice, target) {
 }
 // A 본부 프로젝트 plan is set aside (진행 안 함) by an admin only; others see why the button is off.
 const HQ_PLAN_STOP_HINT = '본부 프로젝트를 진행 안 함(대기)으로 바꾸는 것은 관리자만 할 수 있습니다.';
+// The extra button that opens the free-text path (link to a task, register one, or exclude).
+const OTHER_ANSWER = '다른 태스크에 연결…';
 function choiceQuestion(r, task) {
   const off = viewerConnected ? '' : ' disabled';
   const locked = (c) => (r.adminOnlyChoices || []).includes(c) && sessionInfo?.role !== 'admin';
-  // A plan check is answered by its three choices only; free text has nothing to link.
-  const choices = r.questionKind === 'plan-check' ? r.choices : [...r.choices, '기타'];
-  return `<article class="review-record">${reviewHeading(reviewScope(r), questionLabels[r.questionKind] || reviewLabels[reviewScope(r)], r.projectName, r.title)}${
+  // A plan check and a project close are answered by their own choices only; the free-text path
+  // links a source to a task, which neither question is about.
+  const choices = ['plan-check', 'close-project'].includes(r.questionKind) ? r.choices : [...r.choices, OTHER_ANSWER];
+  return `<article class="review-record">${reviewHeading(reviewScope(r), reviewCardName(r), r.projectName, r.title)}${
     editable()
       ? `<form class="classification-form question-form" data-review="${esc(r.id)}"><div class="review-choices">${choices
-          .map((c) => `<button name="choice" value="${esc(c)}" class="${c === '기타' ? 'review-secondary' : ''}"${locked(c) ? ' disabled title="' + esc(HQ_PLAN_STOP_HINT) + '"' : off}>${esc(c)}</button>`)
+          .map((c) => `<button name="choice" value="${esc(c)}" class="${c === OTHER_ANSWER ? 'review-secondary' : ''}"${locked(c) ? ' disabled title="' + esc(HQ_PLAN_STOP_HINT) + '"' : off}>${esc(c)}</button>`)
           .join('')}</div>${viewerConnected ? '' : '<p class="review-hint">업무 계정을 연결하면 답할 수 있습니다.</p>'}${choices.some(locked) ? '<p class="review-hint">' + esc(HQ_PLAN_STOP_HINT) + '</p>' : ''}
       <div class="choice-picker" hidden><label class="pick-project">프로젝트 <select name="project_id"><option value="">프로젝트 선택</option>${projects
         .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)
@@ -1949,7 +1951,7 @@ function reviewDrawer() {
           completionReviews()
             .map(
               (r) =>
-                `<article class="review-record">${reviewHeading('task', '완료 여부 확인', projects.find(p => p.id === r.project)?.name, r.title)}${state.reviewed.has(r.id) ? tag('처리됨') + editButton('다시 판단', 'review', 'reopen', r.id) : ''}<div>${editable() && !state.reviewed.has(r.id) ? `<button data-action="review-answer" data-id="${esc(r.id)}" data-value="완료">완료</button><button data-action="review-answer" data-id="${esc(r.id)}" data-value="진행 중">진행 중</button>` : ''}<button data-action="review-task" data-id="${esc(r.id)}">태스크 보기 ${icon('arrow', 13)}</button></div>${reviewDetails({ proposal: r.desc }, reviewTaskContext(projects.find(p => p.id === r.project)?.tasks.find(t => t.id === r.taskId)) + (r.source ? '<small>판단 근거 · ' + esc(r.source) + '</small>' : ''))}</article>`,
+                `<article class="review-record">${reviewHeading('task', questionLabels.completion, projects.find(p => p.id === r.project)?.name, r.title)}${state.reviewed.has(r.id) ? tag('처리됨') + editButton('다시 답하기', 'review', 'reopen', r.id) : ''}<div>${editable() && !state.reviewed.has(r.id) ? `<button data-action="review-answer" data-id="${esc(r.id)}" data-value="완료">완료</button><button data-action="review-answer" data-id="${esc(r.id)}" data-value="진행 중">진행 중</button>` : ''}<button data-action="review-task" data-id="${esc(r.id)}">태스크 보기 ${icon('arrow', 13)}</button></div>${reviewDetails({ proposal: r.desc }, reviewTaskContext(projects.find(p => p.id === r.project)?.tasks.find(t => t.id === r.taskId)) + (r.source ? '<small>판단 근거 · ' + esc(r.source) + '</small>' : ''))}</article>`,
             )
             .join('') || empty('모두 확인했습니다.', '현재 남아 있는 확인 요청이 없습니다.')
       }${autoActionsSection()}</div><footer><span class="review-save" role="status">${esc(saveStatus)}</span><button data-action="reset-reviews">목록 새로 불러오기</button></footer></aside>`
@@ -2096,10 +2098,10 @@ function taskReviewForm(t, p) {
   const related = (AX_DATA.classificationReviews || []).filter(r => r.subjectType === 'task' && r.subjectId === t.id);
   const reviews = completionReviews().filter((r) => r.taskId === t.id);
   return related.map(classificationForm).join('') + (reviews.length
-    ? `<section class="task-review-form" aria-label="태스크 완료 여부 확인">${reviews
+    ? `<section class="task-review-form" aria-label="태스크 완료 확인">${reviews
         .map((r) => {
           const answer = state.reviewAnswers.get(r.id);
-          return `<div class="review-record" data-review-id="${esc(r.id)}">${reviewHeading('task', '완료 여부 확인', p.name, r.title)}<div class="review-answer-buttons"><button data-action="review-answer" data-id="${esc(r.id)}" data-value="완료" aria-pressed="${answer === '완료'}">맞아요 · 완료</button><button data-action="review-answer" data-id="${esc(r.id)}" data-value="진행 중" aria-pressed="${answer === '진행 중'}">아니요 · 진행 중</button></div>${answer ? `<p class="review-result" role="status">${answer === '완료' ? '완료한 작업으로 표시했습니다.' : '아직 진행 중인 작업으로 표시했습니다.'} 판단을 바꾸려면 다시 선택하세요.</p>` : ''}${reviewDetails({ proposal: r.desc }, r.source ? '<small>판단 근거 · ' + esc(r.source) + '</small>' : '')}</div>`;
+          return `<div class="review-record" data-review-id="${esc(r.id)}">${reviewHeading('task', questionLabels.completion, p.name, r.title)}<div class="review-answer-buttons"><button data-action="review-answer" data-id="${esc(r.id)}" data-value="완료" aria-pressed="${answer === '완료'}">완료</button><button data-action="review-answer" data-id="${esc(r.id)}" data-value="진행 중" aria-pressed="${answer === '진행 중'}">진행 중</button></div>${answer ? `<p class="review-result" role="status">${answer === '완료' ? '완료한 태스크로 표시했습니다.' : '진행 중인 태스크로 표시했습니다.'} 답변을 바꾸려면 다시 선택하세요.</p>` : ''}${reviewDetails({ proposal: r.desc }, r.source ? '<small>판단 근거 · ' + esc(r.source) + '</small>' : '')}</div>`;
         })
         .join('')}</section>`
     : '');
@@ -3150,7 +3152,7 @@ async function loadLocal(background = false) {
   }
   return true;
 }
-// A choice button sends at once unless it needs a destination; '기타' opens the free-text path.
+// A choice button sends at once unless it needs a destination; OTHER_ANSWER opens the free-text path.
 async function answerChoice(form, review, button) {
   const message = form.querySelector('[role="status"]'),
     picker = form.querySelector('.choice-picker'),
@@ -3159,7 +3161,7 @@ async function answerChoice(form, review, button) {
   if (button.name === 'choice') {
     form.dataset.pending = '';
     form.dataset.forceTarget = '';
-    if (choice === '기타') {
+    if (choice === OTHER_ANSWER) {
       picker.hidden = true;
       other.hidden = false;
       message.textContent = '';

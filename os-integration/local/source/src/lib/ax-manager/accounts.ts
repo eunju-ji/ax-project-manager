@@ -121,7 +121,7 @@ export function managerConsentFailure(
   const res = new NextResponse(
     `<!doctype html><html lang="ko"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1"><title>업무 계정 연결</title></head>
-    <body><main><h1>업무 계정 연결을 확인하세요</h1><p>${safe}</p>
+    <body><main><h1>업무 계정을 연결하지 못했습니다</h1><p>${safe}</p>
     <a href="/ax-manager?view=accounts">업무 계정 연결로 돌아가기</a></main></body></html>`,
     {
       status,
@@ -136,6 +136,8 @@ export function managerConsentFailure(
   return res;
 }
 
+export const googleNotReady =
+  'Google 업무 계정 연결이 아직 준비되지 않았습니다. 관리장 운영자에게 문의하세요.';
 export const noSession = () => Response.json({ error: 'OS 로그인이 필요합니다.' }, { status: 401 });
 export const notConfigured = () =>
-  Response.json({ error: 'Google OAuth 설정이 필요합니다.', ...configuration() }, { status: 503 });
+  Response.json({ error: googleNotReady, ...configuration() }, { status: 503 });

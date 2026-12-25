@@ -171,7 +171,11 @@ describe('AX Manager business accounts', () => {
   it('blocks new consent for an incomplete dedicated client', async () => {
     env();
     vi.stubEnv('AX_MANAGER_GOOGLE_CLIENT_ID', 'manager-id');
-    expect((await connect(request('/api/ax-manager/accounts/connect'))).status).toBe(503);
+    const res = await connect(request('/api/ax-manager/accounts/connect'));
+    expect(res.status).toBe(503);
+    const { error } = await res.json();
+    expect(error).toContain('관리장 운영자에게 문의하세요');
+    expect(error).not.toMatch(/OAuth|gws-work/);
   });
   it('enrolls only an explicit team connection with every required Google scope', async () => {
     env();
@@ -282,7 +286,10 @@ describe('AX Manager business accounts', () => {
         );
       } else {
         expect(res.status).toBe(403);
-        expect(await res.text()).toContain('AX_TF');
+        const page = await res.text();
+        expect(page).toContain('업무 계정을 연결하지 못했습니다');
+        expect(page).toContain('AX팀 공유 드라이브의 편집 멤버');
+        expect(page).not.toMatch(/AX_TF|OAuth|gws-work/);
         expect(stubs.link).not.toHaveBeenCalled();
       }
     },

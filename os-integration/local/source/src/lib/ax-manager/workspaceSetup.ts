@@ -30,7 +30,7 @@ export async function joinSharedManager(tx: UserScopedTx) {
   );
   if (!result.joined)
     throw new TeamJoinError(
-      '자동 참여할 팀 관리장이 지정되지 않았습니다. 관리자에게 AX팀 워크스페이스 설정을 확인해 주세요.',
+      '자동 참여할 AX팀 관리장이 아직 지정되지 않았습니다. 관리장 운영자에게 문의하세요.',
     );
 }
 

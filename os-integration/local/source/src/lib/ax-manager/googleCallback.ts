@@ -8,6 +8,7 @@ import {
   redirectUri,
   returnToManager,
   managerConsentFailure,
+  googleNotReady,
   sheetsScope,
   validConsent,
   verifierCookie,
@@ -28,7 +29,7 @@ export async function completeManagerConsent(req: NextRequest) {
 
   const user = await browserUser(req);
   if (!user) return finish('OS 로그인 세션이 만료되었습니다. 관리장에서 다시 연결하세요.', 401);
-  if (!configuration().configured) return finish('Google OAuth 설정을 확인하세요.', 503);
+  if (!configuration().configured) return finish(googleNotReady, 503);
   const params = req.nextUrl.searchParams;
   const verifier = req.cookies.get(verifierCookie)?.value ?? '';
   const rawState = params.get('state') ?? '';

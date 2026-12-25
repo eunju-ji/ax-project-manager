@@ -13,6 +13,7 @@ import {
   githubCookie,
   GithubFailure,
   githubIdentity,
+  githubNotReady,
   githubRedirect,
 } from '@/lib/ax-manager/githubApi';
 import { saveGithubAccount } from '@/lib/ax-manager/githubRepo';
@@ -26,7 +27,7 @@ function finish(message: string, status: number) {
 export async function GET(req: NextRequest) {
   const user = await browserUser(req);
   if (!user) return finish('OS 로그인이 필요합니다.', 401);
-  if (!githubConfigured()) return finish('GitHub App 설정을 확인하세요.', 503);
+  if (!githubConfigured()) return finish(githubNotReady, 503);
   const verifier = req.cookies.get(githubCookie)?.value ?? '';
   const state = req.nextUrl.searchParams.get('state') ?? '';
   const team = state.startsWith('team.');

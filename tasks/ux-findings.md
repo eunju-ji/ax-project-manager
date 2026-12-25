@@ -18,10 +18,10 @@
 | A06 | 계정 관리의 '공유 시트 편집 권한 설정'과 'Google 연결 해제'가 붙어 보임. 줄 분리, 설명 추가, 이름을 '시트 반영 계정으로 지정 (관리자)'로 | `src/apps/ax-project-manager/Accounts.tsx:137-146`, `src/app/ax-manager/sheet-access/route.ts` | 완료(2026-12-24) |
 | A07 | Google·GitHub 연결 해제 확인 단계, GitHub 해제 중복 클릭 방지, 404는 이미 해제로 처리 | `Accounts.tsx:60-82`, `GitHubAccounts.tsx:64-73` | 완료(2026-12-25) |
 | A08 | 질문 답변 전송 중 버튼 잠금·'보내는 중', 성공 시 결과 안내 | `public/ax-manager/manager.js:3075-3107`, `:3185-3212` | 완료(2026-12-25) |
-| A09 | '기타' 버튼 이름을 실제 동작('다른 태스크에 연결…')에 맞추고 종료 질문에서는 숨김 | `public/ax-manager/manager.js:1831`, `freeTextFields` | 대기 |
+| A09 | '기타' 버튼 이름을 실제 동작('다른 태스크에 연결…')에 맞추고 종료 질문에서는 숨김 | `public/ax-manager/manager.js:1831`, `freeTextFields` | 완료(2026-12-25) |
 | A10 | 409 충돌 처리 통일(분류 폼 경로도 자동 다시 불러오기, 같은 문구) | `public/ax-manager/manager.js:3083-3087`, `:3201` | 완료(2026-12-25) |
-| A11 | 질문 종류 이름 통일(태그와 카드: 담당 확인/작성자 확인 등) | `public/ax-manager/manager.js:555-561`, `:1791-1798` | 대기 |
-| A12 | 완료 여부 질문 버튼·결과 문구를 검토함과 상세에서 통일 | `public/ax-manager/manager.js:1866`, `:2016` | 대기 |
+| A11 | 질문 종류 이름 통일(태그와 카드: 담당 확인/작성자 확인 등) | `public/ax-manager/manager.js:555-561`, `:1791-1798` | 완료(2026-12-25) |
+| A12 | 완료 여부 질문 버튼·결과 문구를 검토함과 상세에서 통일 | `public/ax-manager/manager.js:1866`, `:2016` | 완료(2026-12-25) |
 | A13 | 업무 계정 미연결 시 비활성 답변 버튼 옆에 '업무 계정 연결하기' 버튼 | `public/ax-manager/manager.js:1828-1853` | 대기 |
 | A14 | 연결 실패 화면의 gws-work·OAuth·GitHub App·AX_TF 노출, '설정을 확인하세요'를 주체 있는 문구로 | `src/lib/ax-manager/accounts.ts:115-142`, `src/app/api/ax-manager/**/callback`, `teamDrive.ts` | 대기 |
 | A15 | OAuth 복귀 후 '연결 완료' 안내 1회, `account` 쿼리 제거 | `src/apps/ax-project-manager/index.tsx:55`, `ChatSpacePicker.tsx:40-51` | 대기 |
@@ -42,6 +42,7 @@
 | A30 | 계정 화면 'Google 연결 설정 필요'에 주체가 없음 → 팀원이 할 일이 없다는 안내('관리장 운영자가 Google 연결을 설정하면 연결할 수 있습니다' 등). GitHub의 '현재 GitHub 연결을 사용할 수 없습니다'와 맞춤 | `src/apps/ax-project-manager/Accounts.tsx:157`, `GitHubAccounts.tsx` | 대기 |
 | A31 | 업무 현황 요약 카드의 '태스크 상세' 버튼과 바로 아래 접힌 '태스크 상세' 패널 제목이 같은 이름으로 두 번 보임 → 하나로 합치거나 버튼 이름을 '태스크 상세 펼치기'처럼 구분 | `public/ax-manager/manager.js`(주간 요약 카드), 캡처 `member-desktop-work.png` | 대기 |
 | A32 | 검토함 답변 뒤 스크린리더 안내와 포커스: render가 innerHTML을 통째로 바꿔 `role="status"`에 미리 든 문구가 읽히지 않을 수 있고(헤더 상태와 중복), 답한 폼이 사라지면 포커스가 대화상자 밖(body)으로 나감 → 상태 문구를 렌더 뒤에 채우고 포커스를 다음 항목이나 검토함 제목으로. '답변을 저장했습니다.'가 다음 저장 전까지 남는 것도 함께 정리 | `public/ax-manager/manager.js`(`reviewDrawer`, `reloadWith`, render) | 대기 |
+| A33 | 검토함 자유 입력 폼이 태스크를 '업무'로 부름('기존 업무', '업무에 연결') → '기존 태스크', '태스크에 연결'. 같은 화면의 '판단 근거'('근거'로), 보기 전용 담당자 빈칸의 '작성자 확인 필요'(담당자를 가리키므로 '담당자 확인 필요')도 함께 | `public/ax-manager/manager.js`(`freeTextFields`, 완료 질문 카드, `ownerText`) | 대기 |
 
 ## 결정 (사용자 결정 전에는 구현하지 않음)
 
@@ -63,3 +64,4 @@
 | D14 | 높은 신뢰도 자동 합치기·이동의 사유 기록과 '자동 처리됨' 표시 | `consolidate.ts:198-205` | 완료(2026-12-24) |
 | D15 | 시트 '이번 주·다음 주' 탭 이름과 '멈춤', '완료 기준' 열 | `autoSheetProjection.ts:15-305` | 완료(2026-12-24) |
 | D16 | 수집 결과 보고의 '열린 확인 요청' 항목 이름을 '검토 필요'로 바꿀지(시트·보고 구조에 닿는 이름이라 A29에서 뺌) | `src/lib/ax-manager/collectionReport.ts:242` | 결정 대기 |
+| D17 | 시트 '확인·정정' 행의 완료 질문 기본 문구 '완료 여부 확인'을 화면과 같은 '완료 확인'으로 바꿀지(A12에서 화면만 바꿈, 시트 게시 값이 바뀜) | `src/lib/ax-manager/autoSheetProjection.ts:507` | 결정 대기 |

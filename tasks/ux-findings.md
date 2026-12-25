@@ -23,7 +23,7 @@
 | A11 | 질문 종류 이름 통일(태그와 카드: 담당 확인/작성자 확인 등) | `public/ax-manager/manager.js:555-561`, `:1791-1798` | 완료(2026-12-25) |
 | A12 | 완료 여부 질문 버튼·결과 문구를 검토함과 상세에서 통일 | `public/ax-manager/manager.js:1866`, `:2016` | 완료(2026-12-25) |
 | A13 | 업무 계정 미연결 시 비활성 답변 버튼 옆에 '업무 계정 연결하기' 버튼 | `public/ax-manager/manager.js:1828-1853` | 완료(2026-12-25) |
-| A14 | 연결 실패 화면의 gws-work·OAuth·GitHub App·AX_TF 노출, '설정을 확인하세요'를 주체 있는 문구로 | `src/lib/ax-manager/accounts.ts:115-142`, `src/app/api/ax-manager/**/callback`, `teamDrive.ts` | 대기 |
+| A14 | 연결 실패 화면의 gws-work·OAuth·GitHub App·AX_TF 노출, '설정을 확인하세요'를 주체 있는 문구로 | `src/lib/ax-manager/accounts.ts:115-142`, `src/app/api/ax-manager/**/callback`, `teamDrive.ts` | 완료(2026-12-25) |
 | A15 | OAuth 복귀 후 '연결 완료' 안내 1회, `account` 쿼리 제거 | `src/apps/ax-project-manager/index.tsx:55`, `ChatSpacePicker.tsx:40-51` | 대기 |
 | A16 | 관리장 시트: 탭 0개일 때 끝나지 않는 로딩, 401/403에 '잠시 후' 안내 → 상태 구분 | `src/apps/ax-project-manager/SheetReader.tsx:102-147` | 대기 |
 | A17 | 용어집 적용: 프로젝트 종료/태스크 완료, 작업 내역, 마감/예상 종료, 빈 값 표기, '미상' 통일 | 문구 검사 규칙 `term-*` | 대기 |
@@ -33,7 +33,7 @@
 | A21 | '모두 확인했습니다' 빈 상태 아이콘, '저장됨' 표시 자동 사라짐 | `public/ax-manager/manager.js:424`, `:543` | 완료(2026-12-25) |
 | A22 | 관리자 화면 제목·뒤로 가기 버튼 모두 '프로젝트 이동' → 구분 | `public/ax-manager/manager.js:1363`, `:1403` | 완료(2026-12-25) |
 | A23 | 팀 계정 없는 사용자의 첫 화면(프로젝트 현황)에 업무 계정 연결 안내 배너 | `src/apps/ax-project-manager/index.tsx:261`, `StatusOverview.tsx` | 대기 |
-| A24 | 워크스페이스 만들기 확인 단계, 403 문구를 실제 사유로, 다시 시도 버튼, INSUFFICIENT_SCOPE 노출 제거 | `WorkspaceSetup.tsx:18-76` | 대기 |
+| A24 | 워크스페이스 만들기 확인 단계, 403 문구를 실제 사유로, 다시 시도 버튼, INSUFFICIENT_SCOPE 노출 제거. 같은 흐름의 '팀 관리자에게'(`WorkspaceSetup.tsx:20`)를 '관리장 운영자에게'로, 서버의 'OS 워크스페이스 설정을 확인하세요'(`workspaceSetup.ts:66`)도 주체 있는 문구로(8회차 검토 지적) | `WorkspaceSetup.tsx:18-76`, `src/lib/ax-manager/workspaceSetup.ts:66` | 대기 |
 | A25 | Chat 스페이스 선택: 저장 안 한 변경 표시, 새로고침 전 확인 | `ChatSpacePicker.tsx:25-141` | 대기 |
 | A26 | 수집 경고의 `${task.kind}` 노출을 사람 이름으로 | `src/lib/ax-manager/autoSources.ts:1562` | 완료(2026-12-24) |
 | A27 | 15초 자동 갱신 중 권한 오류 시 안내 없이 새로고침 → 배너 | `public/ax-manager/manager.js:2967-2969`, `:3117-3126` | 대기 |
@@ -44,6 +44,7 @@
 | A32 | 검토함 답변 뒤 스크린리더 안내와 포커스: render가 innerHTML을 통째로 바꿔 `role="status"`에 미리 든 문구가 읽히지 않을 수 있고(헤더 상태와 중복), 답한 폼이 사라지면 포커스가 대화상자 밖(body)으로 나감 → 상태 문구를 렌더 뒤에 채우고 포커스를 다음 항목이나 검토함 제목으로. '답변을 저장했습니다.'가 다음 저장 전까지 남는 것도 함께 정리 | `public/ax-manager/manager.js`(`reviewDrawer`, `reloadWith`, render) | 대기 |
 | A33 | 검토함 자유 입력 폼이 태스크를 '업무'로 부름('기존 업무', '업무에 연결') → '기존 태스크', '태스크에 연결'. 같은 화면의 '판단 근거'('근거'로), 보기 전용 담당자 빈칸의 '작성자 확인 필요'(담당자를 가리키므로 '담당자 확인 필요')도 함께 | `public/ax-manager/manager.js`(`freeTextFields`, 완료 질문 카드, `ownerText`) | 대기 |
 | A34 | 셸 밖에서 연 관리장(`/ax-manager/index.html` 직접 열기)에서는 '업무 계정 연결하기'와 계정 설정 버튼이 부모 창이 없어 아무 일도 하지 않음(검토함만 닫힘) → 셸 밖이면 `/ax-manager` 계정 화면 링크로. 검토함을 닫을 때 포커스가 '검토 필요' 버튼으로 돌아가는지도 jsdom 테스트에서 확인되지 않음(7회차, 3회 시도 후 검사 뺌) → 브라우저 회귀로 확인 | `public/ax-manager/manager.js`(`connect-account`, `settings`, `close`) | 대기 |
+| A35 | GitHub 토큰 교환 실패를 한 문구('GitHub 계정 연결을 마치지 못했습니다. 관리장에서 다시 연결하세요')로 보여 줌. 받은 토큰이 읽기 전용 앱 토큰이 아닌 경우는 팀원이 다시 연결해도 안 되는 운영자 설정 문제 → 이 경우만 '관리장 운영자에게 문의하세요'로 나눔(8회차 검토 지적) | `src/lib/ax-manager/githubApi.ts`(`exchangeGithub`) | 대기 |
 
 ## 결정 (사용자 결정 전에는 구현하지 않음)
 

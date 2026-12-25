@@ -4,6 +4,26 @@
 
 절차는 [UX 루프 운영 절차](../docs/runbooks/ux-loop.md)를 따른다. 새 기록은 이 줄 아래 맨 위에 추가한다.
 
+## 2026-12-25 16:00 KST · 8회차(정기 실행)
+
+- 처리: A14 업무 계정 연결 실패 화면·연결 API 오류 문구에서 'Google OAuth 설정', 'GitHub App 설정', 'AX_TF', 주체 없는 '설정을 확인하세요'를 빼고 '…연결이 아직 준비되지 않았습니다. 관리장 운영자에게 문의하세요'로. 실패 페이지 제목 '업무 계정 연결을 확인하세요' → '업무 계정을 연결하지 못했습니다'. 공유 드라이브 편집 멤버 확인 실패, 팀 참여 실패('팀 관리자', 'Ontology 로그인 이메일') 문구를 용어집에 맞춤
+- 고른 이유: 맨 위 `대기` 자동 항목. 같은 연결 흐름 파일이라 한 항목으로 처리
+- 바뀐 파일: `src/lib/ax-manager/accounts.ts`, `googleCallback.ts`, `githubApi.ts`, `teamDrive.ts`, `workspaceSetup.ts`, `autoConsent.ts`, `src/app/api/ax-manager/github/callback/route.ts`, `github/connect/route.ts`, 테스트 `accounts.test.ts`(기대 문구 'AX_TF' → 새 문구, 미설정 503 문구 검사 추가), `github.test.ts`(GitHub 미설정 문구 테스트 1개 추가), `os-integration/ux-lint-baseline.json`
+- 동작: 상태 코드·쿠키·리다이렉트·저장 데이터 그대로(문구만 공용 상수로)
+- 검증:
+  - 시작 `loop-verify` 6단계 통과, 수정 후 6단계 통과
+  - 독립 검토(dev-kit:code-reviewer, 같은 턴): 차단 결함 없음. 권고 반영: 드라이브 권한 조회 403/404에도 쓰는 문구를 '편집 멤버인지 확인하지 못했습니다'로(이메일을 못 찾았다고 단정하지 않게), `autoConsent.ts`의 '팀 관리자'·'Ontology 로그인 이메일'. 기록만: GitHub 토큰 종류가 틀린 경우의 운영자 문의 분리(A35), `WorkspaceSetup.tsx:20`·`workspaceSetup.ts:66` 문구(A24에 추가)
+  - 권고 반영 후 `loop-verify` 6단계 통과, `loop-verify --ontology` 1차에 7단계 모두 통과
+  - OS 관리장 테스트: 파일 45 통과·2 건너뜀, 테스트 484 통과·13 건너뜀(`accounts.test.ts` 15개, `github.test.ts` 9개)
+  - 문구 검사: 22건(기준 32건 → 22건, `internal-oauth`·`internal-github-app`·`internal-drive-name`·`vague-check-settings` 10건 감소, `--update`로 기준 낮춤)
+- Ontology 반영: 패키지 `.cache/ontology-handoff/2026-12-25T07-08-20-106Z`(10개 파일). copy 목록과 바꾼 파일 일치, 충돌 0
+- 캡처: `.cache/ux-captures/2026-12-25T07-11-57-240Z`(14장). 연결 실패 페이지는 OAuth 복귀 화면이라 캡처에 없음. 테스트로만 확인
+- 실계정 미확인: 실제 Google·GitHub 연결 실패 화면은 확인하지 않음(코드와 테스트로만 확인)
+- 순서 변경: 새 테스트가 OS에서만 돌아가서 Ontology 반영과 OS 테스트를 커밋보다 먼저 했다
+- 새 검토(8번): 하루 첫 실행이 아니고 자동 항목이 남아 있어 하지 않음. 검토 지적으로 A35 추가, A24 보강
+- 새 결정 대기: 없음(D16·D17은 그대로 결정 대기)
+- 커밋: `bd2c720`(A14), 기록 커밋은 이어서
+
 ## 2026-12-25 14:00 KST · 7회차(정기 실행)
 
 - 처리: A13 업무 계정 미연결 시 선택지 질문·담당자 확인·작업자 확인 카드에 '업무 계정 연결하기' 버튼(셸에 계정 화면 이동을 알리고 검토함을 닫음). A21 빈 검토함 아이콘 검색 → 체크, 수정 저장 뒤 '저장됨'을 4초 뒤 지움(상태 문구만 비우고 전체 다시 그리기 없음). A22 관리자 프로젝트 상세의 뒤로 가기 '프로젝트 이동' → '프로젝트 목록으로'

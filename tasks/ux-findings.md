@@ -26,7 +26,7 @@
 | A14 | 연결 실패 화면의 gws-work·OAuth·GitHub App·AX_TF 노출, '설정을 확인하세요'를 주체 있는 문구로 | `src/lib/ax-manager/accounts.ts:115-142`, `src/app/api/ax-manager/**/callback`, `teamDrive.ts` | 완료(2026-12-25) |
 | A15 | OAuth 복귀 후 '연결 완료' 안내 1회, `account` 쿼리 제거 | `src/apps/ax-project-manager/index.tsx:55`, `ChatSpacePicker.tsx:40-51` | 완료(2026-12-25) |
 | A16 | 관리장 시트: 탭 0개일 때 끝나지 않는 로딩, 401/403에 '잠시 후' 안내 → 상태 구분 | `src/apps/ax-project-manager/SheetReader.tsx:102-147` | 완료(2026-12-25) |
-| A17 | 용어집 적용: 프로젝트 종료/태스크 완료, 작업 내역, 마감/예상 종료, 빈 값 표기, '미상' 통일 | 문구 검사 규칙 `term-*` | 대기 |
+| A17 | 용어집 적용: 프로젝트 종료/태스크 완료, 작업 내역, 마감/예상 종료, 빈 값 표기, '미상' 통일 | 문구 검사 규칙 `term-*` | 진행(11회차 manager.js 작업 내역 시각·날짜 없음, 주간 보고 표 '마감'·빈 칸 '–' 완료. 남은 것: '작업자 미상'(용어집에 표기 없음, `model.js:85` 비교 값과 얽힘), `term-hide`(용어집에 숨김 표기 없음), 정의 목록의 '—'·'미정'(`manager.js:1664`, `:1681`, `:1383`), `StatusOverview.tsx:53` '미정', `model.js` '일정 미정'·'배정~미정'(A18과 함께)) |
 | A18 | 날짜 표기 통일(짧은·긴 표기, 기간 구분자, 해 넘김 연도) | `public/ax-manager/manager.js`, `model.js:173-227` | 대기 |
 | A19 | 긴 이름 말줄임표와 title(text-overflow: clip 17곳) | `public/ax-manager/styles.css` | 대기 |
 | A20 | 색으로만 구분하는 상태(단계 칩, 마감 임박)에 글자·aria 추가, 히트맵 범례 숫자 | `styles.css:7897`, `manager.js:785-811`, `:1576` | 대기 |

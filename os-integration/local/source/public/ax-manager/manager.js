@@ -1952,7 +1952,7 @@ function reviewDrawer() {
                 `<article class="review-record">${reviewHeading('task', '완료 여부 확인', projects.find(p => p.id === r.project)?.name, r.title)}${state.reviewed.has(r.id) ? tag('처리됨') + editButton('다시 판단', 'review', 'reopen', r.id) : ''}<div>${editable() && !state.reviewed.has(r.id) ? `<button data-action="review-answer" data-id="${esc(r.id)}" data-value="완료">완료</button><button data-action="review-answer" data-id="${esc(r.id)}" data-value="진행 중">진행 중</button>` : ''}<button data-action="review-task" data-id="${esc(r.id)}">태스크 보기 ${icon('arrow', 13)}</button></div>${reviewDetails({ proposal: r.desc }, reviewTaskContext(projects.find(p => p.id === r.project)?.tasks.find(t => t.id === r.taskId)) + (r.source ? '<small>판단 근거 · ' + esc(r.source) + '</small>' : ''))}</article>`,
             )
             .join('') || empty('모두 확인했습니다.', '현재 남아 있는 확인 요청이 없습니다.')
-      }${autoActionsSection()}</div><footer><button data-action="reset-reviews">목록 새로 불러오기</button></footer></aside>`
+      }${autoActionsSection()}</div><footer><span class="review-save" role="status">${esc(saveStatus)}</span><button data-action="reset-reviews">목록 새로 불러오기</button></footer></aside>`
     : '';
 }
 function folderBrowser(f) {
@@ -2747,6 +2747,8 @@ function action(el) {
     return;
   }
   if (a === 'reset-reviews') {
+    // Re-rendering mid-send would detach the form that shows the answer's result.
+    if (saving) return;
     void loadLocal()
       .then(() => {
         saveStatus = '최신 검토 목록을 불러왔습니다';
@@ -3185,13 +3187,46 @@ async function answerChoice(form, review, button) {
     }
     body[name] = value;
   }
-  const missing = await sendReviewAnswer(body, message);
+  const missing = await sendReviewAnswer(body, message, form);
   // The server still needs a destination project: ask for it instead of leaving the user stuck.
   if (missing && !body.project_id && !review.hasProposal) openChoicePicker(form, choice, 'project');
 }
+const ANSWER_SAVED = '답변을 저장했습니다.';
+const ANSWER_CONFLICT = '다른 팀원이 먼저 답했습니다. 최신 내용으로 다시 불러왔습니다.';
+const RELOAD_AGAIN = ' 목록을 다시 불러오지 못했습니다. 목록 새로 불러오기를 누르세요.';
+// The answer is already decided on the server; a failed reload must not read as a failed answer.
+async function reloadWith(done, conflict) {
+  try {
+    await loadLocal();
+    saveStatus = done;
+  } catch {
+    saveStatus = (conflict ? '다른 팀원이 먼저 답했습니다.' : '답변을 저장했습니다.') + RELOAD_AGAIN;
+  }
+  render();
+}
+// While an answer is on its way, its buttons stay locked so a second click cannot send it twice (A08).
+function lockAnswerForm(form, message, locked) {
+  form.setAttribute('aria-busy', String(locked));
+  for (const button of form.querySelectorAll('button')) {
+    if (locked) {
+      button.dataset.wasDisabled = button.disabled ? '1' : '';
+      button.disabled = true;
+    } else if ('wasDisabled' in button.dataset) {
+      button.disabled = button.dataset.wasDisabled === '1';
+      delete button.dataset.wasDisabled;
+    }
+  }
+  if (locked) {
+    message.textContent = '보내는 중';
+    saveStatus = '';
+  }
+}
+// A conflict reloads the latest view with one message on every answer path (A10).
+const reloadAfterConflict = () => reloadWith(ANSWER_CONFLICT, true);
 // Returns true when the server asked for a destination project (400).
-async function sendReviewAnswer(body, message) {
+async function sendReviewAnswer(body, message, form) {
   saving = true;
+  lockAnswerForm(form, message, true);
   try {
     const res = await fetch(workUrl, {
       method: 'POST',
@@ -3199,14 +3234,16 @@ async function sendReviewAnswer(body, message) {
       body: JSON.stringify(body),
     });
     if (res.status === 409) {
-      await loadLocal();
-      saveStatus = '다른 팀원이 먼저 답했습니다. 최신 내용으로 다시 불러왔습니다.';
-      render();
+      await reloadAfterConflict();
       return;
     }
     if (!res.ok) {
       const error = (await res.json().catch(() => ({}))).error;
-      if (res.status === 400 && /프로젝트를 선택/.test(error || '')) return true;
+      if (res.status === 400 && /프로젝트를 선택/.test(error || '')) {
+        lockAnswerForm(form, message, false);
+        message.textContent = '';
+        return true;
+      }
       throw new Error(
         res.status === 403
           ? /[가-힣]/.test(error || '') ? error : '업무 계정을 연결한 팀원만 답할 수 있습니다.'
@@ -3215,10 +3252,9 @@ async function sendReviewAnswer(body, message) {
             : '답변을 저장하지 못했습니다.',
       );
     }
-    saveStatus = '';
-    await loadLocal();
-    render();
+    await reloadWith(ANSWER_SAVED, false);
   } catch (error) {
+    lockAnswerForm(form, message, false);
     message.textContent = error.message;
   } finally {
     saving = false;
@@ -3301,6 +3337,7 @@ document.addEventListener('submit', async (event) => {
       if (!fields.title) { message.textContent='실제로 한 일을 입력하세요.'; return; }
     } else if (fields.decision !== '제외' && !(review.missingWork && fields.decision==='예정 확인')) return;
     saving = true;
+    lockAnswerForm(form, message, true);
     try {
       const res = await fetch(workUrl, {
         method: 'POST',
@@ -3313,17 +3350,19 @@ document.addEventListener('submit', async (event) => {
           fields,
         }),
       });
+      if (res.status === 409) {
+        await reloadAfterConflict();
+        return;
+      }
       if (!res.ok)
         throw new Error(
-          res.status === 409
-            ? '다른 팀원이 먼저 수정했습니다. 새로고침해 주세요.'
-            : res.status === 403
-              ? '업무 계정을 연결한 팀원만 답할 수 있습니다.'
-              : '판단을 저장하지 못했습니다.',
+          res.status === 403
+            ? '업무 계정을 연결한 팀원만 답할 수 있습니다.'
+            : '답변을 저장하지 못했습니다.',
         );
-      await loadLocal();
-      render();
+      await reloadWith(ANSWER_SAVED, false);
     } catch (error) {
+      lockAnswerForm(form, message, false);
       message.textContent = error.message;
     } finally {
       saving = false;

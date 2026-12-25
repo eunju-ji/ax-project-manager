@@ -89,7 +89,9 @@ const view = (extra: Record<string, unknown> = {}) => ({
 let dom: JSDOM | undefined;
 afterEach(() => dom?.window.close());
 
-async function open(responses: Array<(init?: RequestInit) => Response>, first = view()) {
+type Reply = (init?: RequestInit) => Response | Promise<Response>;
+
+async function open(responses: Reply[], first = view()) {
   dom = new JSDOM(readFileSync('public/ax-manager/index.html', 'utf8'), {
     url: 'http://localhost/ax-manager/index.html?workspaceId=test',
     runScripts: 'outside-only',
@@ -155,7 +157,7 @@ it('renders the progress bar, period and the closed project section without a re
   expect(scope('closed').textContent).toContain('종료 1');
 });
 
-async function openReview(responses: Array<(init?: RequestInit) => Response> = [], first = view()) {
+async function openReview(responses: Reply[] = [], first = view()) {
   const ctx = await open(responses, first);
   ctx.doc.querySelector<HTMLButtonElement>('[data-action="reviews"]')!.click();
   const form = ctx.doc.querySelector<HTMLFormElement>('.classification-form[data-review="rv-1"]')!;
@@ -244,9 +246,71 @@ it('reloads on a stale version and shows a short message', async () => {
     expect(doc.querySelector('.demo-mark[role="status"]')?.textContent).toContain('다른 팀원이 먼저 답했습니다'),
   );
   expect(fetch.mock.calls.filter(([, init]) => init?.method !== 'POST').length).toBe(gets + 1);
+  expect(doc.querySelector('.review-drawer .review-save')?.textContent).toBe(
+    '다른 팀원이 먼저 답했습니다. 최신 내용으로 다시 불러왔습니다.',
+  );
 });
 
-it('surfaces 403 as a message', async () => {
+it('locks the answer buttons while sending and says the answer was saved (A08)', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const { form, choice, doc } = await openReview([
+    async () => {
+      await gate;
+      return Response.json({ ok: true });
+    },
+  ]);
+  choice('별도 업무').click();
+  await vi.waitFor(() => expect(form.querySelector('[role="status"]')?.textContent).toBe('보내는 중'));
+  expect([...form.querySelectorAll<HTMLButtonElement>('button')].every((b) => b.disabled)).toBe(true);
+  expect(form.getAttribute('aria-busy')).toBe('true');
+  release();
+  await vi.waitFor(() =>
+    expect(doc.querySelector('.review-drawer .review-save')?.textContent).toBe('답변을 저장했습니다.'),
+  );
+});
+
+it('reloads a free-text answer on a conflict with the same message as the choices (A10)', async () => {
+  const work = { ...review, questionKind: undefined, choices: undefined, missingWork: true, canConfirmPlan: true };
+  const { doc, fetch, posts } = await openReview(
+    [() => Response.json({ error: 'stale' }, { status: 409 })],
+    view({ classificationReviews: [work] }),
+  );
+  const gets = fetch.mock.calls.filter(([, init]) => init?.method !== 'POST').length;
+  doc.querySelector<HTMLButtonElement>('.classification-form[data-review="rv-1"] button[value="예정 확인"]')!.click();
+  await vi.waitFor(() =>
+    expect(doc.querySelector('.review-drawer .review-save')?.textContent).toBe(
+      '다른 팀원이 먼저 답했습니다. 최신 내용으로 다시 불러왔습니다.',
+    ),
+  );
+  expect(posts).toHaveLength(1);
+  expect(fetch.mock.calls.filter(([, init]) => init?.method !== 'POST').length).toBe(gets + 1);
+});
+
+it('sends a free-text answer unchanged and says it was saved (A08)', async () => {
+  const work = { ...review, questionKind: undefined, choices: undefined, missingWork: true, canConfirmPlan: true };
+  const { doc, posts } = await openReview([], view({ classificationReviews: [work] }));
+  doc.querySelector<HTMLButtonElement>('.classification-form[data-review="rv-1"] button[value="예정 확인"]')!.click();
+  await vi.waitFor(() =>
+    expect(doc.querySelector('.review-drawer .review-save')?.textContent).toBe('답변을 저장했습니다.'),
+  );
+  expect(posts).toEqual([{ entity: 'review', op: 'decide', id: 'rv-1', version: 3, fields: { decision: '예정 확인' } }]);
+});
+
+it('does not report a saved answer as failed when the reload fails (A08)', async () => {
+  const { choice, doc, fetch } = await openReview();
+  fetch.mockImplementation(async (_url: string, init?: RequestInit) =>
+    init?.method === 'POST' ? Response.json({ ok: true }) : new Response('', { status: 500 }),
+  );
+  choice('별도 업무').click();
+  await vi.waitFor(() =>
+    expect(doc.querySelector('.review-drawer .review-save')?.textContent).toBe(
+      '답변을 저장했습니다. 목록을 다시 불러오지 못했습니다. 목록 새로 불러오기를 누르세요.',
+    ),
+  );
+});
+
+it('surfaces 403 as a message and unlocks the choices', async () => {
   const { choice, form } = await openReview([
     () => Response.json({ error: '업무 계정을 연결한 팀원만 검토에 답할 수 있습니다.' }, { status: 403 }),
   ]);
@@ -254,6 +318,8 @@ it('surfaces 403 as a message', async () => {
   await vi.waitFor(() =>
     expect(form.querySelector('[role="status"]')?.textContent).toContain('업무 계정을 연결한 팀원만'),
   );
+  expect(choice('별도 업무').disabled).toBe(false);
+  expect(form.getAttribute('aria-busy')).toBe('false');
 });
 
 it('disables the choices when the viewer has not connected a work account', async () => {

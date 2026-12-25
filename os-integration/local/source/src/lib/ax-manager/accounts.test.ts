@@ -341,7 +341,7 @@ describe('AX Manager business accounts', () => {
     );
     expect(response.status).toBe(303);
     expect(response.headers.get('location')).toBe(
-      'http://127.0.0.1:3000/ax-manager?view=accounts&account=linked-account',
+      'http://127.0.0.1:3000/ax-manager?view=accounts&account=linked-account&connected=google',
     );
     expect(stubs.workspaces).not.toHaveBeenCalled();
     expect(stubs.link).toHaveBeenCalledWith(

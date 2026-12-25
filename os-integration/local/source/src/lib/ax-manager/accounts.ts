@@ -102,7 +102,11 @@ export function returnToManager(
   githubAccount?: string,
 ) {
   const url = new URL(redirectUri('/ax-manager?view=accounts'));
-  if (googleAccount) url.searchParams.set('account', googleAccount);
+  if (googleAccount) {
+    url.searchParams.set('account', googleAccount);
+    // Marks an OAuth return, so the accounts screen says "connected" once (other links reuse `account`).
+    url.searchParams.set('connected', 'google');
+  }
   if (githubAccount) url.searchParams.set('githubAccount', githubAccount);
   const res = NextResponse.redirect(url, 303);
   res.headers.set('Cache-Control', 'no-store');

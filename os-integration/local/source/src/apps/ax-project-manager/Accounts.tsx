@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   accountsEndpoint as endpoint,
   type AccountStatus,
@@ -34,6 +34,25 @@ export default function Accounts({
 }: Selection) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
+  // Google sign-in returns with ?account=<id>&connected=google; say so once, then drop the query.
+  const [returnedAccount] = useState(() => {
+    if (typeof window === 'undefined' || window.location.pathname !== '/ax-manager') return '';
+    const params = new URLSearchParams(window.location.search);
+    return params.get('connected') === 'google' ? params.get('account') || '' : '';
+  });
+  const returnHandled = useRef(false);
+  useEffect(() => {
+    if (!status || returnHandled.current) return;
+    returnHandled.current = true;
+    if (returnedAccount && account?.id === returnedAccount)
+      setMessage(account.email + ' Google 업무 계정을 연결했습니다.');
+    if (window.location.pathname !== '/ax-manager') return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('account') && !url.searchParams.has('connected')) return;
+    url.searchParams.delete('account');
+    url.searchParams.delete('connected');
+    window.history.replaceState(window.history.state, '', url);
+  }, [status, account, returnedAccount]);
   async function connectGoogle(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await startGoogle(new FormData(event.currentTarget).get('reuse') === '1');
@@ -194,7 +213,11 @@ export default function Accounts({
             />
           )}
           {teamSpace && account.collection && (
-            <ChatSpacePicker key={account.id} accountId={account.id} />
+            <ChatSpacePicker
+              key={account.id}
+              accountId={account.id}
+              openOnMount={account.id === returnedAccount}
+            />
           )}
           <details className={styles.accountOptions}>
             <summary>계정 관리</summary>

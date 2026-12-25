@@ -141,6 +141,48 @@ it.each([false, true])('shows sheet settings only for a permitted account (%s) a
   expect(screen.queryByRole('button', { name: /Chat.*공간 선택/ })).toBeNull();
 });
 
+it.each([true, false])(
+  'says the Google account is connected once after sign-in (%s) and drops the account query',
+  async (oauthReturn) => {
+    window.history.replaceState(
+      null,
+      '',
+      '/ax-manager?view=accounts&account=new' + (oauthReturn ? '&connected=google' : ''),
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/ax-manager/work')
+          return Response.json({
+            workspaces: [
+              { id: 'team', name: 'AX팀', role: 'member', isExample: false, hasTeamAccount: true },
+            ],
+          });
+        if (url === '/api/ax-manager/accounts')
+          return Response.json({
+            configured: true,
+            osEmail: 'os@example.test',
+            accounts: [
+              { id: 'old', email: 'private@example.test', provider: 'google', collection: null },
+              { id: 'new', email: 'work@example.test', provider: 'google', collection: '첫 수집 대기' },
+            ],
+          });
+        if (url === '/api/ax-manager/github') return Response.json({ configured: true, accounts: [] });
+        if (url.endsWith('/chat-spaces'))
+          return Response.json({ spaces: [], selected: [], revision: 'r' });
+        throw new Error('Unexpected URL ' + url);
+      }),
+    );
+    render(<AxProjectManagerApp />);
+    const chat = await screen.findByRole('button', { name: 'Chat 수집 공간 선택' });
+    expect(screen.getByRole('combobox', { name: /연결 계정/ })).toHaveValue('new');
+    expect(window.location.search).toBe('?view=accounts');
+    const notice = 'work@example.test Google 업무 계정을 연결했습니다.';
+    expect(Boolean(screen.queryByText(notice))).toBe(oauthReturn);
+    expect(chat).toHaveAttribute('aria-expanded', String(oauthReturn));
+  },
+);
+
 it.each([false, true])(
   'opens the right default panel for an invited member with GitHub enrollment %s',
   async (enrolled) => {

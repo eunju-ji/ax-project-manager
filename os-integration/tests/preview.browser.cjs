@@ -315,6 +315,8 @@ async function connectedBoard(browser) {
     await page.waitForURL("**/ax-manager?view=admin&project=P-manager");
     const back = frame.locator('[data-action="admin-board"]');
     await back.waitFor();
+    // The back button must not repeat the board title it returns to (A22).
+    check((await back.innerText()).trim() === "프로젝트 목록으로", "상세의 뒤로 가기 버튼 이름이 목록 제목과 같습니다");
     await frame.locator(".admin-detail-intro dl div").filter({ has: frame.getByText("상태", { exact: true }) })
       .getByText("진행 중", { exact: true }).waitFor();
     await frame.getByText("주간 보고 자료를 원장에서 만든다", { exact: true }).first().waitFor();
@@ -397,6 +399,8 @@ async function editInPlace(browser, output) {
     const props = Object.keys(await drawerProperties(page));
     check(["계획 기간", "실제 기간", "종료 예정"].every((k) => props.includes(k)), "상세 일정 항목이 빠졌습니다: " + props);
     check(!(await drawer.getByText("일정 미정").count()), "상세에 일정 미정이 남아 있습니다");
+    check(!(await drawer.getByText(/(시각|날짜) 미상/).count()), "상세 작업 내역에 '미상' 표기가 남아 있습니다");
+    check((await drawer.getByText(/^(시각|날짜) 없음$/).count()) > 0, "날짜 없는 작업 내역에 '날짜 없음'·'시각 없음' 표기가 없습니다");
     const picks = await drawer.locator(".task-properties .date-pick").evaluateAll((i) => i.map((x) => x.dataset.inline));
     check(JSON.stringify(picks) === JSON.stringify(["start_date", "due_date", "eta"]), "상세 날짜 입력이 다릅니다: " + picks);
     check(

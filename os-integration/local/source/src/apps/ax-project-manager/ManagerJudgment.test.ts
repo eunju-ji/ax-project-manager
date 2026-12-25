@@ -191,7 +191,7 @@ it('shows choices as buttons with evidence links and sends a choice', async () =
     '기존 업무에 연결',
     '다른 프로젝트',
     '별도 업무',
-    '기타',
+    '다른 태스크에 연결…',
   ]);
   const evidence = form.closest('.review-record')!.querySelector('.review-evidence')!;
   expect(evidence.querySelector('a')?.getAttribute('href')).toBe('https://docs.google.com/document/d/m');
@@ -225,15 +225,62 @@ it('asks for a project before sending "다른 프로젝트", excluding closed pr
   });
 });
 
-it('opens the free-text answer for 기타 without sending', async () => {
+it('opens the free-text answer from "다른 태스크에 연결…" without sending (A09)', async () => {
   const { form, choice, posts } = await openReview();
   const other = form.querySelector<HTMLElement>('.other-answer')!;
   expect(other.hidden).toBe(true);
-  choice('기타').click();
+  choice('다른 태스크에 연결…').click();
   await new Promise((r) => setTimeout(r, 0));
   expect(other.hidden).toBe(false);
   expect(other.querySelector('select[name="task"]')).not.toBeNull();
   expect(posts).toHaveLength(0);
+});
+
+it('does not offer the free-text path on a project close question (A09)', async () => {
+  const close = {
+    ...review,
+    subjectType: 'project',
+    subjectId: 'p-open',
+    questionKind: 'close-project',
+    choices: ['종료', '계속 진행'],
+  };
+  const { form } = await openReview([], view({ classificationReviews: [close] }));
+  expect([...form.querySelectorAll<HTMLButtonElement>('button[name="choice"]')].map((b) => b.value)).toEqual([
+    '종료',
+    '계속 진행',
+  ]);
+  expect(form.closest('.review-record')!.querySelector('.review-scope')?.textContent).toBe('프로젝트 종료 확인');
+});
+
+it('names a question the same on the task tag and the review card (A11)', async () => {
+  const owner = { ...review, questionKind: 'source-owner', choices: ['작성자의 실제 수행', '이 팀 업무 아님'] };
+  const { doc, form } = await openReview([], view({ classificationReviews: [owner] }));
+  expect(form.closest('.review-record')!.querySelector('.review-scope')?.textContent).toBe('작성자 확인');
+  doc.querySelector<HTMLElement>('.wbs-title-toggle[data-id="p-open"]')!.click();
+  await vi.waitFor(() => expect(doc.querySelector('[data-gantt-task="t2"]')).not.toBeNull());
+  const tags = [...doc.querySelectorAll('[data-gantt-task="t2"] .check-tag')].map((t) => t.textContent);
+  expect(tags).toContain('작성자 확인');
+  expect(tags).not.toContain('담당 확인');
+});
+
+it('labels a completion question and its answers the same in the review box and the task (A12)', async () => {
+  const completion = { id: 'cr-1', kind: 'completion', project: 'p-open', taskId: 't2', title: '하는 일을 마쳤나요?', desc: '결과 보고가 올라왔습니다.' };
+  const { doc } = await open([], view({ classificationReviews: [], reviews: [completion] }));
+  doc.querySelector<HTMLButtonElement>('[data-action="reviews"]')!.click();
+  const card = [...doc.querySelectorAll('.review-drawer .review-record')].find((r) =>
+    r.querySelector('[data-action="review-answer"]'),
+  )!;
+  const labels = (root: Element) => ({
+    heading: root.querySelector('.review-scope')?.textContent,
+    answers: [...root.querySelectorAll('[data-action="review-answer"]')].map((b) => b.textContent),
+  });
+  const inBox = labels(card);
+  expect(inBox).toEqual({ heading: '완료 확인', answers: ['완료', '진행 중'] });
+  // jsdom has no scrollIntoView; opening the task scrolls to it.
+  dom!.window.HTMLElement.prototype.scrollIntoView = () => {};
+  card.querySelector<HTMLButtonElement>('[data-action="review-task"]')!.click();
+  const inTask = doc.querySelector('[data-review-id="cr-1"]')!;
+  expect(labels(inTask)).toEqual(inBox);
 });
 
 it('reloads on a stale version and shows a short message', async () => {
@@ -328,6 +375,51 @@ it('disables the choices when the viewer has not connected a work account', asyn
   expect(buttons.every((b) => b.disabled)).toBe(true);
   expect(form.textContent).toContain('업무 계정을 연결하면 답할 수 있습니다');
 });
+
+// Assignee and worker questions appear only for tasks and logs in the correction ledger.
+const ledger = { persons: [{ id: 'person-os-me', name: '나' }], tasks: [{ id: 't2' }], worklogs: [{ id: 'w-2026-12-06' }], reviews: [] };
+
+it('offers a way to connect the work account next to the disabled answers (A13)', async () => {
+  const { form, doc, posts } = await openReview([], view({ viewerConnected: false, correctionData: ledger }));
+  expect(doc.querySelector('[data-worker-review] [data-action="connect-account"]')).not.toBeNull();
+  const connect = form.querySelector<HTMLButtonElement>('[data-action="connect-account"]')!;
+  expect(connect.textContent).toBe('업무 계정 연결하기');
+  expect(connect.type).toBe('button');
+  expect(connect.disabled).toBe(false);
+  // Questions without choice buttons (missing assignee) get the same way out.
+  expect(doc.querySelector('[data-assignee-review] [data-action="connect-account"]')).not.toBeNull();
+  const messages: unknown[] = [];
+  doc.defaultView!.addEventListener('message', (e) => messages.push(e.data));
+  // jsdom has no CSS; closing the drawer escapes the selector of the control that opened it.
+  Object.assign(doc.defaultView!, { CSS: { escape: (s: string) => s } });
+  connect.click();
+  await vi.waitFor(() => expect(messages).toContainEqual({ type: 'ax-manager:accounts' }));
+  expect(doc.querySelector('.review-drawer')).toBeNull();
+  expect(posts).toHaveLength(0);
+});
+
+it('marks an empty review list with a check, not a search icon (A21)', async () => {
+  const owned = structuredClone(projects).map((p) => ({
+    ...p,
+    tasks: p.tasks.map((t) => ({ ...t, owner: '나', ownerId: 'person-os-me' })),
+  }));
+  const { doc } = await open([], view({ projects: owned, classificationReviews: [] }));
+  doc.querySelector<HTMLButtonElement>('[data-action="reviews"]')!.click();
+  const empty = doc.querySelector('.review-drawer .empty')!;
+  expect(empty.textContent).toContain('모두 확인했습니다.');
+  expect(empty.querySelector('path')?.getAttribute('d')).toBe('m5 12 4 4L19 6');
+});
+
+it('clears "저장됨" a few seconds after a correction is saved (A21)', async () => {
+  const { doc, posts } = await openReview([], view({ correctionData: ledger }));
+  const select = doc.querySelector<HTMLSelectElement>('[data-assign-missing]')!;
+  select.value = 'person-os-me';
+  select.dispatchEvent(new doc.defaultView!.Event('change', { bubbles: true }));
+  const status = () => doc.querySelector('.demo-mark[role="status"]')?.textContent;
+  await vi.waitFor(() => expect(status()).toBe('저장됨'));
+  expect(posts).toHaveLength(1);
+  await vi.waitFor(() => expect(status()).toBe(''), { timeout: 6000 });
+}, 10000);
 
 it('keeps closed-project work up to the close in the weekly view and heatmap', async () => {
   const { doc } = await open([]);

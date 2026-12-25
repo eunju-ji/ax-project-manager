@@ -11,6 +11,12 @@ type SheetTab = {
   rows: string[][];
 };
 const pageSize = 50;
+const failureMessages: Record<number, string> = {
+  401: '로그인이 만료되어 팀 기록을 불러오지 못했습니다. 다시 로그인한 뒤 이 화면을 새로 고치세요.',
+  403: '이 워크스페이스의 팀 기록을 볼 권한이 없습니다. 관리장 운영자에게 문의하세요.',
+  404: '이 워크스페이스를 찾지 못했습니다. 관리장 운영자에게 문의하세요.',
+};
+const retryMessage = '팀 기록을 불러오지 못했습니다. 잠시 후 다시 확인합니다.';
 const dateLabels = new Set(['시작일', '마감일', '최근 작업일', '완료일', '작업일', '발생일']);
 
 function readableValue(label: string, value: string) {
@@ -28,6 +34,7 @@ export default function SheetReader({
 }) {
   const [teamTabs, setTeamTabs] = useState<SheetTab[]>([]);
   const [teamMessage, setTeamMessage] = useState('');
+  const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState(0);
   const [page, setPage] = useState(0);
   const [filter, setFilter] = useState('');
@@ -99,9 +106,13 @@ export default function SheetReader({
           },
         );
         if (res.status !== 304) {
-          if ([401, 403, 404].includes(res.status) && !controller.signal.aborted) {
+          if (failureMessages[res.status]) {
+            if (controller.signal.aborted) return;
             version = '';
             setTeamTabs([]);
+            setLoaded(false);
+            setTeamMessage(failureMessages[res.status]);
+            return;
           }
           if (!res.ok) throw new Error();
           const data: SheetTab[] = await res.json();
@@ -113,11 +124,11 @@ export default function SheetReader({
           initial = false;
           version = res.headers.get('ETag') || '';
           setTeamTabs(data);
+          setLoaded(true);
         }
         setTeamMessage('');
       } catch {
-        if (!controller.signal.aborted)
-          setTeamMessage('팀 기록을 불러오지 못했습니다. 잠시 후 다시 확인합니다.');
+        if (!controller.signal.aborted) setTeamMessage(retryMessage);
       } finally {
         if (!controller.signal.aborted) timer = setTimeout(refresh, 15000);
       }
@@ -144,7 +155,12 @@ export default function SheetReader({
         </a>
         <h2>OS 팀 기록</h2>
         <p role="status" className={styles.feedback}>
-          {teamMessage || (!teamTabs.length ? 'OS 팀 기록을 읽고 있습니다.' : '')}
+          {teamMessage ||
+            (!loaded
+              ? 'OS 팀 기록을 읽고 있습니다.'
+              : !teamTabs.length
+                ? '아직 표시할 팀 기록이 없습니다.'
+                : '')}
         </p>
         {tab && (
           <>

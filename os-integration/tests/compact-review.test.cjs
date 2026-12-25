@@ -31,7 +31,7 @@ test("검토함은 각 유형의 결정을 노출하고 설명과 근거를 접�
     for (const [label, action] of [
       ["진행 확인", 'button[value="진행 중"]'], ["업무 연결 확인", 'button[value="연결"]'],
       ["작업 내역 확인", 'button[value="예정 확인"]'], ["담당자 확인 필요", "select"],
-      ["작업자 확인 필요", "button"], ["완료 여부 확인", '[data-action="review-answer"]'],
+      ["작업자 확인 필요", "button"], ["완료 확인", '[data-action="review-answer"]'],
     ]) {
       const row = drawer.locator(".review-record").filter({ has: page.getByText(label, { exact: true }) }).first();
       assert(await row.locator("h3").isVisible(), label);

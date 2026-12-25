@@ -1,10 +1,4 @@
 {
-  "internal-drive-name os-integration/local/source/src/lib/ax-manager/teamDrive.ts": 1,
-  "internal-github-app os-integration/local/source/src/app/api/ax-manager/github/callback/route.ts": 1,
-  "internal-github-app os-integration/local/source/src/app/api/ax-manager/github/connect/route.ts": 1,
-  "internal-github-app os-integration/local/source/src/lib/ax-manager/githubApi.ts": 1,
-  "internal-oauth os-integration/local/source/src/lib/ax-manager/accounts.ts": 1,
-  "internal-oauth os-integration/local/source/src/lib/ax-manager/googleCallback.ts": 1,
   "jargon-judgment os-integration/local/source/public/ax-manager/manager.js": 1,
   "raw-http os-integration/local/source/src/lib/ax-manager/autoSheet.ts": 1,
   "raw-http os-integration/local/source/src/lib/ax-manager/autoSources.ts": 1,
@@ -14,14 +8,10 @@
   "term-hide os-integration/local/source/src/lib/ax-manager/autoJudgment.ts": 1,
   "term-hide os-integration/local/source/src/lib/ax-manager/judgmentOutcome.ts": 1,
   "term-hide os-integration/local/source/src/lib/ax-manager/reviewAnswer.ts": 2,
-  "term-unknown os-integration/local/source/public/ax-manager/manager.js": 7,
+  "term-unknown os-integration/local/source/public/ax-manager/manager.js": 2,
   "term-unknown os-integration/local/source/public/ax-manager/model.js": 1,
   "vague-check-settings os-integration/local/source/public/ax-manager/sheet-picker.js": 1,
-  "vague-check-settings os-integration/local/source/src/app/api/ax-manager/github/callback/route.ts": 1,
-  "vague-check-settings os-integration/local/source/src/app/api/ax-manager/github/connect/route.ts": 1,
   "vague-check-settings os-integration/local/source/src/app/ax-manager/sheet-access/route.ts": 1,
-  "vague-check-settings os-integration/local/source/src/lib/ax-manager/accounts.ts": 1,
   "vague-check-settings os-integration/local/source/src/lib/ax-manager/autoWorker.ts": 1,
-  "vague-check-settings os-integration/local/source/src/lib/ax-manager/googleCallback.ts": 1,
   "vague-check-settings os-integration/local/source/src/lib/ax-manager/workspaceSetup.ts": 1
 }

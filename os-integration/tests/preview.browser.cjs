@@ -315,6 +315,8 @@ async function connectedBoard(browser) {
     await page.waitForURL("**/ax-manager?view=admin&project=P-manager");
     const back = frame.locator('[data-action="admin-board"]');
     await back.waitFor();
+    // The back button must not repeat the board title it returns to (A22).
+    check((await back.innerText()).trim() === "프로젝트 목록으로", "상세의 뒤로 가기 버튼 이름이 목록 제목과 같습니다");
     await frame.locator(".admin-detail-intro dl div").filter({ has: frame.getByText("상태", { exact: true }) })
       .getByText("진행 중", { exact: true }).waitFor();
     await frame.getByText("주간 보고 자료를 원장에서 만든다", { exact: true }).first().waitFor();

@@ -376,6 +376,51 @@ it('disables the choices when the viewer has not connected a work account', asyn
   expect(form.textContent).toContain('업무 계정을 연결하면 답할 수 있습니다');
 });
 
+// Assignee and worker questions appear only for tasks and logs in the correction ledger.
+const ledger = { persons: [{ id: 'person-os-me', name: '나' }], tasks: [{ id: 't2' }], worklogs: [{ id: 'w-2026-12-06' }], reviews: [] };
+
+it('offers a way to connect the work account next to the disabled answers (A13)', async () => {
+  const { form, doc, posts } = await openReview([], view({ viewerConnected: false, correctionData: ledger }));
+  expect(doc.querySelector('[data-worker-review] [data-action="connect-account"]')).not.toBeNull();
+  const connect = form.querySelector<HTMLButtonElement>('[data-action="connect-account"]')!;
+  expect(connect.textContent).toBe('업무 계정 연결하기');
+  expect(connect.type).toBe('button');
+  expect(connect.disabled).toBe(false);
+  // Questions without choice buttons (missing assignee) get the same way out.
+  expect(doc.querySelector('[data-assignee-review] [data-action="connect-account"]')).not.toBeNull();
+  const messages: unknown[] = [];
+  doc.defaultView!.addEventListener('message', (e) => messages.push(e.data));
+  // jsdom has no CSS; closing the drawer escapes the selector of the control that opened it.
+  Object.assign(doc.defaultView!, { CSS: { escape: (s: string) => s } });
+  connect.click();
+  await vi.waitFor(() => expect(messages).toContainEqual({ type: 'ax-manager:accounts' }));
+  expect(doc.querySelector('.review-drawer')).toBeNull();
+  expect(posts).toHaveLength(0);
+});
+
+it('marks an empty review list with a check, not a search icon (A21)', async () => {
+  const owned = structuredClone(projects).map((p) => ({
+    ...p,
+    tasks: p.tasks.map((t) => ({ ...t, owner: '나', ownerId: 'person-os-me' })),
+  }));
+  const { doc } = await open([], view({ projects: owned, classificationReviews: [] }));
+  doc.querySelector<HTMLButtonElement>('[data-action="reviews"]')!.click();
+  const empty = doc.querySelector('.review-drawer .empty')!;
+  expect(empty.textContent).toContain('모두 확인했습니다.');
+  expect(empty.querySelector('path')?.getAttribute('d')).toBe('m5 12 4 4L19 6');
+});
+
+it('clears "저장됨" a few seconds after a correction is saved (A21)', async () => {
+  const { doc, posts } = await openReview([], view({ correctionData: ledger }));
+  const select = doc.querySelector<HTMLSelectElement>('[data-assign-missing]')!;
+  select.value = 'person-os-me';
+  select.dispatchEvent(new doc.defaultView!.Event('change', { bubbles: true }));
+  const status = () => doc.querySelector('.demo-mark[role="status"]')?.textContent;
+  await vi.waitFor(() => expect(status()).toBe('저장됨'));
+  expect(posts).toHaveLength(1);
+  await vi.waitFor(() => expect(status()).toBe(''), { timeout: 6000 });
+}, 10000);
+
 it('keeps closed-project work up to the close in the weekly view and heatmap', async () => {
   const { doc } = await open([]);
   // Only the closed project's December 7 work falls within this week.

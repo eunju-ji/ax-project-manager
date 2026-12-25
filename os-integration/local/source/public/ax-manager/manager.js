@@ -139,6 +139,21 @@ function correctionForm() {
     '<div class="inline-form-actions"><button type="button" class="inline-save manager-action action-primary" data-action="correction-save">저장</button><button type="button" class="inline-cancel manager-action action-ghost" data-action="correction-cancel">취소</button></div></form>'
   );
 }
+// '저장됨' fades after a few seconds so it does not read as a state of the next edit (A21).
+// Only the status text is cleared; a full render would reset focus and open inputs.
+const SAVED = '저장됨';
+let savedTimer = 0;
+function flashSaved() {
+  saveStatus = SAVED;
+  clearTimeout(savedTimer);
+  savedTimer = setTimeout(() => {
+    if (saveStatus !== SAVED) return;
+    saveStatus = '';
+    document.querySelectorAll('[role="status"]').forEach((el) => {
+      if (el.textContent === SAVED) el.textContent = '';
+    });
+  }, 4000);
+}
 async function sendCorrection(entity, op, id, fields) {
   if (!editable() || saving) return;
   saving = true;
@@ -204,7 +219,7 @@ async function sendCorrection(entity, op, id, fields) {
       moveMessage = project && projectKind(project) === fields.kind ? `이동을 완료했습니다. ${project.name} · ${destination}` : '목록을 갱신했습니다.';
     }
     correctionEditor = null;
-    saveStatus = '저장됨';
+    flashSaved();
     if (entity === 'task' && op === 'remove') state.drawerTask = '';
   } catch (e) {
     saveStatus = e instanceof Error ? e.message : '저장 실패';
@@ -425,8 +440,8 @@ const reviewCount = (id) =>
 const count = (p) => p.tasks.reduce((n, t) => n + t.subtasks.length, 0);
 const people = (p) => M.owners([p]);
 const tag = (s, c = '') => `<span class="tag ${esc(c)}">${esc(s)}</span>`;
-const empty = (s, body) =>
-  `<div class="empty">${icon('search', 24)}<strong>${s}</strong><p>${body}</p></div>`;
+const empty = (s, body, mark = 'search') =>
+  `<div class="empty">${icon(mark, 24)}<strong>${s}</strong><p>${body}</p></div>`;
 function matchingProjects(source) {
   const query = state.query.trim().toLowerCase();
   return source.filter(p => {
@@ -1361,7 +1376,7 @@ function adminProjectDetail(p) {
   const projectState = { closed: '종료', closing: '종료 검토 중', active: '진행 중', paused: '보류', waiting: '대기' }[p.state];
   const files = M.sortedSources(p.files);
   return `<section class="admin-view admin-detail">
-    <button class="admin-back" data-action="admin-board">${icon('back', 15)} 프로젝트 이동</button>
+    <button class="admin-back" data-action="admin-board">${icon('back', 15)} 프로젝트 목록으로</button>
     <header class="admin-detail-intro"><h1 id="admin-heading" tabindex="-1">${esc(p.name)}</h1>
       ${purpose.map(line => `<p>${esc(line)}</p>`).join('')}
       ${p.outcome && !purpose.includes(p.outcome) ? `<p><strong>결과</strong> ${esc(p.outcome)}</p>` : ''}
@@ -1886,6 +1901,9 @@ function openChoicePicker(form, choice, target) {
 const HQ_PLAN_STOP_HINT = '본부 프로젝트를 진행 안 함(대기)으로 바꾸는 것은 관리자만 할 수 있습니다.';
 // The extra button that opens the free-text path (link to a task, register one, or exclude).
 const OTHER_ANSWER = '다른 태스크에 연결…';
+// Without a work account the answers are off; say why and offer the way to connect (A13).
+const connectHint = () =>
+  '<p class="review-hint review-connect">업무 계정을 연결하면 답할 수 있습니다. <button type="button" class="review-secondary" data-action="connect-account">업무 계정 연결하기</button></p>';
 function choiceQuestion(r, task) {
   const off = viewerConnected ? '' : ' disabled';
   const locked = (c) => (r.adminOnlyChoices || []).includes(c) && sessionInfo?.role !== 'admin';
@@ -1896,7 +1914,7 @@ function choiceQuestion(r, task) {
     editable()
       ? `<form class="classification-form question-form" data-review="${esc(r.id)}"><div class="review-choices">${choices
           .map((c) => `<button name="choice" value="${esc(c)}" class="${c === OTHER_ANSWER ? 'review-secondary' : ''}"${locked(c) ? ' disabled title="' + esc(HQ_PLAN_STOP_HINT) + '"' : off}>${esc(c)}</button>`)
-          .join('')}</div>${viewerConnected ? '' : '<p class="review-hint">업무 계정을 연결하면 답할 수 있습니다.</p>'}${choices.some(locked) ? '<p class="review-hint">' + esc(HQ_PLAN_STOP_HINT) + '</p>' : ''}
+          .join('')}</div>${viewerConnected ? '' : connectHint()}${choices.some(locked) ? '<p class="review-hint">' + esc(HQ_PLAN_STOP_HINT) + '</p>' : ''}
       <div class="choice-picker" hidden><label class="pick-project">프로젝트 <select name="project_id"><option value="">프로젝트 선택</option>${projects
         .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)
         .join('')}</select></label><label class="pick-task" hidden>태스크 <select name="task_id"><option value="">태스크 선택</option>${reviewTaskOptions()}</select></label><button name="choice-confirm" value="보내기">선택해서 보내기</button></div>
@@ -1912,13 +1930,13 @@ function needsTaskAssignee(task) {
 function assigneeReview({ project, task }) {
   const control = editable() && viewerConnected
     ? `<label>담당자 <select class="report-input" aria-label="담당자" data-assign-missing="1" data-task="${esc(task.id)}">${personOptions()}</select></label>`
-    : '';
+    : editable() ? connectHint() : '';
   return `<article class="review-record" data-assignee-review="${esc(task.id)}">${reviewHeading('task', '담당자 확인 필요', project.name, task.title)}${control}</article>`;
 }
 function workerReview({ project, task, log }) {
   return `<article class="review-record" data-worker-review="${esc(log.id)}">${reviewHeading('work', '작업자 확인 필요', project.name, log.title)}${editable() && viewerConnected
     ? `<form class="worker-review-form" data-log="${esc(log.id)}">${workerChoices()}<button>작업자 저장</button><span role="status"></span></form>`
-    : ''}${reviewDetails({}, '<p>태스크 · ' + esc(task.title) + '</p>')}</article>`;
+    : editable() ? connectHint() : ''}${reviewDetails({}, '<p>태스크 · ' + esc(task.title) + '</p>')}</article>`;
 }
 // What a hiding answer would hide, before it is chosen (D04, D05). The server sends the
 // source-owner choices in a fixed order: actual work, plan document, not this team's work.
@@ -1953,7 +1971,7 @@ function reviewDrawer() {
               (r) =>
                 `<article class="review-record">${reviewHeading('task', questionLabels.completion, projects.find(p => p.id === r.project)?.name, r.title)}${state.reviewed.has(r.id) ? tag('처리됨') + editButton('다시 답하기', 'review', 'reopen', r.id) : ''}<div>${editable() && !state.reviewed.has(r.id) ? `<button data-action="review-answer" data-id="${esc(r.id)}" data-value="완료">완료</button><button data-action="review-answer" data-id="${esc(r.id)}" data-value="진행 중">진행 중</button>` : ''}<button data-action="review-task" data-id="${esc(r.id)}">태스크 보기 ${icon('arrow', 13)}</button></div>${reviewDetails({ proposal: r.desc }, reviewTaskContext(projects.find(p => p.id === r.project)?.tasks.find(t => t.id === r.taskId)) + (r.source ? '<small>판단 근거 · ' + esc(r.source) + '</small>' : ''))}</article>`,
             )
-            .join('') || empty('모두 확인했습니다.', '현재 남아 있는 확인 요청이 없습니다.')
+            .join('') || empty('모두 확인했습니다.', '현재 남아 있는 확인 요청이 없습니다.', 'check')
       }${autoActionsSection()}</div><footer><span class="review-save" role="status">${esc(saveStatus)}</span><button data-action="reset-reviews">목록 새로 불러오기</button></footer></aside>`
     : '';
 }
@@ -2395,6 +2413,13 @@ function action(el) {
     v = el.dataset.value || '';
   if (a === 'settings') {
     parent.postMessage({ type: 'ax-manager:accounts' }, location.origin);
+    return;
+  }
+  if (a === 'connect-account') {
+    // Leave the review drawer before the shell switches to the account screen (A13).
+    parent.postMessage({ type: 'ax-manager:accounts' }, location.origin);
+    // close() also returns focus to the control that opened the drawer.
+    close();
     return;
   }
   if (a === 'layout-owner') {

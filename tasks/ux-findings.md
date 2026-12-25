@@ -17,9 +17,9 @@
 | A05 | AI 대화 가져오기 오류 코드(too_large, invalid_json 등)를 한국어 문구로 | `src/apps/ax-project-manager/AiChatImport.tsx:30-33` | 완료(2026-12-24) |
 | A06 | 계정 관리의 '공유 시트 편집 권한 설정'과 'Google 연결 해제'가 붙어 보임. 줄 분리, 설명 추가, 이름을 '시트 반영 계정으로 지정 (관리자)'로 | `src/apps/ax-project-manager/Accounts.tsx:137-146`, `src/app/ax-manager/sheet-access/route.ts` | 완료(2026-12-24) |
 | A07 | Google·GitHub 연결 해제 확인 단계, GitHub 해제 중복 클릭 방지, 404는 이미 해제로 처리 | `Accounts.tsx:60-82`, `GitHubAccounts.tsx:64-73` | 완료(2026-12-25) |
-| A08 | 질문 답변 전송 중 버튼 잠금·'보내는 중', 성공 시 결과 안내 | `public/ax-manager/manager.js:3075-3107`, `:3185-3212` | 대기 |
+| A08 | 질문 답변 전송 중 버튼 잠금·'보내는 중', 성공 시 결과 안내 | `public/ax-manager/manager.js:3075-3107`, `:3185-3212` | 완료(2026-12-25) |
 | A09 | '기타' 버튼 이름을 실제 동작('다른 태스크에 연결…')에 맞추고 종료 질문에서는 숨김 | `public/ax-manager/manager.js:1831`, `freeTextFields` | 대기 |
-| A10 | 409 충돌 처리 통일(분류 폼 경로도 자동 다시 불러오기, 같은 문구) | `public/ax-manager/manager.js:3083-3087`, `:3201` | 대기 |
+| A10 | 409 충돌 처리 통일(분류 폼 경로도 자동 다시 불러오기, 같은 문구) | `public/ax-manager/manager.js:3083-3087`, `:3201` | 완료(2026-12-25) |
 | A11 | 질문 종류 이름 통일(태그와 카드: 담당 확인/작성자 확인 등) | `public/ax-manager/manager.js:555-561`, `:1791-1798` | 대기 |
 | A12 | 완료 여부 질문 버튼·결과 문구를 검토함과 상세에서 통일 | `public/ax-manager/manager.js:1866`, `:2016` | 대기 |
 | A13 | 업무 계정 미연결 시 비활성 답변 버튼 옆에 '업무 계정 연결하기' 버튼 | `public/ax-manager/manager.js:1828-1853` | 대기 |
@@ -41,6 +41,7 @@
 | A29 | 질문 모음을 가리키는 '확인 요청'을 용어집대로 '검토 필요'로(참여자별 태스크 표 머리글, 빈 검토함 안내, 관리장 시트 안내, 답변 오류 문구). 고친 뒤 문구 검사 규칙 `term-review-request`(패턴 '확인 요청') 추가. 시트 열 이름은 D16 | `public/ax-manager/manager.js:685`, `:1954`, `SheetReader.tsx:189`, `src/lib/ax-manager/autoJudgmentReview.ts:122` | 대기 |
 | A30 | 계정 화면 'Google 연결 설정 필요'에 주체가 없음 → 팀원이 할 일이 없다는 안내('관리장 운영자가 Google 연결을 설정하면 연결할 수 있습니다' 등). GitHub의 '현재 GitHub 연결을 사용할 수 없습니다'와 맞춤 | `src/apps/ax-project-manager/Accounts.tsx:157`, `GitHubAccounts.tsx` | 대기 |
 | A31 | 업무 현황 요약 카드의 '태스크 상세' 버튼과 바로 아래 접힌 '태스크 상세' 패널 제목이 같은 이름으로 두 번 보임 → 하나로 합치거나 버튼 이름을 '태스크 상세 펼치기'처럼 구분 | `public/ax-manager/manager.js`(주간 요약 카드), 캡처 `member-desktop-work.png` | 대기 |
+| A32 | 검토함 답변 뒤 스크린리더 안내와 포커스: render가 innerHTML을 통째로 바꿔 `role="status"`에 미리 든 문구가 읽히지 않을 수 있고(헤더 상태와 중복), 답한 폼이 사라지면 포커스가 대화상자 밖(body)으로 나감 → 상태 문구를 렌더 뒤에 채우고 포커스를 다음 항목이나 검토함 제목으로. '답변을 저장했습니다.'가 다음 저장 전까지 남는 것도 함께 정리 | `public/ax-manager/manager.js`(`reviewDrawer`, `reloadWith`, render) | 대기 |
 
 ## 결정 (사용자 결정 전에는 구현하지 않음)
 

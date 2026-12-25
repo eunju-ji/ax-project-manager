@@ -63,7 +63,7 @@ it('shows only the designated file and verifies it with the connected server acc
   expect(String(fetch.mock.calls[0][0])).toBe(
     'https://example.test/ax-manager/sheet-access?account=id&verify=1',
   );
-  expect(documentStatus.textContent).toContain('권한을 확인했습니다');
+  expect(documentStatus.textContent).toContain('시트 반영 계정으로 지정했습니다');
   expect(button.disabled).toBe(true);
 });
 

@@ -1,32 +1,46 @@
 # AX 프로젝트 관리장
 
-[새 Paseo 세션용 인수인계](prompts/02-resume.md)
+Google Workspace·GitHub·AI 대화의 업무 기록을 프로젝트와 태스크에 연결해 주간보고 자료를 만든다. 지난주에 한 일, 이번 주에 할 일, 계획·실제 기간, 종료 예정일을 한 화면과 공유 시트 한 개에서 본다.
 
-[수집·판별 기준](prompts/04-ledger-classification.md)
+현재 버전은 Ontology OS에 내장된 관리장이다. 이 저장소는 그 개발 원본이고, 검증을 마친 파일을 `../Ontology`에 반영한다.
 
-[초기 설정·판별 규칙·운영 인수인계](docs/design/관리장-초기화와-업데이트.md)
+## 폴더 구조
 
-[현재 구현과 검증 결과](docs/project-review/CURRENT_IMPLEMENTATION.md)
+| 위치 | 내용 |
+|---|---|
+| `os-integration/local/source/` | OS 내장 관리장의 개발 원본. 화면(`public/ax-manager/`, `src/apps/ax-project-manager/`), 수집·판별(`src/lib/ax-manager/`), API(`src/app/api/ax-manager/`), 마이그레이션 SQL, 수집기·워커 스크립트 |
+| `os-integration/tests/` | 반영 도구·미리보기·브라우저 회귀 테스트 |
+| `scripts/` | 로컬 미리보기, Ontology 반영 도구, 타입 검사, UX 문구 검사·캡처, 일괄 검증 |
+| `docs/` | 판별 규칙(`판별-규칙.md`), 설계 결정(`decisions/`), UX 용어집(`ux/`), 운영 절차(`runbooks/`), 기획·화면 명세(`project-review/`) |
+| `tasks/` | 현재 상태, UX 검증 항목과 실행 기록 |
 
-## 개발 위치 · 2026-12-14
+## 자주 쓰는 명령
 
-관리장 화면·기능 구현과 검증은 이 저장소에서 진행한다. [OS 연동 개발 안내](os-integration/README.md)에 실행·검증·Ontology 반영 명령이 있다.
+Windows에서는 `npm.cmd`를 쓴다. 프로젝트 루트에서 실행한다.
 
-| 위치 | 역할 |
-| --- | --- |
-| `app/` | 기존 독립 앱 형식 |
-| `os-integration/local/source/` | OS 연동 앱의 화면·API·수집·판별 개발 원본 |
-| `os-integration/baselines/local-20261214/` | 기존 Ontology 로컬 수정본 보존 |
-| `os-integration/baselines/production-20261214/` | 운영 화면 파일과 이미지 보존 정보 |
+| 명령 | 하는 일 |
+|---|---|
+| `npm.cmd run preview:local` | 예시 데이터로 관리장 화면을 연다. http://127.0.0.1:8771 |
+| `npm.cmd run preview:edit` | 같은 화면에서 수정까지 해 본다. `--ledger <파일>`로 저장 위치를 정하고, `--role member`로 일반 팀원 권한을 본다 |
+| `npm.cmd run test:integration` | 반영 도구·미리보기 테스트 |
+| `npm.cmd run test:preview` | 브라우저 회귀 테스트 |
+| `npm.cmd run integration:verify` | 개발 원본 파일 범위 확인 |
+| `npm.cmd run integration:typecheck` | 타입 검사. 인접 Ontology의 의존성을 쓴다 |
+| `npm.cmd run integration:status` | 원본과 Ontology 비교(같음·복사·충돌) |
+| `npm.cmd run integration:prepare` | 검토용 반영 패키지 생성. Ontology 파일은 바뀌지 않는다 |
+| `npm.cmd run ux:lint` | 화면 문구가 용어집을 따르는지 검사 |
+| `npm.cmd run ux:capture` | 화면을 캡처해 `.cache/ux-captures/`에 저장 |
+| `npm.cmd run loop:verify` | 원본 검증을 한 번에 실행. 결과는 `.cache/loop-verify/latest.json` |
+| `npm.cmd run loop:verify:os` | 위에 더해 Ontology의 관리장 테스트까지 실행 |
 
-로컬 OS 화면은 `npm.cmd run preview:local` 후 http://127.0.0.1:8771, 운영판 화면 보존본은 `npm.cmd run preview:production` 후 http://127.0.0.1:8772 에서 동일한 예시 데이터로 확인한다. 계정 연결·DB·Codex 실제 동작은 OS 연동 환경에서 별도로 검증한다.
+반영 순서와 AI 대화 가져오기는 [OS 연동 개발 안내](os-integration/README.md)에 있다.
 
-운영의 자동 수집·판별·시트 게시 예약은 2026-12-13 사용자 요청으로 중지했다. 아래 기능 설명은 보존된 기존 구현의 설명이며 새 판별 설계의 확정 요구사항을 뜻하지 않는다.
+## 문서
 
-## 보존된 기존 관리장
-
-팀원은 Ontology OS의 **내 업무 계정**에서 자신의 Google·GitHub 계정을 연결한다. 같은 사람이 계정을 여러 개 연결해도 팀 관리장에는 OS 사용자 한 명으로 표시된다. 연결 계정 목록과 해제 기능은 본인에게만 보이고, 같은 관리장에 참여한 팀원은 프로젝트와 태스크를 함께 본다.
-
-Google Drive·Gmail·선택한 Chat 스페이스와 GitHub App에 허용한 저장소가 수집 대상이다. 연결 직후 첫 수집을 예약한다. 마이그레이션 0152가 적용된 환경의 정기 수집은 한국시간 11:30·15:00·20:00이다. AI는 새 자료를 기존 팀 기록과 대조해 태스크를 추가하거나 기존 업무에 근거를 연결한다. 한 계정에 읽을 저장소가 없어도 다른 계정의 수집은 계속된다. 팀 기록은 OS의 PostgreSQL에 저장하며, 지정된 공유 시트 한 개에 게시한다. 자동 게시가 꺼져 있으면 시트에는 마지막으로 게시한 내용이 남는다.
-
-이 저장소에 기획·판별 규칙·독립 앱과 OS 연동 개발 원본이 있다. 실제 OS 실행 시 인접한 Ontology가 공통 로그인·DB 연결과 배포 환경을 제공한다. [로컬 관리장 열기](http://127.0.0.1:3000/ax-manager)
+- [판별 규칙](docs/판별-규칙.md): 자료가 프로젝트·태스크가 되는 규칙과 화면 계산 규칙
+- [작업 규칙](AGENTS.md)
+- [현재 상태](tasks/current-state.md)
+- [UX 검증 항목](tasks/ux-findings.md)
+- [UX 루프 운영 절차](docs/runbooks/ux-loop.md)
+- [화면 용어집](docs/ux/glossary.md)
+- 설계 결정: [ADR-027 관리자 프로젝트 분류 보드](docs/decisions/ADR-027-project-admin-board.md), [ADR-028 검토함과 프로젝트 종료](docs/decisions/ADR-028-review-inbox-project-completion.md)

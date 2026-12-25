@@ -48,8 +48,8 @@
                 return report('파일 선택을 취소했습니다.');
               if (selection.action !== picker.Action.PICKED) return;
               if (selection.docs?.length !== 1 || selection.docs[0].id !== file)
-                return report('지정된 AX팀 프로젝트 관리장을 선택하세요.');
-              status.textContent = 'Google에서 이 계정의 관리장 편집 권한을 확인하고 있습니다.';
+                return report('목록에 있는 AX팀 관리장 시트를 선택하세요.');
+              status.textContent = 'Google에서 이 계정의 시트 편집 권한을 확인하고 있습니다.';
               try {
                 const url = new URL(location.href);
                 url.searchParams.set('verify', '1');
@@ -58,8 +58,8 @@
                 const info = await response.json();
                 report(
                   info.canEdit === true
-                    ? '관리장 파일 편집 권한을 확인했습니다. 업무 계정으로 돌아가세요.'
-                    : '연결된 계정으로 다시 선택하세요. 이전 연결이면 Google 계정을 다시 연결하고, 원본의 편집 권한을 확인하세요.',
+                    ? '시트 반영 계정으로 지정했습니다. 업무 계정으로 돌아가세요.'
+                    : '이 계정으로는 시트를 편집할 수 없습니다. 업무 계정 화면에서 이 Google 업무 계정을 다시 연결한 뒤 다시 선택하세요. 시트 편집 권한이 없으면 관리장 운영자에게 문의하세요.',
                 );
                 if (info.canEdit === true) button.disabled = true;
               } catch {
@@ -70,7 +70,7 @@
             .setVisible(true);
         },
       });
-      report('연결한 Google 계정으로 관리장 원본을 선택하세요.');
+      report('‘AX팀 관리장 시트 선택’을 누르고 목록의 시트를 고르세요.');
       button.onclick = () => {
         button.disabled = true;
         tokenClient.requestAccessToken();

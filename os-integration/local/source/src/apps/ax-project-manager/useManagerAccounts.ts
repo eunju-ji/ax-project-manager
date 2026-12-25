@@ -13,18 +13,20 @@ export type ManagerAccount = {
   id: string;
   email: string;
   canConfigureSheet?: boolean;
-  provider: 'google' | 'gws-work';
+  provider: 'google';
   lastReadAt: string | null;
   rowCount: number | null;
   lastReadResult: string | null;
+  /** `[code] detail` outcomes, read with collectionStatus.ts. */
   collection: string | null;
   publication: string | null;
+  /** Last successful collection and last successful sheet write of this account. */
+  collectedAt?: string | null;
+  publishedAt?: string | null;
   warnings: string[] | null;
 };
 
 export type AccountStatus = {
-  gwsConfigured?: boolean;
-  judgmentWorkerOnline?: boolean | null;
   configured: boolean;
   osEmail: string;
   accounts: ManagerAccount[];

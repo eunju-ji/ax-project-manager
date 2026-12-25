@@ -5,11 +5,16 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
+// Tests never record into this PC's real application ledger.
+process.env.AX_HANDOFF_LEDGER = path.join(
+  fs.mkdtempSync(path.join(os.tmpdir(), "ax-ledger-")),
+  "applied.json",
+);
 const {
   planChanges,
   prepare,
   applyPackage,
-  verifyBaseline,
+  adopt,
   safePath,
   sourceEntries,
 } = require("../../scripts/ontology-handoff.cjs");
@@ -124,14 +129,19 @@ test("secret paths, traversal and unrelated OS paths are rejected", (t) => {
     /범위 밖/,
   );
 });
-test("captured local and production variants retain their original bytes", () => {
-  const root = path.resolve(__dirname, "../baselines");
-  assert.ok(verifyBaseline(path.join(root, "local-20261214")) > 100);
-  assert.equal(verifyBaseline(path.join(root, "production-20261214")), 5);
+test("adopting the current Ontology copies lets later source changes through", (t) => {
+  const f = setup(t),
+    ledger = path.join(f.root, "applied.json");
+  fs.writeFileSync(path.join(f.target, relative), "new");
+  const entries = [{ path: relative, sha256: null }];
+  assert.equal(adopt(entries, f.source, f.target, ledger), 1);
+  fs.writeFileSync(path.join(f.source, relative), "newer");
+  assert.equal(planChanges(entries, f.source, f.target, appliedVersions(ledger))[0].action, "copy");
+  assert.equal(planChanges(entries, f.source, f.target, () => new Set())[0].action, "conflict");
 });
-test("both preview variants serve synthetic data and reject writes", async (t) => {
-  for (const variant of ["local", "production"]) {
-    const server = createPreview(variant);
+test("the preview serves synthetic data and rejects writes", async (t) => {
+  {
+    const server = createPreview("local");
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const origin = "http://127.0.0.1:" + server.address().port;
@@ -155,4 +165,52 @@ test("both preview variants serve synthetic data and reject writes", async (t) =
       await new Promise((resolve) => server.close(resolve));
     }
   }
+});
+
+const { appliedVersions, normalizedHash } = require("../../scripts/ontology-handoff.cjs");
+const none = () => new Set();
+test("a target that differs only in line endings is unchanged", (t) => {
+  const f = setup(t);
+  fs.writeFileSync(path.join(f.source, relative), "a\nb\n");
+  fs.writeFileSync(path.join(f.target, relative), "a\r\nb\r\n");
+  assert.equal(planChanges(f.entries, f.source, f.target, none)[0].action, "same");
+});
+test("a target holding an earlier handed-off version can be updated", (t) => {
+  const f = setup(t);
+  fs.writeFileSync(path.join(f.target, relative), "earlier\r\n");
+  const known = () => new Set([normalizedHash(Buffer.from("earlier\n"))]);
+  assert.equal(planChanges(f.entries, f.source, f.target, known)[0].action, "copy");
+  assert.equal(planChanges(f.entries, f.source, f.target, none)[0].action, "conflict");
+});
+test("an applied package lets the next source change through but not a foreign edit", (t) => {
+  const f = setup(t),
+    ledger = path.join(f.root, "applied.json");
+  prepare(f.entries, f.source, f.target, path.join(f.root, "b1"));
+  applyPackage(path.join(f.root, "b1"), f.target, ledger);
+  fs.writeFileSync(path.join(f.source, relative), "newer");
+  const known = appliedVersions(ledger);
+  assert.equal(planChanges(f.entries, f.source, f.target, known)[0].action, "copy");
+  fs.writeFileSync(path.join(f.target, relative), "coworker edit");
+  assert.equal(planChanges(f.entries, f.source, f.target, known)[0].action, "conflict");
+});
+test("an older handed-off version restored in Ontology counts as a separate edit", (t) => {
+  const f = setup(t),
+    ledger = path.join(f.root, "applied.json");
+  prepare(f.entries, f.source, f.target, path.join(f.root, "b1"));
+  applyPackage(path.join(f.root, "b1"), f.target, ledger);
+  fs.writeFileSync(path.join(f.source, relative), "v2");
+  const known = appliedVersions(ledger);
+  assert.equal(planChanges(f.entries, f.source, f.target, known)[0].action, "copy");
+  prepare(f.entries, f.source, f.target, path.join(f.root, "b2"), appliedVersions(ledger));
+  applyPackage(path.join(f.root, "b2"), f.target, ledger);
+  // Ontology goes back to the first applied version ("new") after v2 was applied.
+  fs.writeFileSync(path.join(f.target, relative), "new");
+  fs.writeFileSync(path.join(f.source, relative), "v3");
+  assert.equal(planChanges(f.entries, f.source, f.target, appliedVersions(ledger))[0].action, "conflict");
+});
+test("binary files are compared byte for byte", () => {
+  const a = Buffer.from([0, 13, 10, 1]);
+  const b = Buffer.from([0, 10, 1]);
+  assert.notEqual(normalizedHash(a), normalizedHash(b));
+  assert.equal(normalizedHash(Buffer.from("x\r\ny")), normalizedHash(Buffer.from("x\ny")));
 });

@@ -8602,7 +8602,7 @@ body[data-layout='layout-3'] .board-and-rail {
   margin: 6px 0;
 }
 
-/* Gantt by person (2026-12-14): solid = actual work, outline = plan, dots = work days. */
+/* Gantt by person (2026-12-14): one bar = 기간 (to today while open), outline = plan, dots = work days. */
 .gantt-legend {
   display: inline-flex;
   align-items: center;
@@ -8618,13 +8618,13 @@ body[data-layout='layout-3'] .board-and-rail {
 .gantt-legend i {
   display: inline-block;
 }
-.gantt-legend .lg-actual,
+.gantt-legend .lg-period,
 .gantt-legend .lg-completed {
   width: 18px;
   height: 8px;
   border-radius: 3px;
 }
-.gantt-legend .lg-actual {
+.gantt-legend .lg-period {
   background: #3a6db5;
 }
 .gantt-legend .lg-plan {
@@ -8679,23 +8679,6 @@ body[data-layout='layout-3'] .board-and-rail {
 }
 .unified-timeline .timeline-lane .today-line {
   z-index: 3;
-}
-/* Open work keeps running to today with a lighter, striped bar. */
-.gantt-legend .lg-open {
-  width: 18px;
-  height: 8px;
-  border-radius: 3px;
-  background: repeating-linear-gradient(135deg, rgba(58, 109, 181, 0.55) 0 3px, rgba(58, 109, 181, 0.18) 3px 6px);
-}
-.unified-timeline .timeline-lane .gantt-continue {
-  position: absolute;
-  top: 50%;
-  height: 8px;
-  transform: translateY(-50%);
-  border-radius: 0 4px 4px 0;
-  background: repeating-linear-gradient(135deg, rgba(58, 109, 181, 0.5) 0 3px, rgba(58, 109, 181, 0.16) 3px 6px);
-  pointer-events: none;
-  z-index: 1;
 }
 
 
@@ -9610,3 +9593,20 @@ button.manager-action.project-lifecycle.action-primary {
 @media (prefers-reduced-motion: reduce) {
   button.manager-action:is(.action-primary, .action-subtle, .action-ghost) { transition: none; }
 }
+
+/* Review answers that hide material: what they hide (D04, D05). */
+.review-impact { margin: 8px 0 0; color: #685e52; font-size: .86em; line-height: 1.5; }
+/* Confident consolidation changes shown in the review box (D14). */
+.auto-actions { margin-top: 16px; }
+.auto-actions h3 { margin: 0 0 8px; font-size: .95em; color: #423e38; }
+.auto-actions h3 span { color: #685e52; font-weight: 500; }
+.auto-action small { display: block; color: #685e52; }
+/* Material hidden by review answers, released by an admin (D04). */
+.hidden-sources { margin-top: 24px; }
+.hidden-sources h2 { font-size: 1rem; margin: 0 0 8px; }
+.hidden-sources h2 span { color: #685e52; font-weight: 500; }
+.hidden-sources ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.hidden-sources li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 10px 12px; border: 1px solid #e4ddd2; border-radius: 8px; }
+.hidden-sources li strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hidden-sources li small { grid-column: 1; color: #685e52; }
+.hidden-sources li button { grid-column: 2; grid-row: 1 / span 2; }

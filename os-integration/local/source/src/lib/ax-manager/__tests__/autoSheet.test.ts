@@ -189,11 +189,11 @@ describe('native team sheet publisher', () => {
     const cell = {
       userEnteredValue: { formulaValue: "=FILTER('태스크'!A4:G,'태스크'!B4:B<>\u0022\u0022)" },
     };
-    api.rows('이번 주·다음 주').push({ values: [cell] });
+    api.rows('주간 보고').push({ values: [cell] });
     await publishTeamSheet(data, 'access', sheetId);
-    expect(api.rows('이번 주·다음 주')).toHaveLength(4);
-    expect(api.rows('이번 주·다음 주')[3].values).toEqual([cell]);
-    expect(api.rows('이번 주·다음 주')[2].values).toHaveLength(7);
+    expect(api.rows('주간 보고')).toHaveLength(4);
+    expect(api.rows('주간 보고')[3].values).toEqual([cell]);
+    expect(api.rows('주간 보고')[2].values).toHaveLength(7);
   });
   it('reuses a previously imported native ID and leaves editable review inputs untouched', async () => {
     const api = mockGoogle(),
@@ -241,11 +241,12 @@ describe('weekly tab matches the screen report', () => {
     '지난주 진행': ['T-drive-2', 'T-mgr-weekly', 'T-search-eval'],
     '이번 주 계속': ['T-drive-2', 'T-drive-guide', 'T-mgr-weekly', 'T-search-eval'],
     '이번 주 시작': ['T-mgr-sheet', 'T-search-report'],
-    멈춤: ['T-mgr-ai'],
+    // The screen's 멈춤 group is labelled with the screen state 확인 필요 in the sheet.
+    '확인 필요': ['T-mgr-ai'],
   };
   it('produces the same task ids per group on the sample ledger', () => {
     const sheet: Record<string, string[]> = {};
-    for (const row of projectSheet(fixture)['이번 주·다음 주']) {
+    for (const row of projectSheet(fixture)['주간 보고']) {
       const [group, id] = JSON.parse(row.key) as [string, string];
       expect(row.cells[0]).toBe(group);
       (sheet[group] ??= []).push(id);
@@ -259,7 +260,7 @@ describe('weekly tab matches the screen report', () => {
       '이번 주 완료': ids(r.thisWeek.completed),
       '이번 주 계속': ids(r.thisWeek.continuing),
       '이번 주 시작': ids(r.thisWeek.starting),
-      멈춤: ids(r.stalled),
+      '확인 필요': ids(r.stalled),
     };
     expect(screen).toEqual({ ...expected, '이번 주 완료': [] });
     expect(Object.fromEntries(Object.entries(sheet).map(([k, v]) => [k, v.sort()]))).toEqual(expected);

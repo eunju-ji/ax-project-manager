@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 import { assertManagerSheet } from './sheetLocation';
 import { canEditManagerSheet } from './googleSheetAccess';
 import {
+  addedHeaders,
+  legacyHeaders,
+  legacyTabTitles,
   nativeTabs,
   projectSheet,
   tabNames,
@@ -11,7 +14,14 @@ import {
 
 export const marker = '_AX_MANAGER_SYNC_V1';
 // This error contains only native tab titles and row numbers, so it is safe for the team's status UI.
-export class TeamSheetConflict extends Error {}
+export class TeamSheetConflict extends Error {
+  constructor(
+    message: string,
+    readonly code: 'sheet_conflict' | 'not_publisher' = 'sheet_conflict',
+  ) {
+    super(message);
+  }
+}
 type Extended = {
   stringValue?: string;
   numberValue?: number;
@@ -44,10 +54,15 @@ const literal = (value: string | number): Extended | undefined =>
       ? { numberValue: value }
       : { stringValue: value };
 const fingerprint = (value?: Extended) => hash(value ?? null);
+/**
+ * Hidden row identity. A renamed tab keeps its first title here, so rows published
+ * before the rename stay owned by the publisher instead of becoming conflicts.
+ */
+export const rowKey = (tab: Tab, key: string) => hash([legacyTabTitles[tab]?.[0] ?? tab, key]);
 const dates = new Set(['시작일', '마감일', '최근 작업일', '완료일', '작업일', '발생일']);
 const keyHeaders: Record<Tab, string[]> = {
   '프로젝트 현황': ['프로젝트 ID'],
-  '이번 주·다음 주': ['기간', '프로젝트', '할 일'],
+  '주간 보고': ['기간', '프로젝트', '할 일'],
   태스크: ['태스크 ID'],
   '작업 기록': ['작업 ID'],
   '확인·정정': ['요청 ID'],
@@ -85,11 +100,51 @@ export function planTab(
   const rows = sheet.data?.[0]?.rowData?.map((r) => r.values || []) || [];
   const names = rows[2]?.map(text) ?? [];
   const headers: readonly string[] = nativeTabs[tab];
-  const columns = headers.map((h) => names.indexOf(h));
-  if (columns.some((c, i) => c < 0 || c !== names.lastIndexOf(headers[i])))
+  // A column may still carry an earlier title. It is renamed in this batch.
+  const titles = headers.map(
+    (h) => [h, ...(legacyHeaders[tab]?.[h] ?? [])].find((t) => names.includes(t)) ?? h,
+  );
+  const columns = titles.map((h) => names.indexOf(h));
+  // A column added to the tab later is appended to an older workbook, after every used column.
+  // Row baselines are keyed by the column's place in nativeTabs, so existing rows keep their
+  // cells and only gain the new ones.
+  let width = columnCount;
+  const added: Request[] = [];
+  const missing = headers.flatMap((h, i) => (columns[i] < 0 ? [i] : []));
+  if (missing.length && missing.every((i) => addedHeaders[tab]?.includes(headers[i]))) {
+    added.push({ appendDimension: { sheetId, dimension: 'COLUMNS', length: missing.length } });
+    for (const i of missing) {
+      columns[i] = width++;
+      added.push({
+        updateCells: {
+          start: { sheetId, rowIndex: 2, columnIndex: columns[i] },
+          rows: [{ values: [{ userEnteredValue: { stringValue: headers[i] } }] }],
+          fields: 'userEnteredValue',
+        },
+      });
+    }
+  }
+  if (
+    columns.some(
+      (c, i) => c < 0 || (!(missing.includes(i) && added.length) && c !== names.lastIndexOf(titles[i])),
+    )
+  )
     throw new Error(tab + ' 탭의 3행 열 제목을 확인하세요.');
+  const renamedHeaders = headers.flatMap((h, i) =>
+    titles[i] === h
+      ? []
+      : [
+          {
+            updateCells: {
+              start: { sheetId, rowIndex: 2, columnIndex: columns[i] },
+              rows: [{ values: [{ userEnteredValue: { stringValue: h } }] }],
+              fields: 'userEnteredValue',
+            },
+          },
+        ],
+  );
   const reportFormulas =
-    tab === '이번 주·다음 주' &&
+    tab === '주간 보고' &&
     rows.slice(3).some((r) =>
       columns.some((c) => {
         const formula = r[c]?.userEnteredValue?.formulaValue;
@@ -99,7 +154,7 @@ export function planTab(
         );
       }),
     );
-  if (reportFormulas) return requests; // The workbook already derives its own weekly report from tasks.
+  if (reportFormulas) return [...added, ...renamedHeaders]; // The workbook already derives its own weekly report from tasks.
   let markerColumn = names.indexOf(marker);
   if (markerColumn !== names.lastIndexOf(marker))
     throw new Error(tab + ' 탭에 중복된 동기화 열이 있습니다.');
@@ -157,7 +212,7 @@ export function planTab(
       setCell(2, markerColumn, { stringValue: marker });
       return;
     }
-    markerColumn = columnCount;
+    markerColumn = width;
     requests.unshift({ appendDimension: { sheetId, dimension: 'COLUMNS', length: 1 } });
     setCell(2, markerColumn, { stringValue: marker });
     requests.push({
@@ -216,13 +271,13 @@ export function planTab(
   for (const entry of wanted) {
     if (!entry.key || entry.cells.length !== headers.length)
       throw new Error(tab + ' 탭의 원본 데이터가 올바르지 않습니다.');
-    const key = hash([tab, entry.key]);
+    const key = rowKey(tab, entry.key);
     if (seen.has(key)) throw new Error(tab + ' 탭의 원본 ID가 중복됩니다.');
     seen.add(key);
     const identity = JSON.stringify(identityColumns.map((j) => entry.cells[j]));
     const matches = originalRows.get(identity) || [];
     const owned = rowByKey.get(key);
-    const ambiguousWeekly = tab === '이번 주·다음 주' && (identities.get(identity) ?? 0) > 1;
+    const ambiguousWeekly = tab === '주간 보고' && (identities.get(identity) ?? 0) > 1;
     const legacyRows = matches.filter((i) => !baselineAt.has(i));
     if (
       (!ambiguousWeekly && (matches.length > 1 || (identities.get(identity) ?? 0) > 1)) ||
@@ -310,7 +365,7 @@ export function planTab(
   }
   if (next > rowCount)
     requests.unshift({ appendDimension: { sheetId, dimension: 'ROWS', length: next - rowCount } });
-  return requests;
+  return [...added, ...renamedHeaders, ...requests];
 }
 
 // Imported Google tasks use a digest internally. Retain the native task and project IDs when
@@ -361,16 +416,9 @@ export async function publishTeamSheet(
   assertManagerSheet(sheetId);
   if (!access) throw new Error('관리장 시트 연결을 확인하세요.');
   const base = 'https://sheets.googleapis.com/v4/spreadsheets/' + sheetId;
-  const query = new URLSearchParams({
-    fields:
-      'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),data(rowData(values(userEnteredValue,effectiveValue,note,userEnteredFormat(numberFormat)))))',
-  });
-  for (const name of tabNames) query.append('ranges', "'" + name + "'");
   const headers = { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json' };
   if (!(await canEditManagerSheet(access)))
-    throw new TeamSheetConflict(
-      '업무 계정에서 ‘관리장 한 파일 편집 연결’을 열고 편집 가능한 원본을 선택하세요.',
-    );
+    throw new TeamSheetConflict('시트 반영 계정으로 지정되지 않은 계정입니다.', 'not_publisher');
   const request = async (url: string, body?: string) => {
     const res = await fetch(url, {
       method: body ? 'POST' : 'GET',
@@ -391,13 +439,42 @@ export async function publishTeamSheet(
     return res;
   };
   const projection = projectSheet(dataset);
+  // Asking for a range whose tab does not exist fails, so read the current titles first.
+  const listed = (await (
+    await request(base + '?' + new URLSearchParams({ fields: 'sheets.properties(sheetId,title)' }))
+  ).json()) as { sheets: Pick<Grid, 'properties'>[] };
+  const titleOf = new Map(
+    tabNames.map((name) => {
+      const found = [name, ...(legacyTabTitles[name] ?? [])].find((t) =>
+        listed.sheets.some((s) => s.properties.title === t),
+      );
+      if (!found) throw new Error(name + ' 탭을 찾을 수 없습니다.');
+      return [name, found] as const;
+    }),
+  );
+  const query = new URLSearchParams({
+    fields:
+      'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),data(rowData(values(userEnteredValue,effectiveValue,note,userEnteredFormat(numberFormat)))))',
+  });
+  for (const name of tabNames) query.append('ranges', "'" + titleOf.get(name) + "'");
   const { sheets } = (await (await request(base + '?' + query)).json()) as { sheets: Grid[] };
   retainImportedIds(projection, sheets, sheetId);
   const conflicts: string[] = [];
   const requests = tabNames.flatMap((name) => {
-    const sheet = sheets.find((s) => s.properties.title === name);
+    const sheet = sheets.find((s) => s.properties.title === titleOf.get(name));
     if (!sheet) throw new Error(name + ' 탭을 찾을 수 없습니다.');
-    return planTab(name, sheet, projection[name], conflicts);
+    const renamed =
+      sheet.properties.title === name
+        ? []
+        : [
+            {
+              updateSheetProperties: {
+                properties: { sheetId: sheet.properties.sheetId, title: name },
+                fields: 'title',
+              },
+            },
+          ];
+    return [...renamed, ...planTab(name, sheet, projection[name], conflicts)];
   });
   // Google applies all requests in this batch atomically, including the written baselines.
   if (requests.length) await request(base + ':batchUpdate', JSON.stringify({ requests }));

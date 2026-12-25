@@ -8,7 +8,6 @@ import { managerGoogleClient } from './googleClient';
 import { signCompact, verifyCompact } from '@/lib/integrations/hap/compactToken';
 
 export const callbackPath = '/api/integrations/google/callback';
-export const legacyCallbackPath = '/api/ax-manager/accounts/callback';
 export const managerStatePrefix = 'ax-manager.';
 export const verifierCookie = 'ax_manager_pkce';
 export const sheetsScope = 'https://www.googleapis.com/auth/spreadsheets.readonly';

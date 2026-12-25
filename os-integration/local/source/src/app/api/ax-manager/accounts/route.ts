@@ -1,8 +1,8 @@
 import type { NextRequest } from 'next/server';
 import { browserUser, configuration, noSession } from '@/lib/ax-manager/accounts';
 import { listAccounts } from '@/lib/ax-manager/accountsRepo';
-import { workerOnline } from '@/lib/ax-manager/judgmentRelay';
 import { outputSheet } from '@/lib/ax-manager/outputSheet';
+import { outcomeText } from '@/lib/ax-manager/collectionStatus';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
@@ -15,10 +15,8 @@ export async function GET(req: NextRequest) {
       accounts: (await listAccounts(user.id))
         .filter((a) => a.provider === 'google')
         .map((a) =>
-          a.publication && !outputSheet() ? { ...a, publication: '자동 게시 꺼짐' } : a,
+          a.publication && !outputSheet() ? { ...a, publication: outcomeText('publish_off', '자동 게시 꺼짐') } : a,
         ),
-      judgmentWorkerOnline:
-        process.env.AX_MANAGER_AI_PROVIDER === 'codex-worker' ? workerOnline() : null,
     },
     {
       headers: { 'Cache-Control': 'private, no-store' },

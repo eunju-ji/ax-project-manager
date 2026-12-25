@@ -293,6 +293,17 @@ export function mailDayRecords(messages: MailLine[]): Evidence[] {
   });
 }
 
+// Names for status text. Task kinds are internal and are not shown.
+const sourceNames: Record<string, string> = {
+  drive: 'Drive',
+  gmail: 'Gmail',
+  spaces: 'Chat',
+  messages: 'Chat',
+  sheetTabs: 'Google 시트',
+  sheetRows: 'Google 시트',
+};
+export const sourceName = (kind: string) => sourceNames[kind] ?? 'GitHub';
+
 class SourceError extends Error {
   constructor(
     readonly status: number,
@@ -1559,7 +1570,7 @@ export async function collectSourcePage(
       state.tasks = state.tasks.filter((item) => !('file' in item && item.file === task.file));
       warnings.push('조회 중 시트 범위가 변경되었습니다. 다음 수집 때 다시 확인합니다.');
     } else if (e instanceof SourceError && e.status === 403) {
-      warnings.push(`${task.kind} 읽기 권한을 확인하세요.`);
+      warnings.push(sourceName(task.kind) + ' 자료를 읽을 권한이 없어 건너뛰었습니다.');
     } else if (
       e instanceof SourceError &&
       (('token' in task && task.token) || ('group' in task && task.group)) &&

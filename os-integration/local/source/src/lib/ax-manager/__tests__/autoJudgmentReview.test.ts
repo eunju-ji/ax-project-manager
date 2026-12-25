@@ -3,6 +3,7 @@ import type { Evidence } from '../autoSources';
 import { judgeTeam } from '../autoJudgment';
 import type { TaskDecision } from '../autoJudgmentModel';
 import { classificationReviews, resolveClassification } from '../autoJudgmentReview';
+import { PLAN_ONLY } from '../judgmentOutcome';
 
 type Row = Record<string, unknown>;
 type Data = Record<string, Row[]> & { autoEvidence?: Row[] };
@@ -199,7 +200,7 @@ const visibleTasks = (d: Data) => view(d).tasks.map((t) => t.id);
 const visibleLogs = (d: Data) => view(d).worklogs.map((w) => w.id);
 
 describe('review answer effects', () => {
-  it('progress: 진행 중 keeps, 취소 cancels, 계속 예정 renews the plan date', () => {
+  it('progress: 진행 중 starts the plan, 취소 cancels, 계속 예정 renews the plan date', () => {
     const data = ledger();
     data.reviews.push(
       question('RV-p', 'progress', {
@@ -208,7 +209,10 @@ describe('review answer effects', () => {
         source_group: 'consolidate:t-plan',
       }),
     );
-    expect(task(answer(data, 'RV-p', '진행 중'), 't-plan')).toMatchObject({ status: 'planned' });
+    expect(task(answer(data, 'RV-p', '진행 중'), 't-plan')).toMatchObject({
+      status: 'in_progress',
+      plan_confirmed_at: now,
+    });
     const cancelled = answer(data, 'RV-p', '취소');
     expect(task(cancelled, 't-plan')).toMatchObject({ status: 'cancelled' });
     expect(review(cancelled, 'RV-p')).toMatchObject({
@@ -227,23 +231,19 @@ describe('review answer effects', () => {
     expect(classificationReviews(cancelled)).toEqual([]);
   });
 
-  it('source-owner: 계획일 뿐 removes work only from the source group and returns empty tasks to planned', () => {
+  it('source-owner: 계획 문서 hides work only from the source group and returns empty tasks to planned', () => {
     const data = ledger();
     data.reviews.push(
       question('RV-src', 'source-owner', { subject_type: 'task', subject_id: 't-only' }),
     );
-    const next = answer(data, 'RV-src', '계획일 뿐');
-    const logs = next.worklogs.map((w) => w.worklog_id);
-    expect(logs).toEqual(['w-both', 'w-elsewhere']);
+    const next = answer(data, 'RV-src', PLAN_ONLY);
+    // Hidden, not deleted: releasing the answer shows the work again (D05).
+    expect(next.worklogs).toHaveLength(4);
+    expect(visibleLogs(next)).toEqual(['w-both', 'w-elsewhere']);
     expect(task(next, 't-only')).toMatchObject({ status: 'planned' });
     expect(task(next, 't-mixed')).toMatchObject({ status: 'in_progress' });
-    expect(next.links.some((l) => l.target_id === 'w-only')).toBe(false);
-    expect(
-      next.history.some(
-        (h) => h.entity_id === 'w-only' && h.after === null && h.actor_id === actor,
-      ),
-    ).toBe(true);
-    expect(review(next, 'RV-src')).toMatchObject({ status: 'decided', decision: '계획일 뿐' });
+    expect(next.links.some((l) => l.target_id === 'w-only')).toBe(true);
+    expect(review(next, 'RV-src')).toMatchObject({ status: 'decided', decision: PLAN_ONLY });
   });
 
   it('source-owner: 이 팀 업무 아님 hides rows only from the group and excludes its receipts', () => {
@@ -337,16 +337,15 @@ describe('review answer effects', () => {
     expect(visibleLogs(released)).toContain('w-only');
   });
 
-  it('계획일 뿐 audits removed worklogs, their links and suppressions', () => {
+  it('계획 문서 audits its hiding suppressions', () => {
     const data = ledger();
     data.reviews.push(
       question('RV-src', 'source-owner', { subject_type: 'task', subject_id: 't-only' }),
     );
-    const next = answer(data, 'RV-src', '계획일 뿐');
+    const next = answer(data, 'RV-src', PLAN_ONLY);
     const byActor = (entity: unknown) =>
       next.history.filter((h) => h.entity_id === entity && h.actor_id === actor);
-    expect(byActor('L-worklog-w-only-drive:plan')).toMatchObject([{ after: null }]);
-    expect(byActor('w-only')).toMatchObject([{ after: null }]);
+    expect(next.suppressions.some((s) => s.target_id === 'w-only' && s.hidden === true)).toBe(true);
     for (const s of next.suppressions) expect(byActor(s.suppression_id)).toHaveLength(1);
   });
 
@@ -388,7 +387,7 @@ describe('review answer effects', () => {
         proposed_action: { type: 'merge_tasks', ids: ['t-only'], into: 't-mixed' },
       }),
     );
-    const moved = answer(data, 'RV-a', '검색 서비스');
+    const moved = answer(data, 'RV-a', '다른 프로젝트', { project_id: 'p2' });
     expect(task(moved, 't-only')).toMatchObject({ project_id: 'p2' });
 
     const created = answer(data, 'RV-n', '새 프로젝트');
@@ -424,9 +423,10 @@ describe('review answer effects', () => {
     data.reviews.push(
       question('RV-c', 'completion', { subject_type: 'task', subject_id: 't-other' }),
     );
+    // The default completion day is the task's last work day (D09).
     expect(task(answer(data, 'RV-c', '완료'), 't-other')).toMatchObject({
       status: 'completed',
-      completed_at: '2026-12-09',
+      completed_at: '2026-12-02',
     });
     expect(task(answer(data, 'RV-c', '진행 중'), 't-other')).toMatchObject({
       status: 'in_progress',
@@ -462,11 +462,11 @@ describe('review answer effects', () => {
       }),
     );
     const next = answer(data, 'RV-src', '계획일 뿐');
-    expect(review(next, 'RV-src2')).toMatchObject({ status: 'decided', decision: '계획일 뿐' });
+    expect(review(next, 'RV-src2')).toMatchObject({ status: 'decided', decision: PLAN_ONLY });
     expect(review(next, 'RV-other-kind')).toMatchObject({ status: 'open' });
     expect(review(next, 'RV-other-group')).toMatchObject({ status: 'open' });
     // Retroactive: work already applied from the group, not just the question's basis.
-    expect(next.worklogs.some((w) => w.worklog_id === 'w-plan-mixed')).toBe(false);
+    expect(visibleLogs(next)).not.toContain('w-plan-mixed');
   });
 
   it('rejects a stale version and a choice outside the question', () => {
@@ -496,7 +496,7 @@ describe('review answer effects', () => {
     const [listed] = classificationReviews(data);
     expect(listed).toMatchObject({
       questionKind: 'source-owner',
-      choices: ['작성자의 실제 수행', '계획일 뿐', '이 팀 업무 아님'],
+      choices: ['작성자의 실제 수행', PLAN_ONLY, '이 팀 업무 아님'],
     });
     expect(listed.evidence).toEqual([
       { title: '주간 계획 시트', url: 'https://drive.google.com/open?id=plan' },
@@ -576,7 +576,7 @@ describe('answer survives rejudgment', () => {
       actor,
       now,
     )!.dataset as Data;
-    expect(planOnly.worklogs).toHaveLength(0);
+    expect(visibleLogs(planOnly)).toHaveLength(0);
     expect(planOnly.tasks[0]).toMatchObject({ status: 'planned', planned_judged_at: now });
     // A new revision and a new activity record from the same file, summarized differently.
     const edit = {
@@ -592,7 +592,7 @@ describe('answer survives rejudgment', () => {
     });
     const again = (await judgeTeam(planOnly, [{ ...sheet, revision: '2' }, edit])) as Data;
     expect(send.mock.calls.length).toBe(2);
-    expect(again.worklogs).toHaveLength(0);
+    expect(visibleLogs(again)).toHaveLength(0);
     expect(again.tasks[0]).toMatchObject({ status: 'planned' });
     expect(classificationReviews(again)).toEqual([]);
 
@@ -610,6 +610,25 @@ describe('answer survives rejudgment', () => {
     ]);
     expect(send.mock.calls.length).toBe(calls);
     expect(visibleTasks(later as Data)).toHaveLength(0);
+  });
+
+  it('keeps an answer about a whole sheet file in force for its tabs', async () => {
+    const data = empty();
+    data.suppressions.push({
+      suppression_id: 'S-old',
+      scope: 'source',
+      human_decision: true,
+      released_at: null,
+      source_keys: ['drive:plansheet'],
+      source_group: 'drive:plansheet',
+      target_type: 'review',
+      target_id: 'RV-old',
+    } as never);
+    const tab = { ...sheet, key: 'drive:plansheet:tab:7:A1' };
+    reply({ tasks: [action], ignored: [], questions: [] });
+    const out = (await judgeTeam(data, [tab])) as Data;
+    expect(send).not.toHaveBeenCalled();
+    expect(out.tasks).toHaveLength(0);
   });
 
   it('applies an answered attribution to new evidence from the same group', async () => {
@@ -630,9 +649,11 @@ describe('answer survives rejudgment', () => {
     reply({ tasks: [], ignored: [], questions: [ask] });
     const first = (await judgeTeam(base, [sheet])) as Data;
     const [open] = classificationReviews(first);
+    // The model's project-name choices are replaced by the kind's fixed answers (D03).
+    expect(open.choices).toEqual(['기존 업무에 연결', '다른 프로젝트', '별도 업무']);
     const answered = resolveClassification(
       first,
-      { entity: 'review', id: open.id, version: 1, choice: '검색 서비스' },
+      { entity: 'review', id: open.id, version: 1, choice: '다른 프로젝트', project_id: 'search' },
       actor,
       now,
     )!.dataset as Data;

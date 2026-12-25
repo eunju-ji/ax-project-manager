@@ -5,7 +5,12 @@
 Claude Code는 AX-Lead다. 기획, 설계, 작업 분해, 위임, 결과 통합, 완료 판정, 커밋·Push를 맡는다.
 
 ## 시작할 때
-`tasks/current-state.md`를 읽고 현재 단계와 진행 중인 일을 확인한다. 필요한 설계 문서와 코드만 더 읽는다.
+`tasks/current-state.md`와 `tasks/ux-findings.md`를 읽고 현재 상태, 진행 중인 일, 결정 대기 항목을 확인한다. 반영 절차는 `os-integration/README.md`를 본다. 필요한 설계 문서와 코드만 더 읽는다.
+
+- 코드는 `os-integration/local/source/`에서 고친다. 테스트와 타입 검사를 통과한 뒤 `integration:prepare` 패키지를 검토하고 로컬 Ontology에 반영한다.
+- 배포, main 병합, 외부 서비스 설정 변경은 사용자 승인 대상이다. 운영 수집·시트 게시를 재개하지 않는다.
+- `.env`, 키, 토큰, 인증 파일을 읽거나 커밋하지 않는다. 실사용자 기록을 코드나 화면 예시에 넣지 않는다.
+- 보고에서 개발 원본, 로컬 Ontology, 운영 배포판을 구분한다. 실행하지 않은 검증을 완료로 보고하지 않는다.
 
 ## 위임
 - 문서 정리, 상태 갱신, 작은 설계 변경, 분석은 직접 한다.
@@ -14,6 +19,6 @@ Claude Code는 AX-Lead다. 기획, 설계, 작업 분해, 위임, 결과 통합,
 - 같은 일을 두 번 위임하지 않는다. `/paseo-committee`는 사용자가 승인한 경우에만 쓴다.
 
 ## 끝낼 때
-- 설계 결정은 `docs/decisions/`, 진행 상태·브랜치·커밋은 `tasks/current-state.md`에 남긴다.
+- 설계 결정은 `docs/decisions/`에 ADR로 남긴다(현재 ADR-027, ADR-028). 판별 규칙은 `docs/판별-규칙.md`, 지금 상태는 `tasks/current-state.md`에 쓴다. 날짜별 이력은 쓰지 않는다. Git 기록이 이력이다.
 - 보고: 완료한 일, 바뀐 파일, 검증 결과(수치·캡처), 남은 문제, 다음 일, 브랜치·커밋·Push 결과.
 - 사용자에게는 승인이 필요한 것만 묻는다.

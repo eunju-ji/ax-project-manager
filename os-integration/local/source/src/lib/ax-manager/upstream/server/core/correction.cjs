@@ -21,7 +21,7 @@ function correctProject(dataset,input,actor,id,now,role){
  for(const [k,v] of Object.entries(fields)){
   if(typeof v!=='string')fail('invalid_value');
   if(k==='name'&&(!v.trim()||[...v.trim()].length>80)||k==='goal'&&[...v].length>200)fail('length_limit');
-  if(k==='state'&&!['closed','active'].includes(v))fail('invalid_enum');
+  if(k==='state'&&!['closed','active','waiting'].includes(v))fail('invalid_enum');
   if(k==='kind'&&!projectKinds.includes(v))fail('invalid_enum');
  }
  secret(fields);
@@ -55,14 +55,21 @@ function correctProject(dataset,input,actor,id,now,role){
   if('kind'in fields)after.kind=fields.kind;
   if('goal'in fields)after.purpose=fields.goal;
   if('state'in fields){
-   const closing=fields.state==='closed';
-   if(closing===(before.state==='closed'))fail('invalid_transition',409);
-   after.state=fields.state;
-   if(closing)after.closed_at=now;
-   else after.reopened_at=now;
+   // closed: from any open state. waiting (대기): an open project set aside, never a closed one.
+   // active: back from closed (다시 진행) or from waiting.
+   const to=fields.state,from=before.state||'active';
+   const allowed=to==='closed'?from!=='closed':to==='waiting'?!['closed','waiting'].includes(from):['closed','waiting'].includes(from);
+   if(!allowed)fail('invalid_transition',409);
+   after.state=to;
+   if(to==='closed')after.closed_at=now;
+   else if(to==='waiting'){after.waiting_at=now;after.waiting_reason='직접 변경';}
+   else if(from==='closed')after.reopened_at=now;
+   else after.resumed_at=now;
+   // Pending closing and plan questions are answered by this state, so they leave the review box.
+   const answers={closed:{'close-project':'완료','plan-check':'프로젝트 종료'},waiting:{'close-project':'대기로 변경','plan-check':'진행 안 함'},active:{'close-project':'계속 진행'}}[to];
    for(const review of next.reviews||[]){
-    if(review.status!=='open'||review.question_kind!=='close-project'||review.subject_type!=='project'||review.subject_id!==input.id)continue;
-    const old=structuredClone(review),answer=closing?'완료':'계속 진행';
+    if(review.status!=='open'||!answers[review.question_kind]||review.subject_type!=='project'||review.subject_id!==input.id)continue;
+    const old=structuredClone(review),answer=answers[review.question_kind];
     Object.assign(review,{status:'decided',decision:answer,answer,decided_by:actor,decided_at:now,version:(review.version||1)+1});
     log('reviews',review.review_id,old,structuredClone(review),'human project state');
    }
@@ -163,7 +170,7 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member',c
   if(!connectedReview || !['member','admin'].includes(role))fail('connected_member_required',403);
   if(Object.keys(input.fields).length!==1 || !('owner' in input.fields) || 'task_version' in input)fail('invalid_field');
   const view=require('./view.cjs').makeView(dataset);
-  const task=view.projects.filter(project=>project.state!=='closed')
+  const task=view.projects.filter(project=>!['closed','waiting'].includes(project.state))
     .flatMap(project=>project.tasks).find(task=>task.id===input.id);
   if(!task || ['completed','cancelled'].includes(task.status) || task.ownerId || task.assignedPersonIds?.length)
    fail('assignment_review_closed',409);
@@ -272,23 +279,27 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member',c
 const dayOf=v=>typeof v!=='string'||!v?'':v.includes('T')?seoulDay(v):v.slice(0,10);
 const personSet=(data,id,field)=>(data.history||[]).some(h=>h.entity_type==='tasks'&&h.entity_id===id&&h.actor_id!=='system'&&h.result!=='rejected'&&h.after&&field in h.after&&JSON.stringify(h.before?.[field]??null)!==JSON.stringify(h.after[field]??null));
 function fillPlansFromWork(data,now){
+ // A worklog a review answer hid is not a work day (view.cjs hides it the same way).
+ const hidden=new Set((data.suppressions||[]).filter(s=>s.hidden===true&&!s.released_at&&s.target_type==='worklog').map(s=>s.target_id));
  for(const t of data.tasks||[]){
   if(t.merged_into||t.status==='cancelled')continue;
   // A date this function filled earlier keeps following the work; any other value is left alone.
   const auto=t.auto_plan||(t.plan_basis==='실제 작업일'?{start_date:t.start_date,...(t.status==='completed'?{due_date:t.due_date}:{})}:{}),own=k=>!t[k]||t[k]===auto[k];
-  const days=(data.worklogs||[]).filter(w=>w.task_id===t.task_id&&w.performed_at_precision!=='unknown').map(w=>dayOf(w.performed_at)).filter(date).sort();
+  const days=(data.worklogs||[]).filter(w=>w.task_id===t.task_id&&w.performed_at_precision!=='unknown'&&!hidden.has(w.worklog_id)).map(w=>dayOf(w.performed_at)).filter(date).sort();
   const done=t.status==='completed'?dayOf(t.completed_at):'';
   const after={};
   const first=days[0]||done;
   if(first&&own('start_date')&&!personSet(data,t.task_id,'start_date')&&t.start_date!==first)after.start_date=first;
+  // A start this function filled from work that is now hidden or gone is cleared, not kept.
+  if(!first&&t.start_date&&t.start_date===auto.start_date&&!personSet(data,t.task_id,'start_date'))after.start_date=null;
   if(done&&own('due_date')&&!personSet(data,t.task_id,'due_date')&&t.due_date!==done)after.due_date=done;
   if(!done&&t.due_date&&t.due_date===auto.due_date&&!personSet(data,t.task_id,'due_date'))after.due_date=null;
-  const s=after.start_date||t.start_date,d=after.due_date||t.due_date;
+  const s='start_date' in after?after.start_date:t.start_date,d=after.due_date||t.due_date;
   if(s&&d&&s>d){delete after.start_date;if(t.start_date&&t.start_date>d)delete after.due_date;}
   if(!Object.keys(after).length)continue;
   const before=Object.fromEntries(Object.keys(after).map(k=>[k,t[k]??null]));
   // No version bump: a correction applies only its own fields, so a filled date is never lost.
-  const nextAuto={...auto,...after};if(after.due_date===null)delete nextAuto.due_date;
+  const nextAuto={...auto,...after};if(after.due_date===null)delete nextAuto.due_date;if(after.start_date===null)delete nextAuto.start_date;
   Object.assign(t,after,{plan_basis:'실제 작업일',auto_plan:nextAuto});
   (data.history||=[]).push({change_id:'plan-from-work-'+t.task_id+'-'+now,entity_type:'tasks',entity_id:t.task_id,before,after,actor_id:'system',applied_at:now,result:'applied',reason:'계획 기간을 실제 작업일로 채움'});
  }

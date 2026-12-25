@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { withUserScope, type UserScopedTx } from '@/lib/db/withUserScope';
 import { classificationReviews, resolveClassification } from './autoJudgmentReview';
+import { autoActionItems, hiddenSources, releaseHidden, undoAutoAction } from './reviewUndo';
 
 // Share only the ledger IDs. The referenced source and its contents remain private.
 function worklogReviewIds(dataset: object, visible: Set<string>) {
@@ -33,7 +34,7 @@ function worklogReviewIds(dataset: object, visible: Set<string>) {
 // The correction engine checks entity versions and appends human before/after history.
 const { makeView } = require('./upstream/server/core/view.cjs') as {
   makeView: (dataset: object) => Record<string, unknown> & {
-    projects: Array<{ id: string; name: string; tasks: Array<{ id: string; title: string; subtasks: {id:string}[] }> }>;
+    projects: Array<{ id: string; name: string; state?: string; tasks: Array<{ id: string; title: string; subtasks: {id:string}[] }> }>;
     correctionData: { persons: Array<{id:string; aliases?:string[]}>; tasks: Array<{ id: string; version: number }> };
   };
 };
@@ -174,14 +175,18 @@ type WorkView = ReturnType<typeof makeView> & {
   classificationReviews: Array<
     ReturnType<typeof classificationReviews>[number] | ReturnType<typeof missingWorkReviews>[number]
   >;
+  autoActions: ReturnType<typeof autoActionItems>;
+  hiddenSources: ReturnType<typeof hiddenSources>;
 };
 // A v6 task (planned/cancelled status or an assignment date) is asked by the progress question instead.
-const v6Task = (t: {status?: string; assigned_at?: string}) =>
-  t.status === 'planned' || t.status === 'cancelled' || !!t.assigned_at;
+// A task a person confirmed under way on its progress question (D01) is not asked again either.
+const v6Task = (t: {status?: string; assigned_at?: string; plan_confirmed_at?: string}) =>
+  t.status === 'planned' || t.status === 'cancelled' || !!t.assigned_at || !!t.plan_confirmed_at;
 export function missingWorkReviews(dataset: object, view = makeView(dataset)) {
-  const {tasks} = dataset as {tasks: {task_id:string;status?:string;version?:number;empty_work_ack?:string;assigned_at?:string}[]};
+  const {tasks} = dataset as {tasks: {task_id:string;status?:string;version?:number;empty_work_ack?:string;assigned_at?:string;plan_confirmed_at?:string}[]};
   const byId = new Map(tasks.map(t => [t.task_id, t]));
-  return view.projects.flatMap(p => p.tasks.flatMap(t => {
+  // A waiting project (진행 안 함) is out of the open list; its plans are not asked for work.
+  return view.projects.filter(p => p.state !== 'waiting').flatMap(p => p.tasks.flatMap(t => {
     const row = byId.get(t.id);
     if (!row || t.subtasks.length || v6Task(row) || (row.empty_work_ack === 'planned' && row.status !== 'completed')) return [];
     return [{id:'missing-work:'+t.id, version:row.version || 1, status:'open' as const,
@@ -228,6 +233,10 @@ export function getWorkView(userId: string, workspaceId: string, etag?: string |
       viewerConnected: members.some(m => m.id === userId),
       classificationReviews: [...classifications, ...missingWorkReviews(dataset, view)],
       worklogReviewIds: worklogReviewIds(dataset, visibleReviews),
+      // Confident consolidation changes a member can see and undo (D14).
+      autoActions: autoActionItems(dataset),
+      // Hidden material only an admin can show again (D04).
+      hiddenSources: role === 'admin' ? hiddenSources(dataset) : [],
       isExample,
       role,
       correctionReady: true,
@@ -251,7 +260,7 @@ async function requireConnected(tx: UserScopedTx, userId: string, workspaceId: s
 export function correctWork(userId: string, workspaceId: string, input: unknown) {
   return withUserScope(userId, async (tx) => {
     const request = input as { entity?: unknown; op?: unknown } | null;
-    const isReview = request?.entity === 'review' ||
+    const isReview = request?.entity === 'review' || request?.entity === 'auto-action' ||
       (request?.entity === 'task' && request.op === 'assign-missing');
     if (isReview) await requireConnected(tx, userId, workspaceId);
     const { dataset, role } = await workspaceData(tx, userId, workspaceId, true);
@@ -277,7 +286,9 @@ export function correctWork(userId: string, workspaceId: string, input: unknown)
       return {ok:true,id:row.id,version:row.version+1};
     }
     const update =
-      resolveClassification(dataset, input, userId, now) ??
+      releaseHidden(dataset, input, userId, now, role) ??
+      undoAutoAction(dataset, input, userId, now) ??
+      resolveClassification(dataset, input, userId, now, role) ??
       correct(dataset, input, userId, randomUUID(), now, false, role, isReview);
     const projectStateChange = answer?.entity === 'project' && answer.op === 'update' && answer.fields?.state !== undefined;
     if (!projectStateChange) fillPlansFromWork(update.dataset, now);

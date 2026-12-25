@@ -1,5 +1,5 @@
 "use strict";
-const { chromium } = require("../../app/node_modules/@playwright/test");
+const { chromium } = require("../../scripts/ontology-require.cjs").ontologyRequire("@playwright/test");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createPreview } = require("../../scripts/manager-preview.cjs");
@@ -125,7 +125,8 @@ async function main() {
   const output = path.resolve(__dirname, "../../.cache/manager-preview");
   fs.mkdirSync(output, { recursive: true });
   try {
-    for (const variant of ["local", "production"]) {
+    {
+      const variant = "local";
       const server = createPreview(variant);
       await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
       const page = await browser.newPage({
@@ -134,7 +135,7 @@ async function main() {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       try {
-        if (variant === "local") {
+        {
           await page.route("**/api/ax-manager/work*", async route => {
             const response = await route.fetch();
             if (response.status() === 304) return route.fulfill({ response });
@@ -151,7 +152,7 @@ async function main() {
         await page.goto("http://127.0.0.1:" + server.address().port);
         await page.locator("#main").waitFor({ state: "visible" });
         await page.getByText("프로젝트 관리장", { exact: true }).first().waitFor();
-        if (variant === "local") {
+        {
           await checkOverviewColumns(page);
           check(!(await page.locator(".weekly-report-section, [data-action='layout-stalled']").count()),
             "홈에 별도 주간 보고나 멈춤 버튼이 남았습니다");
@@ -195,11 +196,10 @@ async function main() {
           fullPage: true,
         });
         await page.locator('[data-action="project"][data-id="P-manager"]').first().click();
-        if (variant === "local")
           await page.locator(".gantt-resources").getByText(/AI 대화/).first().waitFor();
         await page.locator('[data-action="task"][data-task="T-mgr-weekly"]').first().click();
         await page.locator(".task-drawer").waitFor({ state: "visible" });
-        if (variant === "local") {
+        {
           const props = await drawerProperties(page);
           const want = {
             "계획 기간": "12/7 ~ 12/16",
@@ -211,7 +211,7 @@ async function main() {
           check(!("투입 일수" in props) && !("계획 투입" in props), "태스크 상세에 투입이 남아 있습니다");
           check(!(await page.locator(".task-drawer .date-pick").count()), "보기 전용 상세에 날짜 입력이 있습니다");
           const legend = await page.locator(".gantt-legend").first().innerText();
-          check(["실제 작업", "계획", "작업일"].every((w) => legend.includes(w)), "간트 범례가 없습니다: " + legend);
+          check(["기간", "계획", "작업일"].every((w) => legend.includes(w)), "간트 범례가 없습니다: " + legend);
         }
         await page.screenshot({
           path: path.join(output, variant + "-task.png"),
@@ -661,14 +661,24 @@ async function inlineEditing(browser) {
     };
     const row = (id) => page.locator(`[data-gantt-task="${id}"]`);
     await openProject("P-manager");
-    check((await row("T-mgr-ai").locator(".gantt-continue").count()) === 1, "진행 중 태스크가 오늘까지 이어지지 않습니다");
+    // One bar (기간): an open task's bar runs from its first work day to the today line.
+    const reach = (id) => row(id).evaluate((r) => {
+      const bars = r.querySelectorAll(".gantt-period"), line = r.querySelector(".today-line");
+      if (bars.length !== 1 || !line) return { bars: bars.length };
+      const b = bars[0].getBoundingClientRect(), l = line.getBoundingClientRect();
+      return { bars: 1, open: bars[0].dataset.open, gap: Math.round(b.right - (l.left + l.width / 2)), stripes: r.querySelectorAll(".gantt-continue").length };
+    });
+    const openReach = await reach("T-mgr-ai");
+    check(openReach.bars === 1 && openReach.open === "true" && Math.abs(openReach.gap) <= 2 && openReach.stripes === 0, "진행 중 태스크가 한 막대로 오늘까지 이어지지 않습니다: " + JSON.stringify(openReach));
     check((await row("T-mgr-ai").locator(".gantt-done").count()) === 0, "진행 중 태스크에 완료 표시가 있습니다");
     await openProject("P-search");
-    check((await row("T-search-index").locator(".gantt-continue").count()) === 0, "완료 태스크가 오늘까지 이어집니다");
+    const doneReach = await reach("T-search-index");
+    // Completed today (기준일) above: the bar ends on its completion day, never past the today line.
+    check(doneReach.bars === 1 && doneReach.open === "false" && doneReach.gap <= 2, "완료 태스크가 오늘 너머로 이어집니다: " + JSON.stringify(doneReach));
     check((await row("T-search-index").locator(".gantt-done, .plan-status.completed svg").count()) === 0, "완료 태스크에 중복 체크가 있습니다");
     const legend = page.locator(".gantt-legend").first();
     const labels = await legend.locator("span").allInnerTexts();
-    check(labels.join("|") === "실제 작업|완료|진행 중|계획|작업일", "간트 범례: " + labels);
+    check(labels.join("|") === "기간|완료|계획|작업일", "간트 범례: " + labels);
     const fill = (element) => {
       const style = getComputedStyle(element);
       return [style.backgroundColor, style.backgroundImage];
@@ -710,7 +720,9 @@ async function syncEverywhere(browser) {
           closed: chip("closed"),
           active: chip("active"),
           cap: gantt?.querySelectorAll(".gantt-done").length,
-          cont: gantt?.querySelectorAll(".gantt-continue").length,
+          // An open bar runs to today; completing it stops the bar (no second, striped bar).
+          cont: gantt?.querySelectorAll('.gantt-period[data-open="true"]').length + gantt?.querySelectorAll(".gantt-continue").length,
+          barEnd: Math.round(gantt?.querySelector(".gantt-period")?.getBoundingClientRect().right || 0),
           status: gantt?.querySelector(".plan-status")?.textContent.trim(),
           drawer: document.querySelector(".task-drawer .task-properties")?.textContent || "",
         };
@@ -729,6 +741,7 @@ async function syncEverywhere(browser) {
     check(n(after.progress, "완료") === n(before.progress, "완료") + 1, "프로젝트 완료 집계가 바뀌지 않았습니다");
     check(after.closed === before.closed && after.active === before.active, "태스크 완료가 프로젝트 개수를 바꿨습니다");
     check(after.cap === 0 && after.cont === 0, "간트 끝 표시: " + JSON.stringify(after));
+    check(after.barEnd > 0 && after.barEnd <= before.barEnd, "완료로 바꾼 뒤 막대가 늘어났습니다: " + before.barEnd + " → " + after.barEnd);
     check(after.status === "완료", "간트 상태: " + after.status);
     check(after.drawer.includes("완료일" + md), "상세 완료일: " + after.drawer);
     await drawer.locator("[data-inline-status]").selectOption("진행 중");

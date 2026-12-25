@@ -13,6 +13,8 @@ const KEY = {
   worklogs: 'worklog_id',
 } as const;
 const AUTOMATIC = 'system';
+// An optional note (e.g. the reason of an automatic consolidation) follows the change name.
+const because = (reason: string, note?: string) => (note ? reason + ' · ' + note : reason);
 
 type Ctx = { data: Snapshot; actor: string; now: string; reason: string; force?: boolean };
 
@@ -50,9 +52,10 @@ export function mergeTasks(
   into: string,
   actor: string,
   now: string,
+  note?: string,
 ): Snapshot {
   const next = structuredClone(data);
-  const ctx = { data: next, actor, now, reason: '태스크 합치기' };
+  const ctx = { data: next, actor, now, reason: because('태스크 합치기', note) };
   const target = find(next, 'tasks', into);
   if (!target) return next;
   const merged = new Set<unknown>();
@@ -157,10 +160,11 @@ export function mergeProjects(
   intoRequested: string,
   actor: string,
   now: string,
+  note?: string,
 ): Snapshot {
   const into = finalProject(data, intoRequested);
   const next = structuredClone(data);
-  const ctx = { data: next, actor, now, reason: '프로젝트 합치기' };
+  const ctx = { data: next, actor, now, reason: because('프로젝트 합치기', note) };
   if (find(data, 'projects', from)?.merged_into) return next;
   const src = find(next, 'projects', from),
     dst = find(next, 'projects', into);
@@ -200,11 +204,12 @@ export function moveTask(
   projectId: string,
   actor: string,
   now: string,
+  note?: string,
 ): Snapshot {
   const next = structuredClone(data);
   const t = find(next, 'tasks', taskId);
   if (t && find(next, 'projects', projectId))
-    apply({ data: next, actor, now, reason: '태스크 이동' }, 'tasks', t, {
+    apply({ data: next, actor, now, reason: because('태스크 이동', note) }, 'tasks', t, {
       project_id: projectId,
     });
   return next;
@@ -217,13 +222,43 @@ export function renameTask(
   summary: string,
   actor: string,
   now: string,
+  note?: string,
 ): Snapshot {
   const next = structuredClone(data);
   const t = find(next, 'tasks', taskId);
   if (t)
-    apply({ data: next, actor, now, reason: '태스크 이름 변경' }, 'tasks', t, { title, summary });
+    apply({ data: next, actor, now, reason: because('태스크 이름 변경', note) }, 'tasks', t, { title, summary });
   return next;
 }
+
+// A waiting project (진행 안 함) comes back only with real work: a dated worklog nobody hid,
+// performed after the Korean day it started waiting. Plan evidence alone never brings it back.
+export function resumeWaiting(data: Snapshot, projectId: string, now: string): Snapshot {
+  const p = find(data, 'projects', projectId);
+  const since = p?.state === 'waiting' ? koreanDay(p.waiting_at) : '';
+  if (!since) return data;
+  const taskIds = new Set(data.tasks.filter((t) => t.project_id === projectId).map((t) => t.task_id));
+  const hidden = new Set(
+    (data.suppressions ?? [])
+      .filter((s) => s.hidden === true && !s.released_at && s.target_type === 'worklog')
+      .map((s) => s.target_id),
+  );
+  const worked = data.worklogs.some(
+    (w) =>
+      (w.project_id === projectId || taskIds.has(w.task_id)) &&
+      w.performed_at_precision !== 'unknown' &&
+      !hidden.has(w.worklog_id) &&
+      koreanDay(w.performed_at) > since,
+  );
+  return worked ? setProjectState(data, projectId, 'active', AUTOMATIC, now, undefined, true) : data;
+}
+const koreanDay = (v: unknown) => {
+  const s = str(v);
+  if (!s || Number.isNaN(Date.parse(s))) return '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(s)
+    ? s
+    : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date(s));
+};
 
 export function setProjectState(
   data: Snapshot,
@@ -233,26 +268,34 @@ export function setProjectState(
   now: string,
   outcome?: string,
   force = false,
+  extra: { fields?: Row; reason?: string } = {},
 ): Snapshot {
   const next = structuredClone(data);
   const p = find(next, 'projects', projectId);
   if (!p) return next;
   const reopened = p.state === 'closed' && state === 'active';
+  // A waiting project (진행 안 함) goes back to active only by a person or by new dated work.
+  const resumed = p.state === 'waiting' && state === 'active';
   apply(
     {
       data: next,
       actor,
       now,
       force,
-      reason: reopened ? '새 근거로 다시 열림' : '프로젝트 상태 변경',
+      reason:
+        extra.reason ??
+        (reopened ? '새 근거로 다시 열림' : resumed && actor === AUTOMATIC ? '새 작업으로 다시 진행' : '프로젝트 상태 변경'),
     },
     'projects',
     p,
     {
       state,
       ...(state === 'closed' ? { closed_at: now } : {}),
+      ...(state === 'waiting' && p.state !== 'waiting' ? { waiting_at: now } : {}),
       ...(outcome !== undefined ? { outcome } : {}),
       ...(reopened ? { reopened_at: now } : {}),
+      ...(resumed ? { resumed_at: now } : {}),
+      ...extra.fields,
     },
   );
   return next;

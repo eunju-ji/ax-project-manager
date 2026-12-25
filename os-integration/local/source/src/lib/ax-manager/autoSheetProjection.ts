@@ -11,8 +11,11 @@ export const nativeTabs = {
     '지원·결정 필요',
     '프로젝트 폴더',
     '프로젝트 ID',
+    // Added after the first workbooks; the publisher appends these columns to an older tab.
+    '상태',
+    '사유',
   ],
-  '이번 주·다음 주': ['기간', '프로젝트', '할 일', '담당자', '시작일', '마감일', '업무 상태'],
+  '주간 보고': ['기간', '프로젝트', '할 일', '담당자', '시작일', '마감일', '업무 상태'],
   태스크: [
     '프로젝트',
     '할 일',
@@ -21,7 +24,7 @@ export const nativeTabs = {
     '시작일',
     '마감일',
     '상태',
-    '완료 기준',
+    '설명',
     '최근 작업일',
     '완료일',
     '완료 근거',
@@ -80,6 +83,13 @@ export const nativeTabs = {
 } as const;
 export type Tab = keyof typeof nativeTabs;
 export const tabNames = Object.keys(nativeTabs) as Tab[];
+/** Earlier titles of a tab or column. The publisher renames them in the team workbook. */
+export const legacyTabTitles: Partial<Record<Tab, string[]>> = { '주간 보고': ['이번 주·다음 주'] };
+export const legacyHeaders: Partial<Record<Tab, Record<string, string[]>>> = {
+  태스크: { 설명: ['완료 기준'] },
+};
+/** Columns added to a tab later. An older workbook without them gets them appended. */
+export const addedHeaders: Partial<Record<Tab, string[]>> = { '프로젝트 현황': ['상태', '사유'] };
 type Value = string | number | null;
 export type OutputRow = { key: string; cells: Value[] };
 type Raw = Record<string, unknown>;
@@ -105,6 +115,11 @@ type Project = {
   name: string;
   kind: string;
   owner: string;
+  state?: string;
+  closedAt?: string;
+  outcome?: string;
+  waitingAt?: string;
+  waitingReason?: string;
   tasks: Task[];
   files: {
     id: string;
@@ -135,19 +150,72 @@ const model = require('../../../public/ax-manager/model.js') as {
   weekRange(asOf: string): { start: string; end: string };
   weeklyReport(view: { projects: Project[] }, asOf: string): WeeklyReport;
   progress(project: Project, asOf: string): { done: number; total: number };
+  taskState(task: Task, asOf: string): string;
   nextTask(project: Project): Task | undefined;
   stageStates(project: Project, asOf: string): { stage: string; status: string }[];
   weekRecords(
     projects: Project[],
     range: { start: string; end: string },
   ): { subtask: Log; task: Task }[];
+  waitingReason(project: Project, format?: (day: string) => string): string;
 };
+const { kstMinute } = require('./kstTime.cjs') as { kstMinute(v?: string): string };
 const label = (v: unknown) => (typeof v === 'string' ? v : '');
 const records = (v: unknown): Raw[] => (Array.isArray(v) ? v : []);
 const obj = (v: unknown): Raw =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : {};
-const state = (v: unknown) =>
-  v === 'completed' ? '완료' : v === 'completion_proposed' ? '완료 확인 필요' : '진행 중';
+// Task state as the screen shows it (model.js taskState).
+const screenStates: Record<string, string> = {
+  completed: '완료',
+  active: '진행 중',
+  late: '지연',
+  needs_check: '확인 필요',
+  planned: '예정',
+  cancelled: '취소',
+};
+// Project state as the screen names it (판별-규칙 7절).
+const projectStates: Record<string, string> = {
+  active: '진행 중',
+  closing: '종료 검토 중',
+  paused: '보류',
+  closed: '종료',
+  waiting: '대기',
+};
+const projectReason = (p: Project) =>
+  p.state === 'waiting'
+    ? model.waitingReason(p, (d) => d)
+    : p.state === 'closed'
+      ? ['종료' + (model.day(p.closedAt) ? '(' + model.day(p.closedAt) + ')' : ''), p.outcome].filter(Boolean).join(' · ')
+      : '';
+const taskStateLabel = (t: Task, asOf: string) =>
+  screenStates[model.taskState(t, asOf)] ?? '진행 중';
+// A stored status in the change history has no date to judge lateness against.
+const storedState = (v: unknown) =>
+  v === 'completed' ? '완료' : v === 'cancelled' ? '취소' : v === 'planned' ? '예정' : '진행 중';
+const handled = (status: unknown) => status === 'decided' || status === 'resolved';
+const reviewState = (v: unknown) => (v === 'open' ? '요청' : handled(v) ? '처리 완료' : label(v));
+// reviewAnswer.ts and upstream correction.cjs record English reasons; the sheet shows Korean.
+const reasonLabels: Record<string, string> = {
+  'human classification decision': '사람이 분류함',
+  'human review answer': '검토 답변',
+  'human review correction': '검토 답변',
+  'human correction decide': '검토 답변',
+  'human correction reopen': '검토 다시 열기',
+  'human correction create': '사람이 추가함',
+  'human correction update': '사람이 수정함',
+  'human correction remove': '사람이 삭제함',
+  'human correction merge': '사람이 합침',
+  'human task removal': '사람이 삭제함',
+  'human person merge': '사람 합치기',
+  'human project merge': '프로젝트 합치기',
+};
+const reasonLabel = (reason: unknown, actor: unknown) => {
+  const text = label(reason);
+  if (reasonLabels[text]) return reasonLabels[text];
+  if (!text || /[가-힣]/.test(text)) return text;
+  return actor === 'system' ? '자동 처리' : '사람이 수정함';
+};
+const appliedAt = (v: unknown) => kstMinute(label(v)) || label(v);
 const dateCell = (v?: string): number | string => {
   const day = model.day(v);
   return day ? Date.parse(day + 'T00:00:00Z') / 86400000 + 25569 : '';
@@ -172,6 +240,9 @@ const historyFields: Record<string, string> = {
   summary: '요약',
   completion_basis: '완료 근거',
   eta: '종료 예정',
+  state: '프로젝트 상태',
+  plan_checked_at: '계획 확인',
+  progress_confirmed_at: '진행 확인',
 };
 export function projectSheet(dataset: object) {
   const raw = dataset as Raw;
@@ -243,12 +314,15 @@ export function projectSheet(dataset: object) {
       p.kind === 'hq' ? '본부 프로젝트' : p.kind === 'ops' ? 'AX운영' : '프로젝트',
       p.owner,
       stages.join(', '),
-      ratio.done + ' / ' + ratio.total,
+      // A waiting project is out of every completion count.
+      p.state === 'waiting' ? '' : ratio.done + ' / ' + ratio.total,
       [...new Set(deltas)].join('\n'),
       [next?.title, next?.weeklySummary].filter(Boolean).join('\n'),
       null,
       null,
       p.id,
+      projectStates[p.state ?? 'active'] ?? '진행 중',
+      projectReason(p),
     );
     for (const t of p.tasks) {
       tasks.set(t.id, { project: p, task: t });
@@ -265,7 +339,7 @@ export function projectSheet(dataset: object) {
         t.stage || '',
         dateCell(t.startDate),
         dateCell(t.dueDate),
-        state(t.status),
+        taskStateLabel(t, view.demoAsOf),
         t.detail || t.description || '',
         dateCell(dates.at(-1)),
         dateCell(t.completedAt),
@@ -301,12 +375,13 @@ export function projectSheet(dataset: object) {
     ['이번 주 완료', report.thisWeek.completed.map(pair)],
     ['이번 주 계속', report.thisWeek.continuing.map(pair)],
     ['이번 주 시작', report.thisWeek.starting.map(pair)],
-    ['멈춤', report.stalled.map(pair)],
+    // Not current and no work in 14 days: the screen calls this 확인 필요.
+    ['확인 필요', report.stalled.map(pair)],
   ];
   for (const [period, items] of periods)
     for (const { project: p, task: t } of items) {
       add(
-        '이번 주·다음 주',
+        '주간 보고',
         JSON.stringify([period, t.id]),
         period,
         p.name,
@@ -314,7 +389,7 @@ export function projectSheet(dataset: object) {
         taskOwners(t),
         dateCell(t.startDate),
         dateCell(t.dueDate),
-        state(t.status),
+        taskStateLabel(t, view.demoAsOf),
       );
     }
   const events = new Map(
@@ -415,7 +490,7 @@ export function projectSheet(dataset: object) {
         null,
         null,
         null,
-        r.status === 'decided' ? '처리 완료' : '요청',
+        handled(r.status) ? '처리 완료' : '요청',
         label(r.decision),
         id,
         label(r.subject_id),
@@ -430,12 +505,12 @@ export function projectSheet(dataset: object) {
       pair.project.name,
       pair.task.title,
       label(r.proposal) || '완료 여부 확인',
-      state(pair.task.status),
+      taskStateLabel(pair.task, view.demoAsOf),
       null,
       null,
       null,
       null,
-      r.status === 'decided' ? '처리 완료' : '요청',
+      handled(r.status) ? '처리 완료' : '요청',
       label(r.decision),
       id,
       pair.task.id,
@@ -485,7 +560,10 @@ export function projectSheet(dataset: object) {
     const fields = Object.keys(historyFields).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
     const humanValue = (field: string, value: unknown) => {
       if (value == null) return '';
-      if (field === 'status' && kind === 'tasks') return state(value);
+      if (field === 'status' && kind === 'tasks') return storedState(value);
+      if (field === 'status' && kind === 'reviews') return reviewState(value);
+      if (field === 'state' && kind === 'projects') return projectStates[label(value)] ?? label(value);
+      if (field === 'plan_checked_at' || field === 'progress_confirmed_at') return appliedAt(value);
       if (['assignee_id', 'performer_id'].includes(field)) return persons.get(value) || '';
       if (field === 'performer_ids' && Array.isArray(value)) return value.map(id => persons.get(id)).filter(Boolean).join(', ');
       if (field === 'project_id') return projects.get(label(value))?.name || '';
@@ -497,14 +575,14 @@ export function projectSheet(dataset: object) {
     add(
       '변경 이력',
       cid,
-      label(change.applied_at),
+      appliedAt(change.applied_at),
       projectName,
       label(row.title) || pair?.task.title || label(classification?.proposed_title) || projectName,
       fields.map((f) => historyFields[f]).join('\n') || '변경',
       diff(before),
       diff(after),
       persons.get(change.actor_id) || (change.actor_id === 'system' ? '시스템' : '팀원'),
-      label(change.reason),
+      reasonLabel(change.reason, change.actor_id),
       cid,
       kind === 'reviews' ? id : label(change.review_id),
     );

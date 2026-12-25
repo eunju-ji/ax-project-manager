@@ -14,7 +14,7 @@ merge_tasks: 같은 결과를 내는 태스크를 합친다. ids는 흡수될 �
 merge_projects: 같은 목표의 프로젝트를 합친다. ids는 흡수될 프로젝트, into는 남길 프로젝트다.
 move_task: 태스크가 다른 프로젝트의 목표에 속한다. ids는 태스크, into는 옮길 프로젝트다.
 rename_task: 태스크 이름·요약을 결과 단위로 다시 쓴다. ids는 태스크 하나, title과 summary를 넣는다.
-close_project: 끝이 있는 프로젝트(lifecycle oneoff)의 결과가 모두 나왔다. ids는 프로젝트 하나다. 사람에게 묻는 질문이 된다.
+close_project: 끝이 있는 프로젝트(lifecycle oneoff)의 결과가 모두 나왔다. ids는 프로젝트 하나다. 사람에게 묻는 질문이 된다. state가 waiting(진행하지 않기로 한 계획)인 프로젝트는 제안하지 않는다.
 예정 태스크의 7일 경과는 코드가 판정하므로 제안하지 않는다.
 
 [형식]

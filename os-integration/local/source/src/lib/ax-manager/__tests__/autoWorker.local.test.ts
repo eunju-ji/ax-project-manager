@@ -7,8 +7,6 @@ import { afterAll, expect, it, vi } from 'vitest';
 import { linkAccount, disconnect } from '../accountsRepo';
 import { listChatSpaces, saveChatSpaces } from '../chatSpaces';
 import { removeGithubAccount, saveGithubAccount } from '../githubRepo';
-import { linkGwsAccount } from '../gwsWorkAuth';
-import { publishTeamSheet } from '../autoSheet';
 import { getWorkView, correctWork, listWorkspaces, workspaceData } from '../work';
 import { projectSheet } from '../autoSheetProjection';
 import { withUserScope } from '@/lib/db/withUserScope';
@@ -74,21 +72,11 @@ const mocks = vi.hoisted(() => ({
   source: vi.fn(),
   model: vi.fn(),
   consolidateModel: vi.fn(),
-  gwsConnection: vi.fn(),
-  gwsPublish: vi.fn(),
 }));
 vi.mock('../autoSources', async (original) => ({
   ...(await original<typeof import('../autoSources')>()),
   collectSourcePage: mocks.source,
 }));
-vi.mock('../gwsSources', () => ({
-  collectGwsSourcePage: (...args: unknown[]) => mocks.source('gws-work', ...args),
-}));
-vi.mock('../gwsWorkAuth', async (original) => ({
-  ...(await original<typeof import('../gwsWorkAuth')>()),
-  gwsWorkConnection: mocks.gwsConnection,
-}));
-vi.mock('../gwsSheet', () => ({ publishGwsTeamSheet: mocks.gwsPublish }));
 vi.mock('../autoJudgmentModel', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../autoJudgmentModel')>()),
   requestJudgment: mocks.model,
@@ -102,7 +90,7 @@ vi.mock('@/lib/integrations/google/oauthTokens', async (importOriginal) => ({
   }),
 }));
 
-it.skipIf(!process.env.AX_AUTO_TEST_DB).each(['google', 'gws-work'])(
+it.skipIf(!process.env.AX_AUTO_TEST_DB).each(['google'])(
   'syncs a %s member and a GitHub member into the existing team and republishes a human correction',
   async (source) => {
     vi.clearAllMocks();
@@ -110,7 +98,6 @@ it.skipIf(!process.env.AX_AUTO_TEST_DB).each(['google', 'gws-work'])(
     expect([uri.hostname, uri.pathname]).toEqual(['127.0.0.1', '/ax_manager_auto_test']);
     vi.stubEnv('GOOGLE_TOKEN_CIPHER_KEY', Buffer.alloc(32, 7).toString('base64'));
     vi.stubEnv('AX_MANAGER_OUTPUT_SHEET_ID', sheetId);
-    vi.stubEnv('AX_MANAGER_GWS_MCP_URL', 'https://example.test/mcp');
     const sheet = mockGoogle();
     const admin = postgres(uri.href, { max: 1 });
     const a = randomUUID(),
@@ -137,42 +124,7 @@ it.skipIf(!process.env.AX_AUTO_TEST_DB).each(['google', 'gws-work'])(
       await admin`INSERT INTO ax_manager_workspaces(workspace_id,dataset) VALUES(${workspace},${admin.json(dataset)})`;
       await linkAccount(a, 'google-a', 'a@example.test', 'test-refresh');
       expect(await runNextSync()).toBe(false);
-      if (source === 'google') {
-        await linkAccount(a, 'google-a', 'a@example.test', 'test-refresh', true);
-      } else {
-        const gws = await linkGwsAccount(
-          a,
-          {
-            sub: 'google-a',
-            googleSubject: 'google-a',
-            email: 'a@example.test',
-            connectionId: 'account-a',
-            epoch: 1,
-          },
-          {
-            clientId: 'test-client',
-            resource: 'https://example.test/mcp',
-            refreshToken: 'test-refresh',
-          },
-        );
-        expect(gws).toBeDefined();
-        mocks.gwsConnection.mockResolvedValue({
-          email: 'a@example.test',
-          principal: 'users/google-a',
-          googleSubject: 'google-a',
-          epoch: 1,
-          connectionId: 'account-a',
-          access: 'local-test-only',
-          verify: async () => {},
-        });
-        mocks.gwsPublish.mockImplementation(async (data, access, target, connection, state) => {
-          expect(connection).toBe('account-a');
-          if (!state)
-            return { published: false, state: { pending: true }, outcome: '시트 승인 대기' };
-          await publishTeamSheet(data, access, target);
-          return { published: true, state: {}, outcome: '시트 반영 완료' };
-        });
-      }
+      await linkAccount(a, 'google-a', 'a@example.test', 'test-refresh', true);
       await saveGithubAccount(
         b,
         { githubId: '42', login: 'team-b' },
@@ -242,39 +194,6 @@ it.skipIf(!process.env.AX_AUTO_TEST_DB).each(['google', 'gws-work'])(
         FROM ax_manager_sync_jobs WHERE workspace_id=${workspace} AND kind='collect'`;
       expect(finished.map((row) => row.scheduled)).toEqual([true, true]);
       expect(await runNextSync()).toBe(false);
-      if (source === 'gws-work') {
-        const [publication] =
-          await admin`SELECT sheet_version, sheet_publisher_job FROM ax_manager_workspaces WHERE workspace_id=${workspace}`;
-        expect(publication.sheet_version).toBeNull();
-        expect(publication.sheet_publisher_job).toBeTruthy();
-        expect(mocks.gwsPublish).toHaveBeenCalledTimes(1);
-        const secondAccount = await linkGwsAccount(
-          b,
-          {
-            sub: 'google-b',
-            googleSubject: 'google-b',
-            email: 'b@example.test',
-            connectionId: 'account-b',
-            epoch: 1,
-          },
-          {
-            clientId: 'test-client',
-            resource: 'https://example.test/mcp',
-            refreshToken: 'other-refresh',
-          },
-        );
-        await admin`UPDATE ax_manager_sync_jobs SET ready_at=now()+interval '1 hour' WHERE google_id=${secondAccount} AND kind='collect'`;
-        // A real model may take longer than the publisher's 30-second polling interval.
-        // Exercise specifically the other member's turn while the first proposal is pending.
-        await admin`UPDATE ax_manager_sync_jobs SET ready_at=now()-interval '1 day' WHERE google_id=${secondAccount} AND kind='publish'`;
-        expect(await runNextSync()).toBe(true);
-        expect(mocks.gwsPublish).toHaveBeenCalledTimes(1);
-        const [other] =
-          await admin`SELECT outcome FROM ax_manager_sync_jobs WHERE google_id=${secondAccount} AND kind='publish'`;
-        expect(other.outcome).toContain('다른 팀원');
-        expect(await disconnect(a, secondAccount)).toHaveLength(0);
-        await disconnect(b, secondAccount);
-      }
       let view = await getWorkView(a, workspace);
       expect(view.projects).toHaveLength(1);
       expect(
@@ -331,38 +250,6 @@ it.skipIf(!process.env.AX_AUTO_TEST_DB).each(['google', 'gws-work'])(
         );
       const [google] =
         await admin`SELECT id FROM ax_manager_google_accounts WHERE user_id=${a} AND provider=${source}`;
-      if (source === 'gws-work') {
-        const [job] =
-          await admin`SELECT id FROM ax_manager_sync_jobs WHERE google_id=${google.id} AND kind='publish'`;
-        // The sheet API can take minutes. An overlapping UI correction must
-        // commit immediately and schedule a new projection of the edited data.
-        await admin`UPDATE ax_manager_workspaces SET sheet_version=NULL WHERE workspace_id=${workspace}`;
-        await admin`UPDATE ax_manager_sync_jobs SET ready_at=now() WHERE id=${job.id}`;
-        mocks.gwsPublish.mockImplementationOnce(async () => {
-          const latest = view.correctionData.tasks[0];
-          await correctWork(b, workspace, {
-            entity: 'task',
-            op: 'update',
-            id: latest.id,
-            version: latest.version,
-            fields: { title: '시트 게시 중 팀원이 수정한 제목' },
-          });
-          return { published: true, state: {}, outcome: '시트 반영 완료' };
-        });
-        expect(await runNextSync()).toBe(true);
-        expect((await getWorkView(b, workspace)).projects[0].tasks[0].title).toBe(
-          '시트 게시 중 팀원이 수정한 제목',
-        );
-        expect(await runNextSync()).toBe(true);
-        await admin`UPDATE ax_manager_workspaces SET sheet_publisher_job=${job.id} WHERE workspace_id=${workspace}`;
-        await admin`DELETE FROM workspace_members WHERE user_id=${a} AND workspace_id=${workspace}`;
-        await admin`UPDATE ax_manager_sync_jobs SET ready_at=now() WHERE id=${job.id}`;
-        expect(await runNextSync()).toBe(true);
-        const [team] =
-          await admin`SELECT sheet_publisher_job FROM ax_manager_workspaces WHERE workspace_id=${workspace}`;
-        expect(team.sheet_publisher_job).toBeNull();
-        expect((await getWorkView(b, workspace)).projects).toHaveLength(1);
-      }
       await disconnect(a, google.id);
       expect(await admin`SELECT id FROM ax_manager_sync_jobs WHERE user_id=${a}`).toHaveLength(0);
     } finally {
@@ -386,20 +273,8 @@ it.skipIf(!process.env.AX_AUTO_TEST_DB)(
       team = randomUUID(),
       example = randomUUID();
     vi.stubEnv('GOOGLE_TOKEN_CIPHER_KEY', Buffer.alloc(32, 7).toString('base64'));
-    vi.stubEnv('AX_MANAGER_GWS_MCP_URL', 'https://example.test/mcp');
     const join = (user: string) =>
-      linkGwsAccount(
-        user,
-        {
-          sub: user,
-          googleSubject: user,
-          connectionId: user,
-          email: user + '@example.test',
-          epoch: 1,
-        },
-        { clientId: 'client', resource: 'https://example.test/mcp', refreshToken: 'grant' },
-        true,
-      );
+      linkAccount(user, user, user + '@example.test', 'grant', 'verified-join');
     try {
       await admin`INSERT INTO users(id) VALUES(${a}),(${b})`;
       const [permissions] = await admin`SELECT

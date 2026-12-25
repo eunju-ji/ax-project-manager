@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { chromium } = require("../../app/node_modules/@playwright/test");
+const { chromium } = require("../../scripts/ontology-require.cjs").ontologyRequire("@playwright/test");
 const { createPreview } = require("../../scripts/manager-preview.cjs");
 const model = require("../local/source/public/ax-manager/model.js");
 

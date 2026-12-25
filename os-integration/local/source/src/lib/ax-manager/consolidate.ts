@@ -14,6 +14,7 @@ import {
   type Snapshot,
 } from './autoJudgment';
 import { digest, secret, str } from './judgmentChecks';
+import { proposalChoices, type ProposalType } from './judgmentOutcome';
 import { JudgmentRejected } from './judgmentRejected';
 import type { QuestionKind } from './ledgerTypes';
 import {
@@ -22,6 +23,7 @@ import {
   mergeTasks,
   moveTask,
   renameTask,
+  resumeWaiting,
   setProjectState,
 } from './projectOps';
 
@@ -190,18 +192,54 @@ function valid(data: Snapshot, a: ConsolidationAction, projectId: string, input:
         [...ids, a.into!].every((id) => id === projectId || tasksOf(data, id).length <= TASK_LIMIT)
         ? ids
         : null;
+    // A waiting project (진행 안 함) is already out of the open list; closing it is a person's call.
     case 'close_project':
-      return !scope.partial && ids.length === 1 && ids[0] === projectId && project(projectId) && !hq(ids[0]) ? ids : null;
+      return !scope.partial && ids.length === 1 && ids[0] === projectId && project(projectId) &&
+        !hq(ids[0]) && projectRow(data, projectId)?.state !== 'waiting' ? ids : null;
   }
 }
 
-function apply(data: Snapshot, a: ConsolidationAction, ids: string[], now: string) {
-  if (a.type === 'merge_tasks') return mergeTasks(data, ids, a.into!, AUTOMATIC, now);
+function change(data: Snapshot, a: ConsolidationAction, ids: string[], now: string) {
+  // The history names the change and the model's reason (D14).
+  const note = '자동 처리: ' + a.reason;
+  if (a.type === 'merge_tasks') return mergeTasks(data, ids, a.into!, AUTOMATIC, now, note);
   if (a.type === 'move_task')
-    return ids.reduce((d, id) => moveTask(d, id, a.into!, AUTOMATIC, now), data);
+    return ids.reduce((d, id) => moveTask(d, id, a.into!, AUTOMATIC, now, note), data);
   if (a.type === 'rename_task')
-    return renameTask(data, ids[0], a.title!, a.summary!, AUTOMATIC, now);
-  return ids.reduce((d, id) => mergeProjects(d, id, a.into!, AUTOMATIC, now), data);
+    return renameTask(data, ids[0], a.title!, a.summary!, AUTOMATIC, now, note);
+  return ids.reduce((d, id) => mergeProjects(d, id, a.into!, AUTOMATIC, now, note), data);
+}
+
+const AUTO_ACTION_LIMIT = 200;
+
+// A confident change is applied and listed in the review box as handled automatically. The
+// values it replaced are kept so a person can undo a move or rename (D14).
+function apply(data: Snapshot, a: ConsolidationAction, ids: string[], now: string, run?: string) {
+  const task = (id: string) => data.tasks.find((t) => t.task_id === id);
+  const before =
+    a.type === 'move_task'
+      ? Object.fromEntries(ids.map((id) => [id, { project_id: task(id)?.project_id ?? null }]))
+      : a.type === 'rename_task'
+        ? { [ids[0]]: { title: task(ids[0])?.title ?? null, summary: task(ids[0])?.summary ?? null } }
+        : {};
+  const record = {
+    action_id: proposalKey(a, ids),
+    type: a.type,
+    ids,
+    into: a.into,
+    title: a.title,
+    summary: a.summary,
+    label: proposalTitle(data, a, ids),
+    reason: a.reason,
+    confidence: a.confidence,
+    question_kind: a.type === 'merge_projects' ? 'new-project' : 'attribution',
+    before,
+    applied_at: now,
+    run_id: run,
+  };
+  const next = change(data, a, ids, now);
+  next.autoActions = [...(next.autoActions ?? []), record].slice(-AUTO_ACTION_LIMIT);
+  return next;
 }
 
 function nameOf(data: Snapshot, id?: string) {
@@ -347,6 +385,9 @@ function askAbout(
       title: proposalTitle(data, a, ids),
       proposal: a.reason,
       confidence: a.confidence,
+      // A proposal is answered by accepting it or keeping things as they are (D02).
+      choices:
+        a.type === 'close_project' ? undefined : [...proposalChoices[a.type as ProposalType]],
       extra: {
         proposed_action: { type: a.type, ids, into: a.into, title: a.title, summary: a.summary },
       },
@@ -358,6 +399,22 @@ function askAbout(
   if (a.type === 'close_project' && projectRow(next, ids[0])?.state === 'active')
     next = setProjectState(next, ids[0], 'closing', AUTOMATIC, now);
   return next;
+}
+
+const appliedBefore = (data: Snapshot, a: ConsolidationAction, ids: string[]) =>
+  (data.autoActions ?? []).some((r) => r.action_id === proposalKey(a, ids));
+
+const CHANGED_FIELDS: Partial<Record<ConsolidationAction['type'], string[]>> = {
+  move_task: ['project_id'],
+  rename_task: ['title', 'summary'],
+};
+
+function personPlaced(data: Snapshot, a: ConsolidationAction, ids: string[]) {
+  const fields = CHANGED_FIELDS[a.type] ?? [];
+  return ids.some((id) => {
+    const t = data.tasks.find((row) => row.task_id === id);
+    return !!t && fields.some((field) => guarded(data, t, 'tasks', field));
+  });
 }
 
 export function applyConsolidation(
@@ -376,6 +433,8 @@ export function applyConsolidation(
   for (const a of actions) {
     const ids = valid(next, a, projectId, input);
     if (!ids) continue;
+    // A change over a task a person edited is never applied automatically; it is asked instead.
+    let personal = personPlaced(next, a, ids);
     if (a.type === 'merge_tasks') {
       const members = new Set([...ids, a.into!]);
       const overlaps = next.reviews.some((r) => {
@@ -384,27 +443,174 @@ export function applyConsolidation(
           .filter((id) => id && members.has(id)).length >= 2;
       });
       if (overlaps) continue;
-      if (next.tasks.some((t) => members.has(str(t.task_id)) &&
-        Object.keys(t).some((field) => guarded(next, t, 'tasks', field)))) continue;
+      personal ||= next.tasks.some((t) => members.has(str(t.task_id)) &&
+        Object.keys(t).some((field) => guarded(next, t, 'tasks', field)));
     }
     if (partial && (slots <= 0 || a.confidence < AUTO_APPLY_CONFIDENCE)) continue;
-    const automatic = !partial && a.type !== 'close_project' && a.confidence >= AUTO_APPLY_CONFIDENCE;
+    const confident = !partial && a.type !== 'close_project' && a.confidence >= AUTO_APPLY_CONFIDENCE;
+    // A change applied before (even if undone) is not applied or asked again.
+    if (confident && appliedBefore(next, a, ids)) continue;
+    const automatic = confident && !personal;
     // A proposal already asked (open or answered) waits for, or keeps, the person's answer.
     if (automatic && next.reviews.some((r) => r.review_id === proposalKey(a, ids))) continue;
     if (partial) slots--;
-    next = automatic ? apply(next, a, ids, now) : askAbout(next, a, ids, now, run);
+    next = automatic ? apply(next, a, ids, now, run) : askAbout(next, a, ids, now, run);
+  }
+  return next;
+}
+
+const PLAN_CHECK_DAYS = 14;
+const kstDay = (v: unknown) => {
+  const s = str(v);
+  if (!s || Number.isNaN(Date.parse(s))) return '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(s)
+    ? s
+    : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date(s));
+};
+// Calendar days between two Korean dates (YYYY-MM-DD).
+const dayGap = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
+const mdDay = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
+
+// A start date a person or a plan gave. A start filled from actual work (plan_basis
+// '실제 작업일', auto_plan) is not a planned start.
+function plannedStart(t: Row) {
+  const start = kstDay(t.start_date);
+  if (!start) return '';
+  const auto = (t.auto_plan && typeof t.auto_plan === 'object' ? t.auto_plan : null) as Row | null;
+  const filled = auto ? str(auto.start_date) : t.plan_basis === '실제 작업일' ? str(t.start_date) : '';
+  return filled && filled === str(t.start_date) ? '' : start;
+}
+
+const visibleWork = (data: Snapshot, projectId: string) => {
+  const taskIds = new Set(data.tasks.filter((t) => t.project_id === projectId).map((t) => t.task_id));
+  const hidden = new Set(
+    (data.suppressions ?? [])
+      .filter((s) => s.hidden === true && !s.released_at && s.target_type === 'worklog')
+      .map((s) => s.target_id),
+  );
+  return data.worklogs.filter(
+    (w) => (w.project_id === projectId || taskIds.has(w.task_id)) && !hidden.has(w.worklog_id),
+  );
+};
+
+// A person decided the state (an answer or a correction). Creating the project is not deciding it.
+const stateSetByPerson = (data: Snapshot, p: Row) =>
+  data.history.some(
+    (h) =>
+      h.entity_type === 'projects' &&
+      h.entity_id === p.project_id &&
+      h.actor_id !== 'system' &&
+      h.result !== 'rejected' &&
+      !!h.before &&
+      JSON.stringify((h.before as Row).state) !== JSON.stringify((h.after as Row | null)?.state),
+  );
+
+// A one-off plan with no work recorded at all: no visible worklog (an undated one counts as
+// work) and no completed task. 본부 프로젝트 are included.
+function planOnlyProject(data: Snapshot, p: Row) {
+  const projectId = str(p.project_id);
+  if (!liveProject(data, p) || p.lifecycle !== 'oneoff' || p.state !== 'active') return null;
+  if (stateSetByPerson(data, p)) return null;
+  const tasks = tasksOf(data, projectId).filter((t) => t.status !== 'cancelled');
+  if (!tasks.length || tasks.some((t) => t.status === 'completed')) return null;
+  if (visibleWork(data, projectId).length) return null;
+  return tasks;
+}
+
+// The day the plan check counts from: '' while a planned start is today or later, or when no
+// date a plan or a person gave is known. Collection and judgment times never count.
+export function planCheckBasis(p: Row, tasks: Row[], today: string) {
+  const starts = tasks.map(plannedStart).filter(Boolean).sort();
+  if (starts.length && today <= starts[0]) return '';
+  return [
+    ...tasks.flatMap((t) => [t.planned_reason_at, t.assigned_at, t.plan_confirmed_at, t.empty_work_ack_at]),
+    p.plan_checked_at,
+    p.progress_confirmed_at,
+  ]
+    .map(kstDay)
+    .filter((d) => d && d <= today)
+    .sort()
+    .at(-1) ?? '';
+}
+
+const settle = (next: Snapshot, r: Row, now: string, run?: string) =>
+  saveRow(
+    next,
+    'reviews',
+    str(r.review_id),
+    { status: 'resolved', decision: '근거 확인' },
+    { run, now, basis: [], confidence: 1, reason: 'AX 관리장 회차 끝 정리' },
+  );
+
+function planEvidence(data: Snapshot, tasks: Row[]) {
+  const keys = [
+    ...new Set(
+      tasks.flatMap((t) => [str(t.planned_reason_source_key), str(t.assignment_proof)]).filter(Boolean),
+    ),
+  ];
+  const rows = keys.map((key) => evidenceRow(data, key));
+  return (rows.length ? rows : taskEvidence(data, tasks.map((t) => str(t.task_id)))).slice(0, MAX_EVIDENCE);
+}
+
+// A one-off plan with no work for more than fourteen days after its last confirmed plan date
+// (Korean calendar days) gets one plan-check question. An open one is settled once work, a
+// newer plan date or another state makes it moot. Waits for the first backfill like stalePlans.
+export function planChecks(data: Snapshot, now: string, backfillDone: boolean, run?: string) {
+  // Work recorded by a person or shown again since the last round brings a waiting project back.
+  let resumed = data;
+  for (const p of data.projects) resumed = resumeWaiting(resumed, str(p.project_id), now);
+  if (!backfillDone) return resumed;
+  const next = structuredClone(resumed);
+  const today = kstDay(now);
+  for (const p of next.projects) {
+    const projectId = str(p.project_id);
+    const tasks = planOnlyProject(next, p);
+    const basis = tasks ? planCheckBasis(p, tasks, today) : '';
+    const due = !!basis && dayGap(basis, today) > PLAN_CHECK_DAYS;
+    const open = next.reviews.filter(
+      (r) => r.status === 'open' && r.question_kind === 'plan-check' && r.subject_id === projectId,
+    );
+    for (const r of open) if (!due) settle(next, r, now, run);
+    if (!due || open.length) continue;
+    // A question settled by evidence that later went away (hidden work, a moved start) is
+    // asked again under the same basis day; an answered one is not.
+    const keyOf = (n: number) =>
+      reviewKey(JSON.stringify(n ? ['plan-check', projectId, basis, n] : ['plan-check', projectId, basis]));
+    let n = 0;
+    while (next.reviews.some((r) => r.review_id === keyOf(n) && r.status === 'resolved')) n++;
+    ask(
+      next,
+      {
+        key: keyOf(n),
+        evidence: planEvidence(next, tasks!),
+        kind: 'plan-check',
+        project: projectId,
+        title: ('계획 확인: ' + str(p.name)).slice(0, 120),
+        proposal: `${mdDay(basis)} 계획 확인 후 ${dayGap(basis, today)}일 동안 작업 내역이 없습니다. 이 계획을 계속 추진하나요?`,
+        confidence: 1,
+        extra: { plan_basis_day: basis },
+      },
+      now,
+      run,
+    );
   }
   return next;
 }
 
 // Questions planned tasks that have had no evidence for seven days. Waits until every
 // connected account finished its first backfill, so missing history is not mistaken for idleness.
+// A waiting project is not asked, a one-off plan with no work is asked one plan-check instead,
+// and a planned start today or later is waited for.
 export function stalePlans(data: Snapshot, now: string, backfillDone: boolean, run?: string) {
   if (!backfillDone) return data;
   const next = structuredClone(data);
+  const today = kstDay(now);
+  const project = (t: Row) => data.projects.find((p) => p.project_id === t.project_id);
   for (const t of next.tasks) {
     if (!liveTask(t) || hiddenTask(data, t.task_id)) continue;
     const taskId = str(t.task_id);
+    // An in-progress or completed task is not asked the seven-day question (an answer of
+    // 진행 중 included); a progress question still open about it is settled.
     if (t.status === 'in_progress' || t.status === 'completed') {
       for (const r of next.reviews.filter(
         (r) => r.status === 'open' && r.question_kind === 'progress' && r.subject_id === taskId,
@@ -427,6 +633,18 @@ export function stalePlans(data: Snapshot, now: string, backfillDone: boolean, r
     const since = str(t.plan_confirmed_at) || str(t.assigned_at);
     if (t.status !== 'planned' || !since || !(elapsed(now, since) > STALE_PLAN_DAYS * DAY))
       continue;
+    const home = project(t);
+    // A waiting project and a one-off plan with no work (asked one plan check instead) get no
+    // task progress question; one still open from before is settled.
+    if (home?.state === 'waiting' || (home && planOnlyProject(data, home))) {
+      for (const r of next.reviews.filter(
+        (r) => r.status === 'open' && r.question_kind === 'progress' && r.subject_id === taskId,
+      ))
+        settle(next, r, now, run);
+      continue;
+    }
+    const start = plannedStart(t);
+    if (start && today <= start) continue;
     if (openQuestion(next, 'progress', taskId)) continue;
     ask(
       next,
@@ -450,25 +668,58 @@ export function stalePlans(data: Snapshot, now: string, backfillDone: boolean, r
   return next;
 }
 
+// The last work day comes only from dated worklogs a person can see: an undated record or one
+// a review answer hid is not work on that day.
 function lastWork(data: Snapshot, projectId: string) {
   const taskIds = new Set(
     data.tasks.filter((t) => t.project_id === projectId).map((t) => t.task_id),
   );
+  const hidden = new Set(
+    (data.suppressions ?? [])
+      .filter((s) => s.hidden === true && !s.released_at && s.target_type === 'worklog')
+      .map((s) => s.target_id),
+  );
   const dates = data.worklogs
     .filter((w) => w.project_id === projectId || taskIds.has(w.task_id))
+    .filter((w) => w.performed_at_precision !== 'unknown' && !hidden.has(w.worklog_id))
     .map((w) => str(w.performed_at))
     .filter((d) => !Number.isNaN(Date.parse(d)))
     .sort();
   return dates.at(-1);
 }
 
+// A 본부 프로젝트 the system moved to `closing` before hq projects were excluded goes back to
+// active and its closing question is settled. A state a person set is left alone.
+function reopenHq(data: Snapshot, p: Row, now: string, run?: string): Snapshot {
+  const projectId = str(p.project_id);
+  if (p.state !== 'closing' || p.merged_into || guarded(data, p, 'projects', 'state')) return data;
+  const next = setProjectState(data, projectId, 'active', AUTOMATIC, now);
+  for (const r of next.reviews.filter(
+    (r) => r.status === 'open' && r.question_kind === 'close-project' && r.subject_id === projectId,
+  ))
+    saveRow(
+      next,
+      'reviews',
+      str(r.review_id),
+      { status: 'resolved', decision: '근거 확인' },
+      { run, now, basis: [], confidence: 1, reason: 'AX 관리장 회차 끝 정리' },
+    );
+  return next;
+}
+
 // One-off projects whose live tasks are all done, or idle for fourteen days, move to
-// `closing` and get a close-project question. A state a person set is left alone.
+// `closing` and get a close-project question. A state a person set is left alone. Only an
+// admin closes a 본부 프로젝트 (hq), so it is never a candidate.
 export function closeCandidates(data: Snapshot, now: string, run?: string): Snapshot {
   let next = structuredClone(data);
   for (const p of data.projects) {
     const projectId = str(p.project_id);
-    if (!liveProject(data, p) || p.lifecycle !== 'oneoff' || p.state !== 'active') continue;
+    if (p.kind === 'hq') {
+      next = reopenHq(next, p, now, run);
+      continue;
+    }
+    if (!liveProject(data, p)) continue;
+    if (p.lifecycle !== 'oneoff' || p.state !== 'active') continue;
     if (guarded(data, p, 'projects', 'state')) continue;
     const tasks = tasksOf(data, projectId).filter((t) => t.status !== 'cancelled');
     if (!tasks.length) continue;
@@ -581,7 +832,12 @@ export async function consolidate(
       break;
     }
   }
-  next = stalePlans(closeCandidates(next, now, run), now, backfillDone, run);
+  next = planChecks(
+    stalePlans(closeCandidates(next, now, run), now, backfillDone, run),
+    now,
+    backfillDone,
+    run,
+  );
   if (!Object.keys(cursors).length && isDeepStrictEqual(next, start)) return data;
   next.runs.push({
     run_id: run,
@@ -591,7 +847,7 @@ export async function consolidate(
     consolidation: model,
     ...(Object.keys(cursors).length > 0 && { task_cursors: cursors }),
     model_provider: process.env.AX_MANAGER_AI_PROVIDER || 'ollama',
-    rules_version: 'ax-team-v7',
+    rules_version: 'ax-team-v8',
   });
   return next;
 }

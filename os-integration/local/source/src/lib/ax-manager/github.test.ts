@@ -5,19 +5,16 @@ import {
   githubAudience,
   githubCookie,
   githubCallback,
-  parseIssueUrl,
   exchangeGithub,
   githubHasRepositories,
 } from './githubApi';
 import { GET as connect, POST as teamConnect } from '@/app/api/ax-manager/github/connect/route';
 import { GET as callback } from '@/app/api/ax-manager/github/callback/route';
-import { POST as share } from '@/app/api/ax-manager/github/[id]/issue/route';
 
 const mocks = vi.hoisted(() => ({
   user: vi.fn(),
   save: vi.fn(),
   active: vi.fn(),
-  work: vi.fn(),
   scope: vi.fn(),
   fetch: vi.fn(),
 }));
@@ -29,34 +26,13 @@ vi.mock('./githubRepo', () => ({
   saveGithubAccount: mocks.save,
   activeGithubAccount: mocks.active,
 }));
-vi.mock('./importWork', () => ({ importTeamWork: mocks.work }));
 vi.mock('@/lib/db/withUserScope', () => ({ withUserScope: mocks.scope }));
 const id = '00000000-0000-4000-a000-000000000001';
-const url = 'https://github.com/ax/team/issues/7';
-const issue = {
-  node_id: 'I_7',
-  title: '회의 일정',
-  state: 'open',
-  html_url: url,
-  assignees: [{ id: 7, login: 'test' }],
-  body: 'private',
-};
-const check = vi.fn();
 const req = (path: string) => new NextRequest('http://localhost:3000' + path);
-function issueRequest(input: object) {
-  return share(
-    new NextRequest('http://localhost:3000/api/ax-manager/github/' + id + '/issue', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    }),
-    { params: { id } },
-  );
-}
 
 beforeEach(() => {
   mocks.user.mockResolvedValue({ id: 'owner', name: 'OS 사용자' });
   mocks.scope.mockImplementation((_id, verify) => verify({}));
-  mocks.active.mockResolvedValue({ access: 'ghu_test', githubId: '7', verifyConnection: check });
   vi.stubEnv('AX_GITHUB_CLIENT_ID', 'client');
   vi.stubEnv('AX_GITHUB_CLIENT_SECRET', 'secret');
   vi.stubEnv('NEXTAUTH_SECRET', 'sign');
@@ -70,7 +46,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('AX GitHub account and issue sharing', () => {
+describe('AX GitHub account connection', () => {
   it('uses consent bound to user, provider and browser, with no repository write scope', async () => {
     const res = await connect(req('/api/ax-manager/github/connect'));
     const target = new URL(res.headers.get('location')!);
@@ -149,11 +125,9 @@ describe('AX GitHub account and issue sharing', () => {
       expect.objectContaining({ refresh: 'ghr_test' }),
     );
   });
-  it('rejects broad OAuth App tokens and non-GitHub issue URLs', async () => {
+  it('rejects broad OAuth App tokens', async () => {
     mocks.fetch.mockResolvedValueOnce(Response.json({ access_token: 'gho_other' }));
     await expect(exchangeGithub({ code: 'test' })).rejects.toMatchObject({ status: 403 });
-    expect(() => parseIssueUrl('https://not-github.test/ax/team/issues/7')).toThrow();
-    expect(() => parseIssueUrl('https://github.com/ax/../issues/7')).toThrow();
   });
   it('returns team consent to the account that needs the installation check', async () => {
     const consent = startConsent('owner', 'sign', githubAudience + '.team');
@@ -175,66 +149,5 @@ describe('AX GitHub account and issue sharing', () => {
       )
       .mockResolvedValueOnce(Response.json({ repositories: [{ id: 9 }] }));
     expect(await githubHasRepositories('token')).toBe(true);
-  });
-  it('previews only minimal fields and re-reads before publishing a selected issue', async () => {
-    const closed = { ...issue, state: 'closed', closed_at: '2026-10-12T04:30:00Z' };
-    mocks.fetch.mockImplementation(() => Promise.resolve(Response.json(closed)));
-    const preview = await (await issueRequest({ action: 'preview', url })).json();
-    expect(preview.issue).not.toHaveProperty('body');
-    expect(preview.issue.assignee).toBe('OS 사용자');
-    expect(check).toHaveBeenCalledOnce();
-    expect(mocks.work).not.toHaveBeenCalled();
-    mocks.work.mockResolvedValue({ added: 1, skipped: 0 });
-    const result = await issueRequest({
-      action: 'publish',
-      url,
-      workspaceId: id,
-      project: 'AX',
-      version: preview.version,
-      title: 'other',
-    });
-    expect(result.status).toBe(200);
-    expect(mocks.active).toHaveBeenCalledWith('owner', id);
-    expect(mocks.work).toHaveBeenCalledWith(
-      'owner',
-      id,
-      [
-        expect.objectContaining({
-          title: issue.title,
-          provider: 'github',
-          completedAt: '2026-10-12',
-          sourceId: 'I_7',
-          assigneeIsActor: true,
-        }),
-      ],
-      check,
-    );
-    expect(mocks.fetch).toHaveBeenCalledTimes(2);
-  });
-  it('omits an external assignee from the import preview', async () => {
-    mocks.fetch.mockResolvedValueOnce(
-      Response.json({
-        ...issue,
-        assignees: [{ id: 21, login: 'other' }],
-        assignee: { id: 21, login: 'other' },
-      }),
-    );
-    const preview = await (await issueRequest({ action: 'preview', url })).json();
-    expect(preview.issue.assignee).toBeUndefined();
-    expect(JSON.stringify(preview)).not.toContain('other');
-  });
-  it('requires re-preview after an issue changed and skips denied requests', async () => {
-    mocks.fetch.mockResolvedValueOnce(Response.json(issue));
-    const changed = await issueRequest({
-      action: 'publish',
-      url,
-      workspaceId: id,
-      project: 'AX',
-      version: 'stale',
-    });
-    expect(changed.status).toBe(409);
-    mocks.user.mockResolvedValue(null);
-    expect((await issueRequest({ action: 'preview', url })).status).toBe(401);
-    expect(mocks.work).not.toHaveBeenCalled();
   });
 });

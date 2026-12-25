@@ -99,7 +99,7 @@ test('이전 검토의 명시적인 예정 응답은 작업으로 집계하지 �
 });
 
 test('예정 근거와 실제 작업을 서랍에서 구분한다', async () => {
-  const { chromium } = require('../../app/node_modules/@playwright/test');
+  const { chromium } = require("../../scripts/ontology-require.cjs").ontologyRequire("@playwright/test");
   const { createPreview } = require('../../scripts/manager-preview.cjs');
   const server = createPreview('local');
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -143,7 +143,7 @@ test('예정 근거와 실제 작업을 서랍에서 구분한다', async () => 
 });
 
 test('로컬 원장 옵션은 현재 서랍의 확정 근거 링크 하나만 허용한다', async () => {
-  const { chromium } = require('../../app/node_modules/@playwright/test');
+  const { chromium } = require("../../scripts/ontology-require.cjs").ontologyRequire("@playwright/test");
   const { linkGuard } = require('../../scripts/preview-shell.cjs');
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   try {

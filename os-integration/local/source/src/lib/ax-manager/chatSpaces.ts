@@ -3,8 +3,6 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { withUserScope, type UserScopedTx } from '@/lib/db/withUserScope';
 import { googleConnection } from './googleWorkImport';
-import { callGwsTool } from './gwsTransport';
-import { gwsWorkConnection } from './gwsWorkAuth';
 
 const spaceName = z.string().regex(/^spaces\/[A-Za-z0-9_-]{1,256}$/);
 const room = z.object({
@@ -33,79 +31,43 @@ const unavailable =
 
 async function settings(tx: UserScopedTx, user: string, id: string, lock = false) {
   const [row] = await tx.execute<{
-    provider: 'google' | 'gws-work';
     grant: string;
     selected: string[];
   }>(sql`
-    SELECT provider, grant_id AS grant, chat_spaces AS selected FROM ax_manager_google_accounts
+    SELECT grant_id AS grant, chat_spaces AS selected FROM ax_manager_google_accounts
     WHERE id=${id} AND user_id=${user} ${lock ? sql`FOR UPDATE` : sql``}`);
   if (!row) throw new SpaceSelectionError('연결된 업무 계정을 찾을 수 없습니다.', 404);
   const revision = createHash('sha256')
     .update(JSON.stringify([id, row.grant, row.selected]))
     .digest('hex');
-  return { provider: row.provider, selected: row.selected, revision };
+  return { selected: row.selected, revision };
 }
 
 const googlePage = z.object({
   spaces: z.array(room).optional(),
   nextPageToken: z.string().min(1).nullish(),
 });
-const gwsPage = z.object({
-  ok: z.literal(true),
-  data: z.object({
-    items: z.array(room),
-    nextCursor: z.string().min(1).nullable(),
-    coverage: z.object({ state: z.enum(['page', 'completeForQuery']) }),
-    meta: z.object({
-      state: z.literal('fresh'),
-      issues: z.array(z.unknown()).max(0),
-      binding: z.object({ googleSubject: z.string(), connectionId: z.string(), epoch: z.number() }),
-    }),
-  }),
-});
-
-async function discover(user: string, id: string, provider: 'google' | 'gws-work') {
-  const conn =
-    provider === 'google'
-      ? { provider: 'google' as const, ...(await googleConnection(user, id)) }
-      : { provider: 'gws-work' as const, ...(await gwsWorkConnection(user, id)) };
+async function discover(user: string, id: string) {
+  const conn = await googleConnection(user, id);
   const cursorHistory = new Set<string>();
   const rooms = new Map<string, { name: string; displayName: string }>();
   let cursor: string | null = null;
   do {
-    let items: z.infer<typeof room>[];
-    if (conn.provider === 'gws-work') {
-      const reply = await callGwsTool(conn.access, 'artiws_gws_read', {
-        operation: 'chat.spaces.list',
-        input: { limit: 30, includeReadState: false, ...(cursor ? { cursor } : {}) },
-      });
-      const { data } = gwsPage.parse(reply);
-      const { binding } = data.meta;
-      if (
-        binding.connectionId !== conn.connectionId ||
-        binding.googleSubject !== conn.googleSubject ||
-        binding.epoch !== conn.epoch
-      )
-        throw changed();
-      items = data.items;
-      cursor = data.nextCursor;
-    } else {
-      const url = new URL('https://chat.googleapis.com/v1/spaces');
-      url.searchParams.set('pageSize', '100');
-      url.searchParams.set('filter', 'spaceType = "SPACE"');
-      url.searchParams.set('fields', 'nextPageToken,spaces(name,displayName,spaceType)');
-      if (cursor) url.searchParams.set('pageToken', cursor);
-      const res = await fetch(url, {
-        headers: { Authorization: 'Bearer ' + conn.access },
-        redirect: 'error',
-        cache: 'no-store',
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) throw new SpaceSelectionError(unavailable, 502);
-      const page = googlePage.parse(await res.json());
-      items = page.spaces ?? [];
-      cursor = page.nextPageToken ?? null;
-    }
+    const url = new URL('https://chat.googleapis.com/v1/spaces');
+    url.searchParams.set('pageSize', '100');
+    url.searchParams.set('filter', 'spaceType = "SPACE"');
+    url.searchParams.set('fields', 'nextPageToken,spaces(name,displayName,spaceType)');
+    if (cursor) url.searchParams.set('pageToken', cursor);
+    const res = await fetch(url, {
+      headers: { Authorization: 'Bearer ' + conn.access },
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new SpaceSelectionError(unavailable, 502);
+    const page = googlePage.parse(await res.json());
+    const items = page.spaces ?? [];
+    cursor = page.nextPageToken ?? null;
     for (const item of items) {
       if (item.spaceType === 'SPACE' && spaceName.safeParse(item.name).success) {
         rooms.set(item.name, {
@@ -124,7 +86,7 @@ export async function listChatSpaces(user: string, id: string) {
   const snapshot = await withUserScope(user, (tx) => settings(tx, user, id));
   let catalog: Awaited<ReturnType<typeof discover>>;
   try {
-    catalog = await discover(user, id, snapshot.provider);
+    catalog = await discover(user, id);
   } catch {
     // The owner can still withdraw consent while the provider is offline.
     return {
@@ -155,7 +117,7 @@ export async function saveChatSpaces(
   const snapshot = await withUserScope(user, (tx) => settings(tx, user, id));
   if (snapshot.revision !== input.revision) throw changed();
   const selected = [...new Set(input.selected)].sort();
-  const catalog = selected.length ? await discover(user, id, snapshot.provider) : null;
+  const catalog = selected.length ? await discover(user, id) : null;
   if (selected.some((name) => !catalog?.rooms.has(name))) {
     throw new SpaceSelectionError(
       '이 계정에서 선택할 수 없는 Chat 공간이 있습니다. 목록을 다시 불러오세요.',

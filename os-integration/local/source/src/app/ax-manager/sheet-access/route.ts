@@ -32,11 +32,11 @@ export async function GET(req: NextRequest) {
   const key = process.env.AX_MANAGER_PICKER_API_KEY?.trim();
   const ready = Boolean(appId && key);
   const html = `<!doctype html><html lang="ko"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>관리장 편집 연결</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>시트 반영 계정으로 지정 (관리자)</title>
 <main data-file="${sheetId}" data-scope="${fileEditScope}" data-account="${attribute(String(account.email))}"
  data-client="${attribute(clientId)}" data-app="${appId || ''}" data-key="${attribute(key || '')}">
-<h1>관리장 한 파일 편집 연결</h1><p>${attribute(String(account.email))} 계정으로 AX팀 프로젝트 관리장을 선택하세요.</p>
-<button id="choose" disabled>관리장 선택</button>
+<h1>시트 반영 계정으로 지정 (관리자)</h1><p>OS가 ${attribute(String(account.email))} 계정으로 AX팀 관리장 시트를 갱신합니다. 팀원은 설정하지 않아도 됩니다.</p>
+<button id="choose" disabled>AX팀 관리장 시트 선택</button>
 <p id="status" role="status">${ready ? 'Google 파일 선택기를 불러오는 중입니다.' : 'Google 파일 선택기 설정이 필요합니다. 관리장 운영자에게 문의하세요.'}</p>
 <a href="/ax-manager?view=accounts&amp;account=${encodeURIComponent(String(account.id))}">업무 계정으로 돌아가기</a></main>
 ${ready ? '<script defer src="https://accounts.google.com/gsi/client"></script><script defer src="https://apis.google.com/js/api.js"></script><script defer src="/ax-manager/sheet-picker.js"></script>' : ''}</html>`;

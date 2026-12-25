@@ -54,6 +54,28 @@ describe('taskState (design 8)', () => {
     ).toBe('planned');
   });
 
+  it('a planned task whose start date is still ahead stays planned, however old the plan is', () => {
+    expect(
+      model.taskState(
+        task({ status: 'planned', assignedAt: '2026-11-01', startDate: '2027-01-10' }),
+        asOf,
+      ),
+    ).toBe('planned');
+    // Like the server progress question, the start day itself still waits; the day after, the 7-day rule applies.
+    expect(
+      model.taskState(
+        task({ status: 'planned', assignedAt: '2026-11-01', startDate: asOf }),
+        asOf,
+      ),
+    ).toBe('planned');
+    expect(
+      model.taskState(
+        task({ status: 'planned', assignedAt: '2026-11-01', startDate: '2026-12-08' }),
+        asOf,
+      ),
+    ).toBe('needs_check');
+  });
+
   it('work makes a task active, and late once its due date passed', () => {
     expect(model.taskState(task({ status: 'in_progress', subtasks: [work('2026-12-08')] }), asOf)).toBe(
       'active',
@@ -223,6 +245,8 @@ describe('missingWorkReviews', () => {
       tasks: [
         { task_id: 'v6', project_id: 'open', title: '배정된 일', status: 'planned', assigned_at: '2026-12-01', run_id: 'r' },
         { task_id: 'legacy', project_id: 'open', title: '옛 일', status: 'in_progress', run_id: 'r' },
+        // Answered 진행 중 on its progress question (D01): not asked again for missing work.
+        { task_id: 'confirmed', project_id: 'open', title: '진행 확인한 일', status: 'in_progress', plan_confirmed_at: '2026-12-08T00:00:00Z', run_id: 'r' },
       ],
       worklogs: [],
       links: [],
@@ -516,5 +540,112 @@ describe('weekly report on the synthetic ledger', () => {
     expect(apply({ eta: null }).result.ok).toBe(true);
     expect(apply({ start_date: '2026-12-11' }).result.ok).toBe(true);
     expect(() => apply({ start_date: '2026-12-20' })).toThrow('invalid_range');
+  });
+});
+
+describe('progress denominator (D11)', () => {
+  it('counts only tasks in the progress and reports cancelled and reference tasks apart', () => {
+    const project = {
+      tasks: [
+        task({ id: 'a', status: 'completed' }),
+        task({ id: 'b', status: 'in_progress', subtasks: [work('2026-12-08')] }),
+        task({ id: 'c', status: 'cancelled' }),
+        task({ id: 'd', status: 'cancelled' }),
+        task({ id: 'e', status: 'in_progress', merged_into: 'a' }),
+        task({ id: 'f', status: 'in_progress', planSource: 'reference' }),
+      ],
+    };
+    expect(model.progress(project, asOf).total).toBe(2);
+    expect(model.excludedCounts(project)).toEqual({ cancelled: 2, reference: 1 });
+  });
+});
+
+// One timeline bar (기간) per task and project: project-timeline-and-review.md §2, §4 사례 1·2.
+describe('gantt bar (기간)', () => {
+  const at = (d: string, id: string) => ({ ...work(d), id });
+  const worked = () =>
+    task({
+      status: 'in_progress',
+      subtasks: [at('2026-12-01', 'a'), at('2026-12-01', 'b'), at('2026-12-05', 'c')],
+    });
+  it('runs one bar from the first work day to today while open, with work-day dots only', () => {
+    const bar = model.taskBar(worked(), '', '2026-12-10');
+    expect(bar).toMatchObject({ start: '2026-12-01', end: '2026-12-10', open: true, last: '2026-12-05' });
+    // Dots are the dated work days only; 12/6~12/10 make no record.
+    expect(bar.days).toEqual(['2026-12-01', '2026-12-05']);
+    expect(model.workSpan(worked(), '').days).toEqual(['2026-12-01', '2026-12-05']);
+  });
+  it('does not run further once completed or cancelled', () => {
+    const done = { ...worked(), status: 'completed', completedAt: '2026-12-10T03:00:00Z' };
+    expect(model.taskBar(done, '', '2026-12-20')).toMatchObject({ end: '2026-12-10', open: false });
+    const doneEarly = { ...worked(), status: 'completed', completedAt: '2026-12-05' };
+    expect(model.taskBar(doneEarly, '', '2026-12-20')).toMatchObject({ end: '2026-12-05' });
+    const cancelled = { ...worked(), status: 'cancelled' };
+    expect(model.taskBar(cancelled, '', '2026-12-20')).toMatchObject({ end: '2026-12-05', open: false });
+    // A closed project stops its open tasks too.
+    expect(model.projectBar([worked()], '', '2026-12-20', true)).toMatchObject({ end: '2026-12-05', open: false });
+  });
+  it('draws no bar from plan evidence, a status change or an undated record', () => {
+    const planned = task({
+      status: 'planned',
+      startDate: '2027-01-10',
+      planEvidenceAt: '2026-12-01T01:00:00Z',
+      planConfirmedAt: '2026-12-01T01:00:00Z',
+      assignedAt: '2026-12-01',
+      subtasks: [{ id: 'u', performedAt: '2026-12-03T00:00:00Z', performedAtPrecision: 'unknown' }],
+    });
+    expect(model.taskBar(planned, '', '2026-12-20')).toBeNull();
+    expect(model.workSpan(planned, '').days).toEqual([]);
+    expect(model.projectBar([planned], '', '2026-12-20')).toBeNull();
+    // Someone marked it in progress without work: still no bar and no work day.
+    expect(model.taskBar({ ...planned, status: 'in_progress' }, '', '2026-12-20')).toBeNull();
+  });
+  it('narrows the project bar to the filtered person', () => {
+    const mine = { ...work('2026-12-03'), id: 'm', owners: ['나'] };
+    const theirs = { ...work('2026-12-01'), id: 'o', owners: ['너'] };
+    const t = task({ status: 'in_progress', subtasks: [mine, theirs] });
+    expect(model.projectBar([t], '나', '2026-12-10')).toMatchObject({ start: '2026-12-03', end: '2026-12-10' });
+    expect(model.projectBar([t], '', '2026-12-10')).toMatchObject({ start: '2026-12-01', end: '2026-12-10' });
+  });
+});
+
+describe('plan dates from work ignore hidden worklogs', () => {
+  it('does not fill a plan start from a worklog a review answer hid, and clears one it filled', () => {
+    const { fillPlansFromWork } = require('../upstream/server/core/correction.cjs');
+    const data = {
+      tasks: [
+        { task_id: 'a', status: 'in_progress', version: 1 },
+        { task_id: 'b', status: 'in_progress', start_date: '2026-12-01', plan_basis: '실제 작업일', auto_plan: { start_date: '2026-12-01' }, version: 1 },
+      ],
+      worklogs: [
+        { worklog_id: 'h1', task_id: 'a', performed_at: '2026-12-01T01:00:00Z' },
+        { worklog_id: 'v1', task_id: 'a', performed_at: '2026-12-04T01:00:00Z' },
+        { worklog_id: 'h2', task_id: 'b', performed_at: '2026-12-01T01:00:00Z' },
+      ],
+      suppressions: [
+        { target_type: 'worklog', target_id: 'h1', hidden: true, released_at: null },
+        { target_type: 'worklog', target_id: 'h2', hidden: true, released_at: null },
+      ],
+      history: [] as Record<string, unknown>[],
+    };
+    fillPlansFromWork(data, '2026-12-15T00:00:00Z');
+    expect(data.tasks[0]).toMatchObject({ start_date: '2026-12-04' });
+    expect(data.tasks[1].start_date).toBeNull();
+    // Shown again: the hidden day counts as work again.
+    data.suppressions[0].released_at = '2026-12-16T00:00:00Z' as unknown as null;
+    fillPlansFromWork(data, '2026-12-16T00:00:00Z');
+    expect(data.tasks[0]).toMatchObject({ start_date: '2026-12-01' });
+  });
+  it('keeps a plan start a person set even when its work is hidden', () => {
+    const { fillPlansFromWork } = require('../upstream/server/core/correction.cjs');
+    const data = {
+      tasks: [{ task_id: 'a', status: 'in_progress', start_date: '2026-12-01', version: 1 }],
+      worklogs: [{ worklog_id: 'h', task_id: 'a', performed_at: '2026-12-01T01:00:00Z' }],
+      suppressions: [{ target_type: 'worklog', target_id: 'h', hidden: true, released_at: null }],
+      history: [] as Record<string, unknown>[],
+    };
+    fillPlansFromWork(data, '2026-12-15T00:00:00Z');
+    expect(data.tasks[0].start_date).toBe('2026-12-01');
+    expect(data.history).toHaveLength(0);
   });
 });

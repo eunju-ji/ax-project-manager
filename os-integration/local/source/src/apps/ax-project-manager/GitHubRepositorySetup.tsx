@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { collectionStatus } from '@/lib/ax-manager/collectionStatus';
+import { collectionNotice } from '@/lib/ax-manager/collectionStatus';
+import SyncNotice from './SyncNotice';
 import styles from './manager.module.css';
 
 export default function GitHubRepositorySetup({
@@ -8,12 +9,43 @@ export default function GitHubRepositorySetup({
   login,
   needsRepository,
   collection,
+  collectedAt,
+  onReconnect,
+  onRetried,
 }: {
   id: string;
   login: string;
   needsRepository?: boolean;
+  /** `[code] detail` outcome of this account's collection job. */
   collection?: string;
+  collectedAt?: string | null;
+  onReconnect?: () => void;
+  onRetried?: () => void;
 }) {
+  const [retrying, setRetrying] = useState(false);
+  const [retryMessage, setRetryMessage] = useState('');
+  async function retrySync() {
+    setRetrying(true);
+    setRetryMessage('');
+    try {
+      const res = await fetch('/api/ax-manager/github/' + encodeURIComponent(id) + '/retry', {
+        method: 'POST',
+      });
+      const body = await res.json().catch(() => ({}));
+      setRetryMessage(
+        res.ok
+          ? '업데이트를 다시 시작했습니다.'
+          : typeof body.error === 'string'
+            ? body.error
+            : '다시 시도하지 못했습니다. OS 로그인 상태를 확인하고 다시 누르세요.',
+      );
+      onRetried?.();
+    } catch {
+      setRetryMessage('다시 시도하지 못했습니다. 네트워크 연결을 확인하고 다시 누르세요.');
+    } finally {
+      setRetrying(false);
+    }
+  }
   const [state, setState] = useState<
     'idle' | 'checking' | 'missing' | 'syncing' | 'ready' | 'error'
   >('idle');
@@ -100,15 +132,19 @@ export default function GitHubRepositorySetup({
         </div>
       ) : state === 'error' ? (
         <button onClick={() => setRetry((n) => n + 1)}>저장소 연결 다시 확인</button>
-      ) : (
+      ) : state === 'checking' || state === 'syncing' ? (
         <p className={styles.syncStatus}>
-          {state === 'checking'
-            ? '저장소 확인 중…'
-            : state === 'syncing'
-              ? '업데이트 중'
-              : collectionStatus(collection)}
+          {state === 'checking' ? '저장소 확인 중…' : '업데이트 중'}
         </p>
+      ) : (
+        <SyncNotice
+          notice={collectionNotice(collection, { provider: 'GitHub', lastSuccess: collectedAt })}
+          busy={retrying}
+          onReconnect={onReconnect}
+          onRetry={() => void retrySync()}
+        />
       )}
+      {retryMessage && <p role="status">{retryMessage}</p>}
     </div>
   );
 }

@@ -112,6 +112,12 @@
       .sort();
   const countable = (p) =>
     p.tasks.filter((t) => t.planSource !== 'reference' && !t.merged_into && t.status !== 'cancelled');
+  // Tasks left out of the progress count (D11), shown next to it instead of in it.
+  // Merged tasks never reach the view (view.cjs drops them), so they are not counted here.
+  const excludedCounts = (p) => ({
+    cancelled: p.tasks.filter((t) => t.planSource !== 'reference' && !t.merged_into && t.status === 'cancelled').length,
+    reference: p.tasks.filter((t) => t.planSource === 'reference' && !t.merged_into).length,
+  });
   // Counts per design 8: done / active (work recorded) / planned (no work yet, needs_check included).
   const progress = (p, asOf) => {
     const tasks = countable(p),
@@ -160,6 +166,8 @@
     if (t.status === 'in_progress' && (t.assignedAt || t.planConfirmedAt))
       return overdue ? 'late' : 'active';
     if (overdue) return 'needs_check';
+    // Same rule as the server progress question: no check until the planned start date has passed.
+    if (day(t.startDate) >= today) return 'planned';
     const since = day(t.planConfirmedAt || t.assignedAt);
     if (t.status === 'planned' && since && addDays(since, STALE_PLAN_DAYS) < today)
       return 'needs_check';
@@ -210,10 +218,19 @@
         }
       : p;
   };
+  // Waiting projects (대기, answered 진행 안 함) leave the open list, every count and the
+  // history views, and are not closed either. They are listed last.
   const splitClosed = (rows) => ({
-    open: rows.filter((p) => p.state !== 'closed'),
+    open: rows.filter((p) => p.state !== 'closed' && p.state !== 'waiting'),
     closed: rows.filter((p) => p.state === 'closed'),
+    waiting: rows.filter((p) => p.state === 'waiting'),
   });
+  // Why a project waits: the plan-check answer or an admin's change, with its day.
+  const waitingReason = (p, format = md) => {
+    const d = day(p.waitingAt || '');
+    if (p.waitingReason === '진행 안 함') return '진행 안 함' + (d ? '(' + format(d) + ' 답변)' : '');
+    return '대기로 변경' + (d ? '(' + format(d) + ')' : '');
+  };
   const deliverableRoles = ['산출물', '검토', '요청', '참고'];
   const roleRank = (f) =>
     deliverableRoles.includes(f.role) ? deliverableRoles.indexOf(f.role) : deliverableRoles.length;
@@ -593,7 +610,8 @@
   };
   // Section order on every screen: 본부 프로젝트, 프로젝트, AX운영.
   const kindRank = (kind) => ({ hq: 0, core: 1, ops: 2 })[kind || 'core'] ?? 1;
-  // Gantt basis: one person's (or everyone's) dated work on a task. Solid bar = first..last day.
+  // Gantt basis: one person's (or everyone's) dated work on a task. Work days come only from
+  // dated worklogs; plan evidence, status changes and undated records never make one.
   const workSpan = (t, owner) => {
     const days = [
       ...new Set(
@@ -603,6 +621,28 @@
       ),
     ].sort();
     return { start: days[0] || '', end: days.at(-1) || '', days };
+  };
+  // One gantt bar (기간): first work day to today while the task is open. A completed or
+  // cancelled task (or any task of a stopped project) ends on its last work day, or on its
+  // completion day when that is later. No dated work, no bar.
+  const taskBar = (t, owner, asOf, stopped = false) => {
+    const work = workSpan(t, owner);
+    if (!work.start) return null;
+    const open = !stopped && t.status !== 'completed' && t.status !== 'cancelled',
+      done = t.status === 'completed' ? day(t.completedAt || '') : '',
+      end = [work.end, done, open ? day(asOf) : ''].filter(Boolean).sort().at(-1);
+    return { start: work.start, end, open, last: work.end, days: work.days };
+  };
+  // A project bar covers its tasks' bars; it is open while one of them is.
+  const projectBar = (tasks, owner, asOf, stopped = false) => {
+    const bars = tasks.map((t) => taskBar(t, owner, asOf, stopped)).filter(Boolean);
+    if (!bars.length) return null;
+    return {
+      start: bars.map((b) => b.start).sort()[0],
+      end: bars.map((b) => b.end).sort().at(-1),
+      open: bars.some((b) => b.open),
+      last: bars.map((b) => b.last).sort().at(-1),
+    };
   };
   const weeklyReport = (view, asOf) => {
     const d = day(asOf),
@@ -616,7 +656,8 @@
         thisWeek: { range: thisWeek, completed: [], continuing: [], starting: [] },
         stalled: [],
       };
-    const rows = (view.projects || []).flatMap((project) =>
+    // A waiting project's tasks are in no weekly group, completed ones included.
+    const rows = (view.projects || []).filter((project) => project.state !== 'waiting').flatMap((project) =>
       (project.tasks || [])
         .filter((t) => eligible(t) && t.status !== 'cancelled')
         .map((task) => ({ project, task })),
@@ -681,7 +722,7 @@
   // Plain text: grouped by project, one line per task, worklog titles indented.
   const weeklyReportText = (report, name = (id) => id) => {
     const range = (r) => md(r.start) + '~' + md(r.end);
-    const groups = [...reportGroups, [null, 'stalled', '멈춤']];
+    const groups = [...reportGroups, [null, 'stalled', '확인 필요']];
     return groups
       .map(([week, key, label]) => {
         const list = week ? report[week][key] : report[key];
@@ -722,6 +763,8 @@
     reportGroups,
     taskActual,
     workSpan,
+    taskBar,
+    projectBar,
     kindRank,
     periodText: span,
     countable,
@@ -752,10 +795,12 @@
     monthRange,
     owners,
     progress,
+    excludedCounts,
     executionProgress,
     taskState,
     projectPeriod,
     splitClosed,
+    waitingReason,
     beforeClose,
     closedSummary,
     deadline,

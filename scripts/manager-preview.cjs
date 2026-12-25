@@ -9,6 +9,10 @@ const fixturePath = path.join(
   "fixtures",
   "manager-weekly-sample.json",
 );
+// Plan check and waiting (대기) cases: --fixture plan-check. Edits stay in memory.
+const fixtures = {
+  "plan-check": path.join(__dirname, "fixtures", "manager-plan-check-sample.json"),
+};
 const {
   loadPreviewShell,
   previewHtml,
@@ -40,7 +44,7 @@ function sampleView(
   });
   const questions = ledger.previewReviews || {};
   const settledClosures = new Set((ledger.reviews || [])
-    .filter(r => r.question_kind === "close-project" && r.status === "decided")
+    .filter(r => ["close-project", "plan-check"].includes(r.question_kind) && r.status === "decided")
     .map(r => r.review_id));
   return {
     ...view,
@@ -65,25 +69,18 @@ function sampleView(
 // Edits use the OS correction rules. Only an explicit --ledger file persists them.
 function createPreview(
   variant,
-  { editable = false, ledgerPath, role = "admin", connected = false, openPlanSources = false } = {},
+  { editable = false, ledgerPath, fixture, role = "admin", connected = false, openPlanSources = false } = {},
 ) {
   if (!["admin", "member"].includes(role))
     throw new Error("--role은 admin 또는 member입니다");
-  let ledger = readFixture(ledgerPath);
+  if (fixture && !fixtures[fixture])
+    throw new Error("--fixture는 " + Object.keys(fixtures).join(", ") + " 중 하나입니다");
+  let ledger = readFixture(ledgerPath || (fixture && fixtures[fixture]));
   if (ledgerPath && connected) {
     ledger.demoNotice ||= "로컬 원장";
   }
-  if (!["local", "production"].includes(variant))
-    throw new Error("local 또는 production을 선택하세요");
-  const root = path.resolve(
-    __dirname,
-    "../os-integration",
-    variant === "local"
-      ? "local/source/public/ax-manager"
-      : "baselines/production-20261214/source/public/ax-manager",
-  );
-  if (!fs.existsSync(path.join(root, "index.html")))
-    throw new Error("선택한 화면 보존본이 없습니다");
+  if (variant !== "local") throw new Error("미리보기는 local 화면만 지원합니다");
+  const root = path.resolve(__dirname, "../os-integration/local/source/public/ax-manager");
   const shell = connected ? loadPreviewShell() : null;
   function json(request, response, data) {
     const body = JSON.stringify(data);
@@ -249,7 +246,6 @@ function createPreview(
         )
           return json(request, response, {
             configured: false,
-            gwsConfigured: false,
             osEmail: "",
             accounts: [],
           });
@@ -323,12 +319,15 @@ if (require.main === module) {
   const ledgerPath = at > 0 ? path.resolve(process.argv[at + 1]) : undefined;
   const roleAt = process.argv.indexOf("--role");
   const role = roleAt > 0 ? process.argv[roleAt + 1] : "admin";
-  const port = Number(process.env.PORT || (variant === "local" ? 8771 : 8772));
+  const fixtureAt = process.argv.indexOf("--fixture");
+  const fixture = fixtureAt > 0 ? process.argv[fixtureAt + 1] : undefined;
+  const port = Number(process.env.PORT || 8771);
   const server = createPreview(variant, {
     editable,
     ledgerPath,
+    fixture,
     role,
-    connected: variant === "local",
+    connected: true,
     openPlanSources: process.argv.includes("--open-plan-sources"),
   });
   server.on("error", (error) => {

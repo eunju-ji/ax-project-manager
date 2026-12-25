@@ -2,9 +2,9 @@ import { sql } from 'drizzle-orm';
 import { withUserScope, type UserScopedTx } from '@/lib/db/withUserScope';
 import { decryptToken, encryptToken } from '@/lib/security/tokenCipher';
 import { refreshManagerGoogleGrant } from './googleClient';
-import { workspaceData } from './work';
-import { importTeamWork } from './importWork';
-import { fetchGoogleRows, importFailure } from './googleTaskRows';
+
+const importFailure = (message: string, status: number) =>
+  Object.assign(new Error(message), { status });
 
 type AccountRow = { email: string; cipher: string; sub: string; chat_spaces: string[] };
 export async function googleConnection(user: string, account: string) {
@@ -43,47 +43,4 @@ export async function googleConnection(user: string, account: string) {
     chatSpaces: row.chat_spaces,
     verify,
   };
-}
-
-export async function googleTeamWork(
-  user: string,
-  workspace: string,
-  account: string,
-  selected?: string[],
-  osName?: string,
-) {
-  const team = await withUserScope(user, (tx) => workspaceData(tx, user, workspace, false));
-  if (team.isExample)
-    throw importFailure('예시 작업공간에서는 팀 관리장 태스크를 가져올 수 없습니다.', 409);
-  const conn = await googleConnection(user, account);
-  const { items, omitted } = await fetchGoogleRows(conn.access, conn.email);
-  if (!selected) {
-    await withUserScope(user, conn.verify);
-    return {
-      omitted,
-      items: items.map(({ selection, task, previewUrl }) => ({
-        selection,
-        title: task.title,
-        project: task.projectName,
-        owner: task.assigneeIsActor ? osName : undefined,
-        description: task.description,
-        stage: task.stage,
-        start: task.startDate,
-        due: task.dueDate,
-        completed: task.completed,
-        completion: task.completedAt,
-        url: previewUrl,
-      })),
-    };
-  }
-  const wanted = new Set(selected);
-  const found = items.filter((item) => wanted.has(item.selection));
-  if (found.length !== wanted.size)
-    throw importFailure('선택한 행이 변경되었습니다. 다시 불러온 뒤 공유하세요.', 409);
-  return importTeamWork(
-    user,
-    workspace,
-    found.map((item) => item.task),
-    conn.verify,
-  );
 }

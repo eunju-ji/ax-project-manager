@@ -286,6 +286,8 @@
           ...(p.closed_at ? { closedAt: p.closed_at } : {}),
           ...(p.outcome ? { outcome: p.outcome } : {}),
           ...(p.reopened_at ? { reopenedAt: p.reopened_at } : {}),
+          ...(p.waiting_at ? { waitingAt: p.waiting_at } : {}),
+          ...(typeof p.waiting_reason === 'string' && p.waiting_reason ? { waitingReason: p.waiting_reason } : {}),
           files,
           tasks: projectTasks.map((t) => ({
             id: t.task_id,

@@ -4,8 +4,7 @@ const { createRequire } = require("node:module");
 
 function loadPreviewShell() {
   const source = path.resolve(__dirname, "../os-integration/local/source/src");
-  const host = path.resolve(__dirname, "../../Ontology");
-  const hostRequire = createRequire(path.join(host, "package.json"));
+  const { ontology: host, ontologyRequire: hostRequire } = require("./ontology-require.cjs");
   const esbuild = hostRequire("esbuild");
   const build = esbuild.buildSync({
     absWorkingDir: host,

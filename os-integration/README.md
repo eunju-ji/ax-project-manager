@@ -1,19 +1,14 @@
 # Ontology OS 연동 개발
 
-관리장 개발과 검증의 기준 폴더는 `ax-project-manager`다. 승인된 결과를 Ontology 저장소에 반영한 뒤 OS의 빌드·검증·배포 절차를 사용한다.
-
-## 세 가지 형식
+관리장의 개발과 검증은 이 저장소에서 한다. 검증한 파일을 Ontology 저장소(`../Ontology`)에 반영하고, 그 뒤의 OS 빌드·배포는 Ontology의 절차를 따른다.
 
 | 위치 | 용도 |
-| --- | --- |
-| `../app/` | 기존 독립 실행 앱. 자체 화면·API·저장 형식을 유지한다. |
-| `local/source/` | OS 내장 앱 개발 원본. 2026-12-14의 Ontology 로컬 수정본에서 가져왔다. Next.js 화면·API, 판별·수집, SQL, 테스트를 원래 경로로 보유한다. |
-| `baselines/local-20261214/` | 수정 전 로컬 OS 관리장 코드 보존본. SHA-256 목록으로 원래 바이트를 확인한다. |
-| `baselines/production-20261214/` | 운영에서 읽은 HTML·JS·CSS 5개와 배포 이미지 식별자. 배포된 형태 그대로 보존한다. 원래 TypeScript 소스로 간주하지 않는다. |
+|---|---|
+| `local/source/` | OS 내장 관리장의 개발 원본. Ontology와 같은 상대 경로로 화면·API·수집·판별·SQL·테스트를 둔다 |
+| `local/migrations.json` | 관리장 SQL 마이그레이션 목록. SQL을 추가하거나 고치면 여기에도 기록한다 |
+| `tests/` | 반영 도구·미리보기·브라우저 회귀 테스트 |
 
-기존 독립 앱과 OS 연동 개발본은 서로 다른 실행 형식이다. `app/src/app.ts`를 수정하면 독립 앱에 반영되고, OS 내장 화면은 `local/source/public/ax-manager/manager.js`에서 수정한다. 두 형식을 자동 변환하거나 서로 덮어쓰지 않는다. 이후 신규 화면을 어느 형식에 구현할지는 작업별로 먼저 명시한다.
-
-OS 계정 연결·시트 화면은 `local/source/src/apps/ax-project-manager/`, 자료 수집·판별·원장 처리는 `local/source/src/lib/ax-manager/`, API는 `local/source/src/app/api/ax-manager/`에서 구현한다. 보존본 파일은 새 개발에 직접 수정하지 않는다.
+화면과 설정은 `local/source/src/apps/ax-project-manager/`와 `public/ax-manager/`, 수집·판별·원장 처리는 `src/lib/ax-manager/`, API는 `src/app/api/ax-manager/`에 있다.
 
 ## 로컬에서 화면 확인
 
@@ -21,14 +16,14 @@ OS 계정 연결·시트 화면은 `local/source/src/apps/ax-project-manager/`, 
 
 ```powershell
 npm.cmd run preview:local
-# http://127.0.0.1:8771
-npm.cmd run preview:production
-# http://127.0.0.1:8772
-npm.cmd run preview:standalone
-# 기존 독립 앱, http://127.0.0.1:8765
+# http://127.0.0.1:8771, 읽기 전용
+npm.cmd run preview:edit
+# 같은 주소, 수정 가능
 ```
 
-8771과 8772의 기본값은 같은 합성 원장이다. `npm.cmd run preview:edit`(8771)에서 태스크를 열어 날짜를 수정하거나 작업기록에 여러 작업자를 체크한 뒤 다시 열어볼 수 있다. 기본 편집 모드는 메모리에 저장하고, 명시적으로 `--ledger`를 지정하면 해당 로컬 파일에 저장한다. 보기 전용 모드는 수정을 거부한다. 실제 계정 연결·DB·공유 시트 확인에는 아래 OS 연동 절차를 사용한다. 독립 앱의 실행 방식은 `app/README.md`를 따른다.
+예시 데이터는 `scripts/fixtures/manager-weekly-sample.json`이다. `preview:edit`에서는 태스크 날짜, 작업 내역의 작업자 같은 값을 고쳐 보고 다시 열어 볼 수 있다. 기본은 메모리에만 저장한다. `--ledger <파일>`을 주면 그 파일에 저장하고, `--open-plan-sources`를 함께 주면 예정 근거 링크를 연다. 기본 권한은 워크스페이스 관리자이고 `--role member`로 일반 팀원 권한을 본다. 포트는 환경 변수 `PORT`로 바꾼다.
+
+실제 계정 연결, DB, 공유 시트 게시는 미리보기에서 실행하지 않는다. 로컬 Ontology에서 확인한다.
 
 ## AI 대화 가져오기
 
@@ -45,22 +40,53 @@ node os-integration/local/source/scripts/ax-manager-ai-chats.mjs --since 2026-12
 
 ## 개발과 반영 순서
 
-1. `app/` 또는 `os-integration/local/source/`의 대상 형식을 선택한다. 이관한 OS 관리장 기능은 후자를 원본으로 사용한다.
-2. 문서와 코드를 수정한다. 새 파일은 관리장 전용 경로에 넣는다. 수정·추가한 SQL은 `local/migrations.json`에도 기록한다.
-3. `npm.cmd run integration:verify`, `npm.cmd run test:integration`, `npm.cmd run integration:typecheck`를 실행한다. 타입 검사는 인접 Ontology의 설치된 의존성과 공통 인증·DB 타입을 사용한다. 환경변수·인증 파일은 읽지 않는다.
-4. `npm.cmd run integration:status`로 원본과 Ontology를 비교한다. 로컬 보존 시점 이후 Ontology에서 다른 수정이 들어온 파일은 `conflict`로 표시된다.
-5. `npm.cmd run integration:prepare`로 `.cache/ontology-handoff/`에 검토용 패키지를 만든다. Ontology 파일은 아직 바뀌지 않는다.
-6. 차이를 검토한 뒤 `node scripts/ontology-handoff.cjs apply <패키지 경로>`를 실행해 로컬 Ontology에 반영한다. 준비 이후 대상이 바뀌면 반영을 거부한다. 이전 대상 파일은 패키지의 `before-apply/`에 보관한다. 파일 삭제는 자동 전파하지 않는다.
-7. OS의 테스트·빌드를 실행하고 로컬 OS에서 로그인·계정·API 동작을 검증한다. SQL이 추가되면 Ontology의 공용 마이그레이션 저널에 `local/migrations.json`의 해당 항목을 검토해 등록한다. 반영 도구는 다른 앱이 공유하는 저널을 덮어쓰지 않는다.
-8. 사용자 승인 후 OS 배포와 Git main 병합을 진행한다. 이 도구는 서버 배포·DB 마이그레이션·공유 시트 게시·수집 시작을 실행하지 않는다.
+1. `local/source/`에서 문서와 코드를 고친다. 새 파일은 관리장 전용 경로에 넣는다. SQL을 추가하거나 고치면 `local/migrations.json`에도 적는다.
+2. `npm.cmd run integration:verify`로 원본 파일 범위를 확인한다.
+3. `npm.cmd run test:integration`을 실행한다. 화면을 바꿨으면 `npm.cmd run test:preview`도 실행한다.
+4. `npm.cmd run integration:typecheck`를 실행한다. 인접 Ontology에 설치된 의존성과 공통 인증·DB 타입을 쓴다. 환경 변수·인증 파일은 읽지 않는다.
+5. `npm.cmd run integration:status`로 원본과 Ontology를 비교한다. 결과는 같음(`same`), 복사할 파일(`copy`), 충돌(`conflict`) 개수와 경로다.
+6. `npm.cmd run integration:prepare`로 `.cache/ontology-handoff/<시각>/`에 검토용 패키지를 만든다. 충돌이 있으면 만들지 않고 파일 목록을 알린다. Ontology 파일은 바뀌지 않는다.
+7. 패키지의 `copy` 목록을 검토한 뒤 `node scripts/ontology-handoff.cjs apply <패키지 경로>`를 실행한다.
+8. Ontology에서 OS 테스트·빌드를 실행하고 로그인·계정·API 동작을 확인한다. 추가한 SQL은 Ontology의 공용 마이그레이션 저널에 등록한다. 이 도구는 다른 앱이 공유하는 저널을 고치지 않는다.
+9. 사용자 승인 뒤에 OS 배포와 main 병합을 한다. 이 도구는 서버 배포, DB 마이그레이션, 공유 시트 게시, 수집 시작을 하지 않는다.
 
-기본 Ontology 경로는 이 저장소 옆의 `../Ontology`다. 다른 로컬 체크아웃에는 `ONTOLOGY_CHECKOUT`으로 대상 경로를 지정한다. 이미 반영한 뒤 추가로 원본이 변경돼 충돌하면, 이전 패키지와 실제 대상의 차이를 검토해 새로운 기준을 명시적으로 캡처한다. 기존 보존본을 수정해서 충돌을 없애지 않는다.
+기본 Ontology 경로는 이 저장소 옆의 `../Ontology`다. 다른 체크아웃에는 환경 변수 `ONTOLOGY_CHECKOUT`으로 경로를 준다.
 
-## 보존 범위와 현재 상태
+### 반영 판정
 
-- 로컬 보존본은 관리장 전용 코드 195개다. 인증 설정·`.env`·계정 토큰·실사용자 데이터·node_modules·Next 빌드 결과는 복사하지 않았다. 기존 Ontology 파일은 그대로 두었다.
-- 운영 이미지 아카이브는 서버 `/home/axvm1/ax-manager-backups/ontology-preserved-20261214.tar`다. 운영 화면의 컨테이너 내 변경은 운영 보존본의 `source/public/ax-manager/`에 있다. 원복 시 이미지와 화면 파일을 함께 검토한다. 실제 인증 설정은 기존 운영 환경에서 관리한다.
-- 기존 중지 시점 DB 백업은 서버 `/home/axvm1/ax-manager-backups/stop-20261213-1216.json`에 보관돼 있다. 이 작업은 DB를 초기화하거나 원장을 이관하지 않았다.
-- 운영 수집·시트 게시 작업 5개는 중지 상태이며 Codex 판별 컨테이너도 정지돼 있다. 새 판별 방식은 아직 구현하지 않았다.
-- 로컬의 자동 시연 녹화 관련 기능은 개발본에 포함돼 있다. 운영 배포 여부는 별도 검증 대상이다.
-- 운영 데이터·환경변수를 독립 앱 데이터 형식으로 변환하지 않았다. 개발용 두 화면에는 동일한 예시 데이터만 사용한다.
+`status`와 `prepare`는 반영 범위(관리장 전용 폴더와 스크립트, 관리장 마이그레이션 SQL) 안의 파일마다 아래처럼 판정한다.
+
+| 판정 | 조건 | 반영 |
+|---|---|---|
+| same | 개발 원본과 Ontology의 파일이 같다. 줄바꿈(CRLF·LF) 차이는 무시한다 | 하지 않는다 |
+| copy | Ontology에 파일이 없다. 또는 Ontology 파일이 이 PC에서 직전에 반영한 버전이다. 또는 개발 원본 Git HEAD의 버전이다 | 덮어쓴다 |
+| conflict | 위에 해당하지 않는다. Ontology에서 따로 고친 파일이다 | 패키지를 만들지 않는다. 차이를 검토해 Ontology 쪽 수정을 원본에 옮긴 뒤 다시 한다 |
+
+`apply`는 `copy` 파일만 쓴다. 패키지를 만든 뒤 대상 파일이 바뀌었거나 패키지가 바뀌었으면 거부한다. 덮어쓰기 전의 파일은 패키지의 `before-apply/`에 보관하고, 중간에 실패하면 되돌린다. 반영한 버전은 `.cache/ontology-handoff/applied.json`에 기록한다. 파일 삭제는 Ontology에 전파하지 않는다. 필요하면 Ontology에서 직접 지운다.
+
+### 처음 쓰는 PC
+
+반영 기록(`applied.json`)이 없는 PC에서는 Ontology에 이미 있는 파일이 `copy`로 인정되지 않을 수 있다. Git HEAD의 원본과 다르면 `conflict`가 된다. 처음에 한 번 아래를 실행한다.
+
+```powershell
+node scripts/ontology-handoff.cjs adopt
+```
+
+현재 Ontology와 같은 파일(`same`)을 반영 기록에 등록한다. 다른 파일은 등록하지 않는다. 그 뒤에는 원본을 고쳐도 그 파일들이 `copy`로 판정된다.
+
+## 일괄 검증
+
+```powershell
+npm.cmd run loop:verify
+npm.cmd run loop:verify:os
+```
+
+`loop:verify`는 원본 범위 확인, 통합 테스트, 타입 검사, 문구 검사, 브라우저 회귀, Ontology 반영 상태(충돌 0개) 순으로 실행한다. `loop:verify:os`는 여기에 Ontology의 관리장 테스트(`vitest run`)를 더한다. 반영(apply) 뒤에 쓴다. 결과는 `.cache/loop-verify/latest.json`에 남는다.
+
+## 운영 상태
+
+기준은 [현재 상태](../tasks/current-state.md)의 최신 기록(2026-12-23)이다.
+
+- 정기 수집: 중지 상태다. 운영 수집 작업 3개가 정지돼 있다. 재개는 사용자 승인 대상이다.
+- Codex 판별 워커: 2026-12-23 저녁 반영(2cfcaedd) 때 앱과 함께 교체했다. 실행 중인 판별 프롬프트를 확인했다. 현재 실행 여부는 운영 환경에서 확인한다 `[확인 필요]`.
+- 검증하지 않은 것: 실제 계정 승인, 운영 DB 수집, 공유 시트 게시는 로컬 미리보기로 검증하지 못한다. OS 환경에서 따로 확인한다.

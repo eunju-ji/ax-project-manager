@@ -8,7 +8,7 @@
   "term-hide os-integration/local/source/src/lib/ax-manager/autoJudgment.ts": 1,
   "term-hide os-integration/local/source/src/lib/ax-manager/judgmentOutcome.ts": 1,
   "term-hide os-integration/local/source/src/lib/ax-manager/reviewAnswer.ts": 2,
-  "term-unknown os-integration/local/source/public/ax-manager/manager.js": 7,
+  "term-unknown os-integration/local/source/public/ax-manager/manager.js": 2,
   "term-unknown os-integration/local/source/public/ax-manager/model.js": 1,
   "vague-check-settings os-integration/local/source/public/ax-manager/sheet-picker.js": 1,
   "vague-check-settings os-integration/local/source/src/app/ax-manager/sheet-access/route.ts": 1,

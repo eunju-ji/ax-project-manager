@@ -399,6 +399,8 @@ async function editInPlace(browser, output) {
     const props = Object.keys(await drawerProperties(page));
     check(["계획 기간", "실제 기간", "종료 예정"].every((k) => props.includes(k)), "상세 일정 항목이 빠졌습니다: " + props);
     check(!(await drawer.getByText("일정 미정").count()), "상세에 일정 미정이 남아 있습니다");
+    check(!(await drawer.getByText(/(시각|날짜) 미상/).count()), "상세 작업 내역에 '미상' 표기가 남아 있습니다");
+    check((await drawer.getByText(/^(시각|날짜) 없음$/).count()) > 0, "날짜 없는 작업 내역에 '날짜 없음'·'시각 없음' 표기가 없습니다");
     const picks = await drawer.locator(".task-properties .date-pick").evaluateAll((i) => i.map((x) => x.dataset.inline));
     check(JSON.stringify(picks) === JSON.stringify(["start_date", "due_date", "eta"]), "상세 날짜 입력이 다릅니다: " + picks);
     check(

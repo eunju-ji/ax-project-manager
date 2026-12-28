@@ -210,7 +210,6 @@ async function sendCorrection(entity, op, id, fields) {
     if (projectStateChange && !state.admin) {
       state.projectStatus = fields.state;
       state.closedOpen = fields.state === 'closed';
-      state.waitingOpen = fields.state === 'waiting';
       if (fields.state === 'active') state.openProjects.add(id);
     }
     if (boardMove) {
@@ -371,7 +370,6 @@ const state = {
   reviewAnswers: new Map(),
   taskStates: new Map(),
   closedOpen: false,
-  waitingOpen: false,
   admin: new URLSearchParams(location.search).get('view') === 'admin',
   modal: null,
 };
@@ -450,9 +448,6 @@ function matchingProjects(source) {
     return !query || [p.name, p.desc, ...tasks.flatMap(t => [t.title, ...t.subtasks.map(s => s.title)])]
       .some(value => value?.toLowerCase().includes(query));
   });
-}
-function filtered() {
-  return ['closed', 'waiting'].includes(state.projectStatus) ? [] : M.sortProjects(matchingProjects(projects));
 }
 function records() {
   return M.weekRecords(historyProjects(), week()).filter(
@@ -880,7 +875,7 @@ function projectWork(p) {
 // person's) with dated work is open. A closed project never runs to today.
 function projectBar(p) {
   const who = state.owner === '전체' ? '' : state.owner;
-  return M.projectBar(ownerTasks(p.tasks, state.owner).map(effectiveTask), who, AX_DATA.demoAsOf, p.state === 'closed');
+  return M.projectBar(ownerTasks(p.tasks, state.owner).map(effectiveTask), who, AX_DATA.demoAsOf, ['closed', 'waiting'].includes(p.state));
 }
 function barTitle(bar) {
   return '기간 ' + planDate(bar.start) + '–' + planDate(bar.end) + (bar.open && bar.last < bar.end ? ' · 마지막 작업 ' + planDate(bar.last) : '');
@@ -902,7 +897,7 @@ function wbsTimeline(list) {
   return (
     '<section class="timeline-section calendar-month unified-timeline" aria-label="프로젝트 타임라인"><div class="section-top unified-timeline-top"><span class="project-sort-note">최근 순</span>' +
     ganttLegend() +
-    '<div class="wbs-controls"><button class="manager-action action-ghost" data-action="projects-all">' +
+    '<div class="wbs-controls"><button class="manager-action action-ghost" data-action="projects-all" data-value="' + esc(list.map((p) => p.id).join(',')) + '">' +
     (list.every(projectOpen) ? '<span class="fold-up">' + icon('chevron', 13) + '</span>모두 접기' : icon('chevron', 13) + '모두 펼치기') +
     '</button><div class="month-controls"><button class="icon-button manager-action action-ghost action-icon" data-action="timeline-month" data-step="-1" aria-label="이전 달">' +
     icon('back', 14) +
@@ -954,6 +949,7 @@ function wbsTimeline(list) {
           ' · 기록 ' +
           count(p) +
           '</small>' +
+          waitingReasonLine(p) +
           projectSignals(p) +
           '</span></span><span class="wbs-owner">' +
           projectAvatars(p) +
@@ -1000,7 +996,7 @@ function wbsTimeline(list) {
             ? '<div class="wbs-expanded" id="project-' +
               p.id +
               '"><header class="wbs-overview"><p class="wbs-description">' +
-              esc(p.desc) +
+              esc(p.state === 'waiting' ? WAITING_NOTE : p.desc) +
               '</p>' + projectLifecycleButton(p) + '</header>' +
               taskTimeline(p, month) +
               (correctionEditor?.entity === 'task' &&
@@ -1543,21 +1539,15 @@ function closedSection(list) {
     '</span> 종료된 프로젝트 ' + list.length + '</button></h2>' + rows + '</section>';
 }
 // The last group of the list: plans answered 진행 안 함 (or set aside by an admin).
+// Shown as the same project table as the other groups; still out of every count.
 function waitingSection(list) {
   if (!list.length) return '';
-  const rows = state.waitingOpen
-    ? '<ul class="closed-projects-list waiting-projects-list" id="waiting-projects">' +
-      list
-        .map((p) => '<li data-project="' + esc(p.id) + '"><div class="closed-project-info"><strong>' + esc(p.name) + '</strong>' +
-          '<span class="closed-period">' + esc(M.waitingReason(p)) + '</span>' +
-          '<p>계획 근거와 결정 이력은 남아 있습니다. 대기로 둔 날 이후 작업 내역이 생기면 다시 진행됩니다.</p>' +
-          '</div>' + projectLifecycleButton(p) + '</li>')
-        .join('') +
-      '</ul>'
-    : '';
-  return '<section class="closed-projects waiting-projects"><h2><button data-action="waiting-projects" aria-expanded="' + state.waitingOpen +
-    '" aria-controls="waiting-projects"><span aria-hidden="true">' + (state.waitingOpen ? '⌄' : '›') +
-    '</span> 대기 ' + list.length + '</button></h2>' + rows + '</section>';
+  return '<section class="project-kind waiting-projects" data-kind="waiting"><h2>대기 <span>' + list.length +
+    '</span></h2><div id="waiting-projects">' + linearList(M.sortProjects(list).sort((a, b) => Number(state.pins.has(b.id)) - Number(state.pins.has(a.id)))) + '</div></section>';
+}
+const WAITING_NOTE = '계획 근거와 결정 이력은 남아 있습니다. 대기로 둔 날 이후 작업 내역이 생기면 다시 진행됩니다.';
+function waitingReasonLine(p) {
+  return p.state === 'waiting' ? '<small class="waiting-reason">' + esc(M.waitingReason(p)) + '</small>' : '';
 }
 function newLayout() {
   return state.theme === 'layout-2';
@@ -2368,7 +2358,6 @@ function render(focusKey = '', fallbackFocus = '') {
 function reveal(id, task) {
   state.projectStatus = 'all';
   if (closedProjects.some((p) => p.id === id)) state.closedOpen = true;
-  if (waitingProjects.some((p) => p.id === id)) state.waitingOpen = true;
   state.project = id;
   state.tab = 'topic';
   state.reviews = false;
@@ -2431,11 +2420,6 @@ function action(el) {
     const p = anyProject().find(project => project.id === id);
     if (editable() && isAdmin() && !saving && p && !['closed', 'waiting'].includes(p.state) && window.confirm(waitProjectMessage(p)))
       void sendCorrection('project', 'update', id, { state: 'waiting' });
-    return;
-  }
-  if (a === 'waiting-projects') {
-    state.waitingOpen = !state.waitingOpen;
-    render('[data-action="waiting-projects"]');
     return;
   }
   if (a === 'project-lifecycle') {
@@ -2625,11 +2609,14 @@ function action(el) {
     return;
   }
   if (a === 'projects-all') {
-    const list = filtered(),
-      close = list.every(projectOpen);
-    state.project = '';
-    state.openProjects.clear();
-    if (!close) list.forEach((p) => state.openProjects.add(p.id));
+    // Each group's button folds or unfolds its own rows, as its label says.
+    const ids = String(v || '').split(',').filter(Boolean),
+      close = ids.every((id) => state.project === id || state.openProjects.has(id));
+    if (ids.includes(state.project)) {
+      state.project = '';
+      history.replaceState(null, '', '#home');
+    }
+    ids.forEach((id) => (close ? state.openProjects.delete(id) : state.openProjects.add(id)));
     render();
     return;
   }
@@ -2686,7 +2673,6 @@ function action(el) {
     } else {
       state.projectStatus = v;
       if (v === 'closed') state.closedOpen = true;
-      if (v === 'waiting') state.waitingOpen = true;
     }
     render('[data-action="' + a + '"][data-value="' + v + '"]');
     return;
@@ -2905,7 +2891,7 @@ function init() {
       renderAdminRoute(detail?.id || '');
       return;
     }
-    state.project = projects.some((p) => `#project/${esc(p.id)}` === location.hash)
+    state.project = anyProject().some((p) => `#project/${esc(p.id)}` === location.hash)
       ? location.hash.split('/')[1]
       : '';
     render();

@@ -76,6 +76,15 @@ describe('taskState (design 8)', () => {
     ).toBe('needs_check');
   });
 
+  it("a waiting project's planned task is not flagged for checking, even past its due date", () => {
+    expect(
+      model.taskState(
+        task({ status: 'planned', assignedAt: '2026-11-01', dueDate: '2026-12-01', projectWaiting: true }),
+        asOf,
+      ),
+    ).toBe('planned');
+  });
+
   it('work makes a task active, and late once its due date passed', () => {
     expect(model.taskState(task({ status: 'in_progress', subtasks: [work('2026-12-08')] }), asOf)).toBe(
       'active',

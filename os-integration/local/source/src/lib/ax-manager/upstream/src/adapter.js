@@ -301,6 +301,7 @@
             ...plannedEvidence(t),
             ...(t.assigned_at ? { assignedAt: t.assigned_at } : {}),
             ...(t.plan_confirmed_at ? { planConfirmedAt: t.plan_confirmed_at } : {}),
+            ...(p.state === 'waiting' ? { projectWaiting: true } : {}),
             completedAt: t.completed_at || undefined,
             completionBasis: t.completion_basis || undefined,
             ...(kstDay(t.eta) ? { eta: kstDay(t.eta) } : {}),

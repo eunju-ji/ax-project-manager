@@ -40,26 +40,41 @@ for (const role of ["admin", "member"]) {
       const all = page.locator('[data-action="project-status"][data-value="all"]');
       assert.equal((await all.innerText()).replace(/\s+/g, " ").trim(), "전체 6");
       // Not in the open list or its counts.
-      assert.equal(await page.locator('.unified-toggle[data-id="P-survey"]').count(), 0);
-      assert.equal(await page.locator('.unified-toggle[data-id="P-ad-report"]').count(), 1);
+      const openGroups = ".project-kind:not(.waiting-projects)";
+      assert.equal(await page.locator(openGroups + ' .unified-toggle[data-id="P-survey"]').count(), 0);
+      assert.equal(await page.locator(openGroups + ' .unified-toggle[data-id="P-ad-report"]').count(), 1);
       const order = await page.evaluate(() => {
         const waiting = document.querySelector(".waiting-projects");
-        const lists = [...document.querySelectorAll(".project-kind, .closed-projects:not(.waiting-projects)")];
+        const lists = [...document.querySelectorAll(".project-kind:not(.waiting-projects), .closed-projects")];
         return {
           last: lists.every(el => el.compareDocumentPosition(waiting) & Node.DOCUMENT_POSITION_FOLLOWING),
           next: waiting.nextElementSibling?.matches(".project-kind, .closed-projects") ?? false,
         };
       });
       assert.deepEqual(order, { last: true, next: false });
-      await page.locator('[data-action="waiting-projects"]').click();
-      const row = page.locator('#waiting-projects li[data-project="P-survey"]');
+      // The waiting group is the same project table: a row with the reason, expandable like any project.
+      const row = page.locator('#waiting-projects .unified-toggle[data-id="P-survey"]');
       await row.waitFor();
       assert.match(await row.innerText(), /고객 설문 대시보드[\s\S]*진행 안 함\(12\/10 답변\)/);
-      assert.equal(await row.locator('[data-action="project-lifecycle"][data-value="active"]').count(), Number(role === "admin"));
+      assert.equal(await page.locator("#waiting-projects .wbs-column-head").count(), 1);
+      await row.locator(".wbs-title-toggle").click();
+      const expanded = page.locator("#waiting-projects #project-P-survey");
+      await expanded.waitFor();
+      assert.match(await expanded.innerText(), /대기로 둔 날 이후 작업 내역이 생기면 다시 진행됩니다/);
+      assert.equal(await expanded.locator('[data-action="project-lifecycle"][data-value="active"]').count(), Number(role === "admin"));
+      // The open waiting row survives a reload (#project/<id>).
+      await page.reload();
+      await expanded.waitFor();
+      // A waiting project has nothing to check: no '확인 필요' on its row or tasks.
+      assert.doesNotMatch(await page.locator("#waiting-projects").innerText(), /확인 필요/);
+      // Each group's fold button acts on its own rows only.
+      await page.locator('#waiting-projects').locator("xpath=..").locator('[data-action="projects-all"]').click();
+      assert.equal(await page.locator("#waiting-projects .wbs-expanded").count(), 0);
+      assert.equal(await page.locator(openGroups + " .wbs-expanded").count(), 0);
       // The chip shows the waiting group alone.
       await chip.click();
-      assert.equal(await page.locator(".project-kind").count(), 0);
-      assert.equal(await page.locator("#waiting-projects li").count(), 1);
+      assert.equal(await page.locator(openGroups).count(), 0);
+      assert.equal(await page.locator("#waiting-projects .unified-toggle").count(), 1);
 
       await page.locator(".review-trigger").first().click();
       const ad = page.locator('form[data-review="RV-plan-ad"]');

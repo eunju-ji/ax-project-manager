@@ -165,6 +165,8 @@
     // A person confirmed a planned task as under way (progress question answer).
     if (t.status === 'in_progress' && (t.assignedAt || t.planConfirmedAt))
       return overdue ? 'late' : 'active';
+    // A waiting project's plans are set aside: nothing to check until real work resumes it.
+    if (t.projectWaiting) return 'planned';
     if (overdue) return 'needs_check';
     // Same rule as the server progress question: no check until the planned start date has passed.
     if (day(t.startDate) >= today) return 'planned';

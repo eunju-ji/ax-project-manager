@@ -1,8 +1,11 @@
 // Pure ledger operations for merging, moving, renaming and closing work.
 // Each call clones the snapshot, applies the change and appends history entries.
-import { guarded, type Row, type Snapshot, type Table } from './autoJudgment';
-import { str, norm } from './judgmentChecks';
+import { guarded, type Row, type Snapshot, type Table, str, norm } from './manualLedger';
 import type { ProjectState } from './ledgerTypes';
+
+const { assignmentResolver } = require('./upstream/src/adapter.js') as {
+  assignmentResolver(history: Row[]): (task: Row) => string[];
+};
 
 const KEY = {
   persons: 'person_id',
@@ -80,6 +83,14 @@ export function mergeTasks(
   const dates = (field: string) =>
     [target, ...sources].map((t) => str(t[field])).filter(Boolean).sort();
   const fields: Row = {};
+  const assignedIds = assignmentResolver(next.history);
+  const current = assignedIds(target);
+  const combined = [...new Set([...current, ...sources.flatMap(assignedIds)])];
+  if (combined.length > current.length) {
+    fields.assignee_id = combined[0];
+    fields.explicit_assignee_ids = combined;
+    fields.assigned_person_ids = combined;
+  }
   if (!target.start_date && dates('start_date').length) fields.start_date = dates('start_date')[0];
   if (!target.due_date && dates('due_date').length) fields.due_date = dates('due_date').at(-1);
   if (target.status === 'planned' && next.worklogs.some((w) => w.task_id === into))
@@ -111,6 +122,12 @@ export function mergePersons(
   const aliases = [...new Set([...(Array.isArray(target.aliases) ? target.aliases.map(str) : []), ...names])];
   if (aliases.length) apply(ctx, 'persons', target, { aliases });
   const swap = (id: unknown) => (merged.has(id) ? into : id);
+  for (const p of next.projects) {
+    const ids = Array.isArray(p.owner_ids) ? p.owner_ids : [p.owner_id];
+    if (!ids.some(id => merged.has(id))) continue;
+    const owner_ids = [...new Set(ids.map(swap))];
+    apply(ctx, 'projects', p, { owner_ids, owner_id: owner_ids[0] });
+  }
   for (const t of next.tasks) {
     const people = Array.isArray(t.assigned_person_ids) ? t.assigned_person_ids : [];
     apply(ctx, 'tasks', t, {
@@ -189,7 +206,9 @@ export function mergeProjects(
   ].map(str))
     if (name && norm(name) !== norm(dst.name) && !aliases.some((a) => norm(a) === norm(name)))
       aliases.push(name);
-  apply(ctx, 'projects', dst, { aliases });
+  const owner_ids = [...new Set([dst, src].flatMap(p => Array.isArray(p.owner_ids) ? p.owner_ids : [p.owner_id])
+    .filter(id => id && id !== 'unknown'))];
+  apply(ctx, 'projects', dst, { aliases, ...(owner_ids.length ? { owner_ids, owner_id: owner_ids[0] } : {}) });
   apply(ctx, 'projects', src, { merged_into: into });
   return next;
 }

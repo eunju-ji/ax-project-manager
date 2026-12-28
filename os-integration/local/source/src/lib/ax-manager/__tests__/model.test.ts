@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/db/withUserScope', () => ({ withUserScope: vi.fn() }));
 import { missingWorkReviews } from '../work';
-import { classificationReviews } from '../autoJudgmentReview';
+import { classificationReviews } from '../manualReview';
 
 const model = require('../../../../public/ax-manager/model.js');
 const { adapt } = require('../upstream/src/adapter.js');

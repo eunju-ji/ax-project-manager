@@ -8,8 +8,6 @@ import {
 } from './useManagerAccounts';
 import styles from './manager.module.css';
 
-import ChatSpacePicker from './ChatSpacePicker';
-import { collectionStatus } from '@/lib/ax-manager/collectionStatus';
 
 type Selection = {
   teamSpace?: boolean;
@@ -98,7 +96,7 @@ export default function Accounts({
         )}
       </header>
       {status?.configured && (!account || !account.collection) && (
-        <div><p>연결하면 업무 요약을 AX팀 관리장에 공유합니다.</p>
+        <div><p>연결한 팀원이 관리장에 직접 업무를 입력하고 검토합니다.</p>
         {account && <form method="post" onSubmit={connectGoogle}>
           <input type="hidden" name="reuse" value="1" />
           <button type="submit" disabled={!!busy}>이 계정으로 팀 관리장 시작</button>
@@ -128,11 +126,8 @@ export default function Accounts({
           </div>
           {teamSpace && (
             <p role="status" className={styles.syncStatus}>
-              {collectionStatus(account.collection)}
+              수동 관리 · 자동 수집 중지
             </p>
-          )}
-          {teamSpace && account.collection && (
-            <ChatSpacePicker key={account.id} accountId={account.id} />
           )}
           <details className={styles.accountOptions}>
             <summary>계정 관리</summary>

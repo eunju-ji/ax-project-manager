@@ -23,7 +23,7 @@ const connections = [
     ),
 ];
 it.each(connections)(
-  'wakes collection immediately after team enrollment commits',
+  'wakes the sheet publisher after team enrollment commits',
   async (connect) => {
     let commit!: () => void;
     mocks.transaction.mockReturnValueOnce(

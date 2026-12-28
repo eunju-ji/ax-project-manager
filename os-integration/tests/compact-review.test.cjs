@@ -30,13 +30,16 @@ test("검토함은 각 유형의 결정을 노출하고 설명과 근거를 접�
     const drawer = page.locator(".review-drawer");
     for (const [label, action] of [
       ["진행 확인", 'button[value="진행 중"]'], ["업무 연결 확인", 'button[value="연결"]'],
-      ["작업 내역 확인", 'button[value="예정 확인"]'], ["담당자 확인 필요", "select"],
-      ["작업자 확인 필요", "button"], ["완료 여부 확인", '[data-action="review-answer"]'],
+      ["작업 내역 확인", 'button[value="예정 확인"]'],
+      ["담당자 확인 필요", 'input[name="owners"]'], ["완료 여부 확인", '[data-action="review-answer"]'],
     ]) {
       const row = drawer.locator(".review-record").filter({ has: page.getByText(label, { exact: true }) }).first();
       assert(await row.locator("h3").isVisible(), label);
       assert(await row.locator(action).first().isVisible(), label);
     }
+    assert.equal(await drawer.locator(`[data-assignee-review="${task.id}"]`).count(), 0);
+    assert.equal(await drawer.locator(`[data-worker-review="${log.id}"]`).count(), 1);
+    assert.doesNotMatch(await drawer.innerText(), /작업자|책임자/);
     const choice = drawer.locator(".review-record").filter({ hasText: "합성 진행" });
     assert.equal(await choice.locator("h3").innerText(), "합성 진행");
     const details = choice.locator(".review-details");

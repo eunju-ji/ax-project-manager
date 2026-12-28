@@ -156,3 +156,22 @@ test("both preview variants serve synthetic data and reject writes", async (t) =
     }
   }
 });
+
+test("retire only an explicitly listed file whose old bytes still match", (t) => {
+  const f = setup(t);
+  const retired = require("../local/retired.json");
+  const [file, sha256] = Object.entries(retired)[0];
+  const entry = {path: file, sha256, retired: true};
+  const target = path.join(f.target, file);
+  assert.equal(planChanges([entry], f.source, f.target)[0].action, "same");
+  fs.mkdirSync(path.dirname(target), {recursive:true});
+  fs.writeFileSync(target, "independent edit");
+  assert.equal(planChanges([entry], f.source, f.target)[0].action, "conflict");
+  const bundle = path.join(f.root, "forged");
+  fs.mkdirSync(bundle);
+  fs.writeFileSync(path.join(bundle, "handoff.json"), JSON.stringify({
+    target:f.target, changes:[{path:file,action:"retire",targetHash:hash("independent edit")}]
+  }));
+  assert.throws(() => applyPackage(bundle, f.target), /제거 대상 불일치/);
+  assert.equal(fs.readFileSync(target,"utf8"), "independent edit");
+});

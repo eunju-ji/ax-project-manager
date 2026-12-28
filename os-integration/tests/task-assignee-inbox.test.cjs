@@ -13,6 +13,7 @@ function fixture() {
   const data = structuredClone(require("../../scripts/fixtures/manager-weekly-sample.json"));
   const task = data.tasks.find(row => row.task_id === taskId);
   Object.assign(task, { status: "planned", assignee_id: "", assigned_person_ids: [], explicit_assignee_ids: [] });
+  data.worklogs = data.worklogs.filter(log => log.task_id !== taskId);
   return data;
 }
 
@@ -36,7 +37,13 @@ test("배정 검토 정정은 연결 회원, 공개된 미배정 태스크와 �
     assert.throws(() => submit(request), { status: 409 });
   }
   task.status = "planned";
-  task.assigned_person_ids = ["p-park"];
+  assert.throws(() => submit({ ...request, fields: { owners: [] } }), { status: 400 });
+  const multi = submit({ ...request, fields: { owners: ["p-kim", "p-park", "p-kim"] } });
+  assert.deepEqual(multi.dataset.tasks.find(row => row.task_id === taskId).explicit_assignee_ids, ["p-kim", "p-park"]);
+  data.worklogs.push({ worklog_id: "unassigned", task_id: taskId, run_id: data.runs.find(row => row.state === "complete").run_id, performer_id: "unknown" });
+  assert.throws(() => submit(request), { status: 409 });
+  data.worklogs.pop();
+  task.explicit_assignee_ids = ["p-park"];
   assert.throws(() => submit(request), { status: 409 });
 });
 
@@ -59,7 +66,7 @@ test("담당자 없는 예정 태스크를 검토하고 배정하면 검토 건�
         assert.equal(body.id, taskId);
         assert.equal(body.entity, "task");
         assert.equal(body.op, "assign-missing");
-        assert.deepEqual(body.fields, { owner: "p-kim" });
+        assert.deepEqual(body.fields.owners.sort(), ["p-kim", "p-park"]);
         const response = await route.fetch();
         assert.equal(response.ok(), true);
         return route.fulfill({ response });
@@ -71,7 +78,6 @@ test("담당자 없는 예정 태스크를 검토하고 배정하면 검토 건�
       view.viewerConnected = connected;
       const project = view.projects.find(row => row.id === "P-drive");
       const task = project.tasks.find(row => row.id === taskId);
-      for (const log of task.subtasks) log.ownerIds = ["p-park"];
       view.taskStates = view.taskStates.filter(row => row.id !== taskId);
       for (const [id, values] of [
         ["completed-task", { status: "completed" }],
@@ -92,14 +98,15 @@ test("담당자 없는 예정 태스크를 검토하고 배정하면 검토 건�
       await trigger.click();
       await record.waitFor();
       assert.equal(await record.locator(".review-scope").innerText(), "담당자 확인 필요");
-      assert.equal(await record.locator("select").count(), Number(role === "member" && connected));
+      assert.equal(await record.locator("form").count(), Number(role === "member" && connected));
       for (const id of ["completed-task", "cancelled-task", "assigned-task", "projection-only"])
         assert.equal(await page.locator(`[data-assignee-review="${id}"]`).count(), 0);
     }
     const counts = () => page.evaluate(() => [reviewCount(), reviewCount("P-drive")]);
     const before = await counts();
     assert.equal(Number(await trigger.locator("b").innerText()), before[0]);
-    await record.getByLabel("담당자", { exact: true }).selectOption("p-kim");
+    for (const id of ["p-kim", "p-park"]) await record.locator(`input[name="owners"][value="${id}"]`).check();
+    await record.getByRole("button", { name: "담당자 저장" }).click();
     await record.waitFor({ state: "detached" });
     assert.deepEqual(await counts(), before.map(value => value - 1));
   } finally {

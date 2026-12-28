@@ -15,7 +15,7 @@ export function githubAccounts(userId: string) {
     tx.execute<{ id: string; login: string }>(sql`
     SELECT a.id, a.login, j.warnings,
       (j.outcome='조회 완료' AND cardinality(j.known_collections)=0) AS "needsRepository",
-      CASE WHEN j.lease_until > now() AND j.lease IS NOT NULL THEN '업데이트 중' WHEN j.id IS NOT NULL THEN coalesce(j.outcome,'업데이트 시작 대기') END AS collection
+      CASE WHEN j.id IS NOT NULL THEN '자동 수집 중지' END AS collection
     FROM ax_manager_github_accounts a LEFT JOIN ax_manager_sync_jobs j ON j.github_id=a.id
     WHERE a.user_id = ${userId} ORDER BY login`),
   );
@@ -54,20 +54,8 @@ export function removeGithubAccount(userId: string, id: string) {
 export async function checkRepositoryAccess(user: string, id: string) {
   const account = await activeGithubAccount(user, id);
   if (!(await githubHasRepositories(account.access))) return { ready: false, syncing: false };
-  const result = await withUserScope(user, async (tx) => {
-    await account.verifyConnection(tx);
-    const [job] = await tx.execute<{ id: string; idle: boolean; seen: boolean }>(sql`
-      SELECT id, (cursor IS NULL AND cycle_start IS NULL AND lease IS NULL) AS idle,
-        (cardinality(known_collections)>0) AS seen FROM ax_manager_sync_jobs
-      WHERE user_id=${user} AND github_id=${id} AND kind='collect' FOR UPDATE`);
-    if (!job || job.seen) return { ready: true, syncing: false };
-    if (job.idle)
-      await tx.execute(sql`UPDATE ax_manager_sync_jobs SET ready_at=now(),
-      outcome='수집 대기' WHERE id=${job.id}`);
-    return { ready: true, syncing: true };
-  });
-  if (result.syncing) wakeManagerSync();
-  return result;
+  await withUserScope(user, async (tx) => { await account.verifyConnection(tx); });
+  return { ready: true, syncing: false };
 }
 
 export function activeGithubAccount(userId: string, id: string) {

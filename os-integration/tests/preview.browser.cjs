@@ -142,7 +142,7 @@ async function main() {
             const project = view.projects.find(p => p.id === "P-drive");
             const guide = project.tasks.find(t => t.id === "T-drive-guide");
             project.tasks.push({
-              ...guide, id: "T-undated", title: "작업자와 날짜 확인용", startDate: "", dueDate: "", expectedEnd: "",
+              ...guide, id: "T-undated", title: "담당자와 날짜 확인용", startDate: "", dueDate: "", expectedEnd: "",
               subtasks: [{ ...guide.subtasks[0], id: "W-undated" }],
             });
             await route.fulfill({ response, json: view });
@@ -267,7 +267,7 @@ async function workerReviewInbox(browser, output) {
       await record.waitFor();
       check(total === Number(await drawer.locator("h2 span").innerText()), "검토함과 헤더 집계 불일치");
       const id = await record.getAttribute("data-worker-review");
-      check(await record.locator("form").count() === Number(editable && connected), "작업자 확인 편집 권한 불일치");
+      check(await record.locator("form").count() === Number(editable && connected), "담당자 확인 편집 권한 불일치");
       if (editable && !connected) {
         check(await drawer.locator('[data-worker-review="history-log-0"]').count() === 1, "마감 전 작업 검토 누락");
         check(!await drawer.locator('[data-worker-review="history-log-1"]').count(), "마감 후 작업 검토 노출");
@@ -275,15 +275,15 @@ async function workerReviewInbox(browser, output) {
       if (!editable || !connected) continue;
       for (const person of ["p-kim", "p-park"]) await record.locator(`input[value="${person}"]`).check();
       await page.screenshot({ path: path.join(output, "worker-review-inbox.png") });
-      await record.getByRole("button", { name: "작업자 저장" }).click();
+      await record.getByRole("button", { name: "담당자 저장" }).click();
       await drawer.locator(`[data-worker-review="${id}"]`).waitFor({ state: "detached" });
-      check(Number(await trigger.locator("b").innerText()) === total - 1, "작업자 확인 후 집계 불일치");
+      check(Number(await trigger.locator("b").innerText()) === total - 1, "담당자 확인 후 집계 불일치");
       await page.reload();
       await trigger.click();
       check(Number(await trigger.locator("b").innerText()) === total - 1, "재조회 후 집계 불일치");
       const view = await (await page.request.get(new URL("/api/ax-manager/work", page.url()).href)).json();
       const saved = view.correctionData.worklogs.find(log => log.id === id);
-      check(saved.owners.length === 2 && ["p-kim", "p-park"].every(id => saved.owners.includes(id)), "복수 작업자 저장 불일치");
+      check(saved.owners.length === 2 && ["p-kim", "p-park"].every(id => saved.owners.includes(id)), "복수 담당자 저장 불일치");
     } finally {
       await page.close();
       await new Promise(resolve => server.close(resolve));
@@ -401,7 +401,7 @@ async function editInPlace(browser, output) {
     check(JSON.stringify(picks) === JSON.stringify(["start_date", "due_date", "eta"]), "상세 날짜 입력이 다릅니다: " + picks);
     check(
       JSON.stringify(await drawer.locator(".drawer-checks li .check-tag").allInnerTexts()) ===
-        JSON.stringify(["담당자", "작업 날짜 1", "작업자 1"]),
+        JSON.stringify(["작업 날짜 1", "담당자 1"]),
       "상세 창 확인 필요 항목이 다릅니다",
     );
     await drawer.locator('.task-properties .date-pick[data-inline="eta"]').fill("2026-12-24");
@@ -412,12 +412,18 @@ async function editInPlace(browser, output) {
     check((await drawerProperties(page))["종료 예정"].startsWith("12/24"), "상세에서 고친 종료 예정이 보이지 않습니다");
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(evidence, "drawer.png") });
-    await drawer.locator('.drawer-checks [data-inline-owner]').selectOption("p-kim");
-    await drawer.locator('.drawer-checks li .check-tag', { hasText: "담당자" }).waitFor({ state: "detached" });
+    const taskOwners = drawer.locator(".task-owners");
+    await taskOwners.locator("summary").click();
+    for (const id of ["p-kim", "p-park"]) await taskOwners.locator(`input[value="${id}"]`).check();
+    await taskOwners.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(output, "task-multi-assignees.png") });
+    await taskOwners.getByRole("button", { name: "담당자 저장" }).click();
+    await taskOwners.locator("summary").filter({ hasText: "박도윤" }).waitFor();
     await drawer.locator('.entry-checks [data-inline-worklog="performed_at"]').fill("2026-12-14");
     await drawer.locator('.entry-checks [data-inline-worklog="performed_at"]').dispatchEvent("change");
     await drawer.locator('.entry-checks [data-inline-worklog="performed_at"]').waitFor({ state: "detached" });
-    check(!(await row("T-drive-guide").innerText()).includes("작업자 미상"), "단일 작업의 명시 배정 후에도 작업자 미상이 표시됩니다");
+    check((await row("T-drive-guide").innerText()).includes("담당자 미정"), "태스크 담당자가 작업에 상속됐습니다");
+    check(!(await row("T-drive-guide").innerText()).includes("박도윤"), "주간 요약에 작업을 하지 않은 담당자가 표시됩니다");
     const editWorkers = drawer.locator('.drawer-entry [aria-label="작업 수정"]');
     await editWorkers.click();
     const workerForm = drawer.locator("#correction-form");
@@ -429,7 +435,7 @@ async function editInPlace(browser, output) {
     await row("T-drive-guide").click();
     await drawer.locator('.drawer-entry [aria-label="작업 수정"]').click();
     const selected = await workerForm.locator('input[name="owners"]:checked').evaluateAll(inputs => inputs.map(input => input.value).sort());
-    check(JSON.stringify(selected) === JSON.stringify(["p-kim", "p-park"]), "다시 연 작업 기록의 작업자가 다릅니다: " + selected);
+    check(JSON.stringify(selected) === JSON.stringify(["p-kim", "p-park"]), "다시 연 작업 기록의 담당자가 다릅니다: " + selected);
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(output, "local-drawer-checks.png") });
     await drawer.locator('[data-action="drawer-close"]').first().click();
@@ -751,8 +757,11 @@ async function syncEverywhere(browser) {
     check((await page.locator(`.gantt-task-toggle[data-task="${id}"] strong`).innerText()) === "AI 대화 연결 재검토", "간트 제목이 바뀌지 않았습니다");
     // Owner edit: the gantt 담당 column follows.
     const person = await page.evaluate(() => correctionData.persons.find((p) => p.name === "박도윤")?.id);
-    await drawer.locator('[data-inline-field="owner"]').selectOption(person);
-    await page.waitForFunction(([id, person]) => projects.flatMap((p) => p.tasks).find((t) => t.id === id)?.owner === person, [id, person]);
+    const assignees = drawer.locator(".task-owners");
+    await assignees.locator("summary").click();
+    await assignees.locator(`input[value="${person}"]`).check();
+    await assignees.getByRole("button", { name: "담당자 저장" }).click();
+    await page.waitForFunction(([id, person]) => correctionData.tasks.find(t => t.id === id)?.owners.includes(person) && !saving, [id, person]);
     check((await page.locator(`.gantt-task-toggle[data-task="${id}"] .wbs-owner`).innerText()).includes("박도윤"), "간트 담당이 바뀌지 않았습니다");
     // The old task moves into this week's roster when work resumes.
     const rosterRow = detail.locator(`.summary-task-row[data-task="${id}"]`);
@@ -771,6 +780,17 @@ async function syncEverywhere(browser) {
     await addWork("연결 검토 재개", "2026-12-14");
     check((await rosterRow.locator("td").last().innerText()) === "1", "재개한 작업이 기간 작업에 포함되지 않았습니다");
     check(await rosterRow.count() === 1, "재개한 태스크가 두 번 표시됐습니다");
+    await drawer.locator('[data-action="drawer-close"]').first().click();
+    await drawer.waitFor({ state: "detached" });
+    await page.locator('#project-P-manager [data-entity="task"][data-op="create"]').click();
+    const createTask = page.locator(".task-create-form");
+    await createTask.locator('input[name="title"]').fill("합성 공동 태스크");
+    for (const id of ["p-kim", "p-park"]) await createTask.locator(`input[name="owners"][value="${id}"]`).check();
+    await createTask.locator('[data-action="correction-save"]').click();
+    await createTask.waitFor({ state: "detached" });
+    const created = page.locator("#project-P-manager .gantt-task-toggle").filter({ hasText: "합성 공동 태스크" });
+    const names = await created.locator(".wbs-owner").innerText();
+    check(["김하늘", "박도윤"].every(name => names.includes(name)), "새 태스크의 복수 담당자가 표시되지 않습니다");
     if (errors.length) throw new Error(errors.join("\n"));
     console.log("local 상태·날짜·제목·담당 변경이 모든 화면에 반영됨 확인");
   } finally {

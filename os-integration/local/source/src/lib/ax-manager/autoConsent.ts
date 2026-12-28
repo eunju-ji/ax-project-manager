@@ -32,6 +32,13 @@ export async function enrollTeamAccount(
     );
   const column = provider === 'google' ? sql`google_id` : sql`github_id`;
   for (const kind of provider === 'google' ? ['collect', 'publish'] : ['collect']) {
+    // Membership checks still use the collect row. It is never scheduled.
+    if (kind === 'collect') {
+      await tx.execute(sql`INSERT INTO ax_manager_sync_jobs(workspace_id,user_id,${column},kind,ready_at,outcome)
+        VALUES (${team.id},${user},${account},'collect','infinity','자동 수집 중지')
+        ON CONFLICT (${column},kind) DO UPDATE SET ready_at='infinity',outcome='자동 수집 중지'`);
+      continue;
+    }
     await tx.execute(sql`INSERT INTO ax_manager_sync_jobs(workspace_id,user_id,${column},kind)
       VALUES (${team.id},${user},${account},${kind})
       ON CONFLICT (${column}, kind) DO UPDATE SET

@@ -81,6 +81,21 @@ function dataset() {
 }
 afterEach(() => vi.unstubAllGlobals());
 describe('native team sheet publisher', () => {
+  it('rolls people up to tasks and projects but limits weekly names to actual work', () => {
+    const data = dataset();
+    data.persons.push({ person_id: 'other', display_name: '합성 나' });
+    data.worklogs[0].performer_id = 'other';
+    const sheet = projectSheet(data);
+    expect(sheet['프로젝트 현황'][0].cells[2]).toBe('담당자, 합성 나');
+    expect(sheet['태스크'][0].cells[2]).toBe('담당자, 합성 나');
+    expect(sheet['작업 기록'][0].cells[1]).toBe('합성 나');
+    expect(sheet['이번 주·다음 주'][0].cells[3]).toBe('합성 나');
+    data.worklogs[0].performer_id = 'unknown';
+    data.tasks[0].status = 'planned';
+    const unassigned = projectSheet(data);
+    expect(unassigned['작업 기록'][0].cells[1]).toBe('');
+    expect(unassigned['태스크'][0].cells[6]).toBe('예정');
+  });
   it('publishes safe unresolved classifications and the weekly plan even before a worklog exists', () => {
     const initial = dataset();
     const data = {
@@ -219,6 +234,18 @@ describe('native team sheet publisher', () => {
     expect(api.rows('프로젝트 현황')[3].values[9].userEnteredValue?.stringValue).toBe('native-p');
     expect(review[6]).toEqual(str('직접 입력한 이유'));
     expect(review[11].userEnteredValue?.stringValue).toBe('native-t');
+  });
+  it('accepts legacy labels in place and rejects duplicate assignee columns before writing', async () => {
+    const api = mockGoogle();
+    api.rows('프로젝트 현황')[2].values[2] = str('책임자');
+    api.rows('작업 기록')[2].values[1] = str('수행자');
+    await publishTeamSheet(dataset(), 'access', sheetId);
+    expect(api.rows('프로젝트 현황')[3].values[2].userEnteredValue?.stringValue).toBe('담당자');
+    expect(api.rows('작업 기록')[3].values[1].userEnteredValue?.stringValue).toBe('담당자');
+    const calls = api.post.mock.calls.length;
+    api.rows('작업 기록')[2].values.push(str('담당자'));
+    await expect(publishTeamSheet(dataset(), 'access', sheetId)).rejects.toThrow('열 제목');
+    expect(api.post).toHaveBeenCalledTimes(calls);
   });
   it('rejects missing headers before making a write, and excludes unfinished runs', async () => {
     const api = mockGoogle(),

@@ -12,7 +12,7 @@ test("업무 유형은 명시된 분류를 우선하고 이전 자료의 표준 
   assert.equal(model.taskCategory({}), "미분류");
 });
 
-test("작업자 확인과 작업 수정에서 스크롤 및 키보드 포커스를 보존한다", async () => {
+test("담당자 확인과 작업 수정에서 스크롤 및 키보드 포커스를 보존한다", async () => {
   const server = createPreview("local", { editable: true });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   let browser;
@@ -48,9 +48,9 @@ test("작업자 확인과 작업 수정에서 스크롤 및 키보드 포커스�
       correctionData.worklogs.pop();
       return labels;
     });
-    assert.equal(workerLabels[0], 'synthetic-a, synthetic-b');
+    assert.match(workerLabels[0], /담당자 미정/);
     assert.equal(workerLabels[1], 'synthetic-c');
-    assert.match(workerLabels[2], /작업자 미상/);
+    assert.match(workerLabels[2], /담당자 미정/);
     assert.doesNotMatch(workerLabels[3], /태스크 배정/);
     const detailCategories = await weekly.locator(".summary-task-row td:nth-child(3)").allTextContents();
     const legend = await weekly.locator(".distribution-legend > span").evaluateAll(items =>

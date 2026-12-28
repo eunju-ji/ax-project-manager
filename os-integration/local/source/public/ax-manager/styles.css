@@ -9610,3 +9610,29 @@ button.manager-action.project-lifecycle.action-primary {
 @media (prefers-reduced-motion: reduce) {
   button.manager-action:is(.action-primary, .action-subtle, .action-ghost) { transition: none; }
 }
+
+.task-owners {
+  width: 100%;
+  min-width: 0;
+}
+.task-owners summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.task-owners small {
+  display: block;
+  margin-block: 6px;
+  color: var(--muted);
+}
+.worker-review-form {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.worker-review-form button {
+  justify-self: start;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: white;
+}

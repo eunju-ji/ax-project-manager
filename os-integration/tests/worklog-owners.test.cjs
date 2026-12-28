@@ -50,18 +50,18 @@ test('joint worklog updates reject stale versions, mixed contracts and invalid r
   assert.deepEqual(changed.worklogs[0].performer_ids, ['a', 'b']);
 });
 
-test('each unassigned worklog displays explicit assignees without crediting execution or persisting them', () => {
+test('each unassigned worklog remains empty even on a task assigned to multiple people', () => {
   const raw = fixture();
   Object.assign(raw.tasks[0], {assignee_id:'a', assigned_person_ids:['a','b'], explicit_assignee_ids:['a','b']});
   raw.worklogs[0].performer_id = 'unknown';
   const view = makeView(raw);
   const task = view.projects[0].tasks[0];
   const log = task.subtasks[0];
-  assert.equal(log.ownerBasis, 'task-assignment');
-  assert.deepEqual(log.assignmentNames, ['합성 가', '합성 나']);
+  assert.equal(log.ownerBasis, undefined);
+  assert.equal(log.assignmentNames, undefined);
   assert.deepEqual(log.ownerIds, []);
   assert.equal(task.workDays, 1);
-  assert.deepEqual(view.correctionData.worklogs[0].assignmentIds, ['a','b']);
+  assert.equal(view.correctionData.worklogs[0].assignmentIds, undefined);
   assert.deepEqual(view.correctionData.persons.map(p => p.worklogs), [0,0]);
   assert.deepEqual(raw.worklogs[0].performer_id, 'unknown');
   assert.equal(raw.worklogs[0].performer_ids, undefined);
@@ -74,14 +74,14 @@ test('each unassigned worklog displays explicit assignees without crediting exec
   raw.worklogs.push({...raw.worklogs[0], worklog_id:'third', performer_ids:[]},
     {...raw.worklogs[0], worklog_id:'fourth', performer_id:'b'});
   const logs = makeView(raw).correctionData.worklogs;
-  assert.deepEqual(logs.map(log => log.assignmentIds), [['a','b'], ['a','b'], undefined, undefined]);
+  assert.deepEqual(logs.map(log => log.assignmentIds), [undefined, undefined, undefined, undefined]);
   assert.deepEqual(logs.map(log => log.owners), [[], [], [], ['b']]);
 });
 test('legacy task assignees exclude author-only credits and respect an explicit empty assignment', () => {
   const raw = fixture();
   raw.worklogs[0].performer_id = 'unknown';
   Object.assign(raw.tasks[0], {assignee_id:'a', assigned_person_ids:['a','b'], auto_assignee_credit:{role:'author'}});
-  const ids = () => makeView(raw).projects[0].tasks[0].subtasks[0].assignmentIds;
+  const ids = () => makeView(raw).projects[0].tasks[0].explicitAssigneeIds;
   assert.deepEqual(ids(), ['b']);
   raw.tasks[0].auto_assignee_credit.role = 'assignee';
   raw.tasks[0].auto_creator_ids = ['a'];
@@ -91,16 +91,40 @@ test('legacy task assignees exclude author-only credits and respect an explicit 
   delete raw.tasks[0].auto_creator_ids;
   assert.deepEqual(ids(), ['a','b']);
   raw.tasks[0].explicit_assignee_ids = [];
-  assert.equal(ids(), undefined);
+  assert.deepEqual(ids(), []);
 });
 
-test('manual reassignment removes assignment-only people but retains writers and worklog performers', () => {
+test('manual reassignment removes assignment-only people but retains only worklog performers in the rollup', () => {
   const raw = fixture();
   raw.persons.push({person_id:'c', display_name:'합성 다'});
   Object.assign(raw.tasks[0], {assignee_id:'a', explicit_assignee_ids:['a','b'], assigned_person_ids:['a','b'], auto_creator_ids:['a']});
   const saved = correct(raw, {entity:'task', op:'update', id:'t', version:1, fields:{owner:'c'}},
     'member-a', 'edit-task', '2026-12-03').dataset;
   assert.deepEqual(saved.tasks[0].explicit_assignee_ids, ['c']);
-  assert.deepEqual(saved.tasks[0].assigned_person_ids, ['a','c']);
+  assert.deepEqual(saved.tasks[0].assigned_person_ids, ['c']);
+  assert.deepEqual(makeView(saved).projects[0].tasks[0].assignedPersonIds, ['c','b']);
   assert.deepEqual(makeView(saved).projects[0].tasks[0].subtasks[0].ownerIds, ['b']);
+});
+
+test('manual task and project selections stay separate from upward-only rollups', () => {
+  const raw = fixture();
+  raw.persons.push({person_id:'c',display_name:'합성 다'});
+  const submit = (data, entity, op, id, version, fields) => correct(data,
+    {entity,op,id,version,fields}, 'member-a', 'new', '2026-12-03', false, 'admin').dataset;
+  const project = submit(raw, 'project','update','p',1,{owners:['c','a','c']});
+  const updated = submit(project,'task','update','t',1,{owners:['a','a']});
+  const view = makeView(updated);
+  assert.deepEqual(view.projects[0].explicitOwnerIds, ['c','a']);
+  assert.deepEqual(view.projects[0].ownerIds, ['c','a','b']);
+  assert.deepEqual(view.projects[0].tasks[0].assignedPersonIds, ['a','b']);
+  assert.deepEqual(view.correctionData.tasks[0].owners, ['a']);
+  assert.deepEqual(view.correctionData.worklogs[0].owners, ['b']);
+  assert.deepEqual(view.correctionData.persons.map(p=>p.tasks), [1,1,0]);
+  const cleared = submit(updated,'task','update','t',2,{owners:[]});
+  assert.deepEqual(makeView(cleared).projects[0].tasks[0].assignedPersonIds, ['b']);
+  const created = submit(cleared,'task','create',undefined,0,{project_id:'p',title:'새 태스크',owners:['b','a','b']});
+  assert.deepEqual(created.tasks.at(-1).explicit_assignee_ids, ['b','a']);
+  assert.equal(created.tasks.at(-1).assignee_id, 'b');
+  for (const fields of [{owner:'a',owners:[]},{owners:['missing']},{owners:[1]}])
+    assert.throws(()=>submit(updated,'task','update','t',2,fields));
 });

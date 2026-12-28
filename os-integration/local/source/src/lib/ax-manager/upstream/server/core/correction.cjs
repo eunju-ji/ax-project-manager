@@ -8,17 +8,24 @@ const seoulDay=value=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',yea
 const projectKinds=['hq','core','ops'];
 const fold=v=>String(v??'').trim().toLowerCase();
 const secret=fields=>{if(JSON.stringify(fields).match(/AIza[0-9A-Za-z_-]{20,}|token=|-----BEGIN|SMTP_PASSWORD=|KEY_JSON=/))fail('secret_pattern');};
-// Projects are managed by a workspace admin only. Every change appends a person's history
-// entry, so automatic judgment treats the changed fields as human-set (autoJudgment guarded()).
+function validateOwners(dataset,ids){
+ if(!Array.isArray(ids)||ids.some(id=>typeof id!=='string'))fail('invalid_value');
+ const active=new Set((dataset.persons||[]).filter(p=>!p.merged_into&&p.person_id!=='unknown').map(p=>p.person_id));
+ if(ids.some(id=>!active.has(id)))fail('owner_missing',404);
+ return [...new Set(ids)];
+}
 function correctProject(dataset,input,actor,id,now,role){
  if(role!=='admin')fail('admin_required',403);
  const {op,fields}=input;
  if(!['create','update','merge'].includes(op))fail('invalid_operation');
  if(op==='create'&&input.id!==undefined)fail('invalid_create_id');
  if('task_version'in input)fail('invalid_field');
- const allowed=op==='merge'?['into']:op==='update'?['name','kind','goal','state']:['name','kind','goal'];
+ const allowed=op==='merge'?['into']:op==='update'?['name','kind','goal','state','owners']:['name','kind','goal','owners'];
  if(Object.keys(fields).some(k=>!allowed.includes(k)))fail('invalid_field');
+ const owners='owners' in fields ? validateOwners(dataset,fields.owners) : undefined;
+ const assignment=owners ? {owner_ids:owners,owner_id:owners[0]||'unknown'} : {};
  for(const [k,v] of Object.entries(fields)){
+  if(k==='owners')continue;
   if(typeof v!=='string')fail('invalid_value');
   if(k==='name'&&(!v.trim()||[...v.trim()].length>80)||k==='goal'&&[...v].length>200)fail('length_limit');
   if(k==='state'&&!['closed','active'].includes(v))fail('invalid_enum');
@@ -35,7 +42,7 @@ function correctProject(dataset,input,actor,id,now,role){
   if(!fields.name||!fields.kind)fail('required_field');
   const name=fields.name.trim();
   if(taken(name))fail('duplicate_name',409);
-  const after={project_id:id,name,kind:fields.kind,purpose:fields.goal||'',state:'active',lifecycle:fields.kind==='ops'?'ongoing':'oneoff',aliases:[],version:1,created_at:now,created_by:actor};
+  const after={...assignment,project_id:id,name,kind:fields.kind,purpose:fields.goal||'',state:'active',lifecycle:fields.kind==='ops'?'ongoing':'oneoff',aliases:[],version:1,created_at:now,created_by:actor};
   next.projects.push(after);log('projects',id,null,after,'human project create');
   return {dataset:next,result:{ok:true,id,version:1}};
  }
@@ -44,7 +51,7 @@ function correctProject(dataset,input,actor,id,now,role){
  if(before.merged_into)fail('project_merged',409);
  if(!Number.isSafeInteger(input.version)||input.version!==(before.version||1))fail('version_conflict',409);
  if(op==='update'){
-  const after=structuredClone(before);
+  const after={...structuredClone(before),...assignment};
   if('name'in fields){
    const name=fields.name.trim();
    if(taken(name,before.project_id))fail('duplicate_name',409);
@@ -90,7 +97,8 @@ function correctProject(dataset,input,actor,id,now,role){
  const aliases=[];
  for(const name of [...(Array.isArray(dst.aliases)?dst.aliases:[]),before.name,...(Array.isArray(before.aliases)?before.aliases:[])].map(v=>String(v??'').trim()))
   if(name&&fold(name)!==fold(dst.name)&&!aliases.some(a=>fold(a)===fold(name)))aliases.push(name);
- touch('projects','project_id',dst,{aliases},reason);
+ const owner_ids=[...new Set([dst,before].flatMap(p=>p.owner_ids??[p.owner_id]).filter(id=>id&&id!=='unknown'))];
+ touch('projects','project_id',dst,{aliases,...(owner_ids.length?{owner_ids,owner_id:owner_ids[0]}:{})},reason);
  touch('projects','project_id',before,{merged_into:into},reason);
  return {dataset:next,result:{ok:true,id:input.id,version:before.version,into}};
 }
@@ -135,6 +143,11 @@ function correctPerson(dataset,input,actor,id,now,role){
  if(connectedPerson(next,src.person_id)&&!connectedPerson(next,dst.person_id))[src,dst]=[dst,src];
  const from=src.person_id,to=dst.person_id,reason='human person merge';
  const swap=v=>v===from?to:v;
+ for(const p of next.projects||[]){
+  if(p.owner_id!==from&&!p.owner_ids?.includes(from))continue;
+  const owner_ids=[...new Set((p.owner_ids??[p.owner_id]).map(swap))];
+  touch('projects','project_id',p,{owner_ids,owner_id:owner_ids[0]||'unknown'},reason);
+ }
  for(const t of next.tasks||[]){
   const people=Array.isArray(t.assigned_person_ids)?t.assigned_person_ids:[];
   const values={};
@@ -161,14 +174,15 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member',c
  if(!object(input)||Object.keys(input).some(k=>!['entity','op','id','version','task_version','fields'].includes(k))||!object(input.fields)||!actor||actor==='system')fail('invalid_correction');
  if(input.entity==='task' && input.op==='assign-missing'){
   if(!connectedReview || !['member','admin'].includes(role))fail('connected_member_required',403);
-  if(Object.keys(input.fields).length!==1 || !('owner' in input.fields) || 'task_version' in input)fail('invalid_field');
+  if(Object.keys(input.fields).length!==1 || !('owner' in input.fields || 'owners' in input.fields) || 'task_version' in input)fail('invalid_field');
   const view=require('./view.cjs').makeView(dataset);
   const task=view.projects.filter(project=>project.state!=='closed')
     .flatMap(project=>project.tasks).find(task=>task.id===input.id);
-  if(!task || ['completed','cancelled'].includes(task.status) || task.ownerId || task.assignedPersonIds?.length)
+  if(!task || ['completed','cancelled'].includes(task.status) || task.subtasks.length || task.ownerId || task.assignedPersonIds?.length)
    fail('assignment_review_closed',409);
-  if(input.fields.owner==='unknown' || !view.correctionData.persons.some(person=>person.id===input.fields.owner))
-   fail('owner_missing',404);
+  const selection='owners' in input.fields ? input.fields.owners : [input.fields.owner];
+  if(!Array.isArray(selection)||!selection.length)fail('invalid_value');
+  if(selection.some(id=>id==='unknown'||!view.correctionData.persons.some(person=>person.id===id)))fail('owner_missing',404);
   input={...input,op:'update'};
  }
  if(input.entity==='project')return correctProject(dataset,input,actor,id,now,role);
@@ -178,21 +192,21 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member',c
  if(op==='create'&&input.id!==undefined)fail('invalid_create_id');
  if(entity!=='review'&&'task_version'in input)fail('invalid_field');
  if(entity==='review'?!['decide','reopen'].includes(op):!['update','create','remove'].includes(op))fail('invalid_operation');
- const allowed=entity==='task'?['title','project_id','stage','owner','status','completed_at','start_date','due_date','description','eta','category']:entity==='worklog'?['title','task_id','performed_at','owner','owners']:['decision'];
+ const allowed=entity==='task'?['title','project_id','stage','owner','owners','status','completed_at','start_date','due_date','description','eta','category']:entity==='worklog'?['title','task_id','performed_at','owner','owners']:['decision'];
  if(Object.keys(fields).some(k=>!allowed.includes(k)))fail('invalid_field');
  if(['remove','reopen'].includes(op)&&Object.keys(fields).length)fail('invalid_field');
  for(const [k,v] of Object.entries(fields)){
   if(v===null&&['stage','start_date','due_date','completed_at','description','eta'].includes(k))continue;
   if(k==='owners'){
-   if(!Array.isArray(v)||'owner' in fields||v.some(id=>typeof id!=='string'))fail('invalid_value');
-   if(v.some(id=>!(dataset.persons||[]).some(p=>p.person_id===id&&!p.merged_into&&id!=='unknown')))fail('owner_missing',404);
+   if('owner' in fields)fail('invalid_value');
+   validateOwners(dataset,v);
    continue;
   }
   if(typeof v!=='string')fail('invalid_value');
   if(k==='title'&&(!v.trim()||[...v].length>120)||k==='description'&&[...v].length>200)fail('length_limit');
   if(['start_date','due_date','completed_at','performed_at','eta'].includes(k)&&!date(v))fail('invalid_date');
   if(k==='stage'&&!stages.includes(v)||k==='status'&&!['진행 중','완료'].includes(v)||k==='category'&&!categories.includes(v))fail('invalid_enum');
-  if(k==='owner'&&!(dataset.persons||[]).some(p=>p.person_id===v))fail('owner_missing',404);
+  if(k==='owner'&&!(dataset.persons||[]).some(p=>p.person_id===v&&!p.merged_into))fail('owner_missing',404);
   if(k==='project_id'&&!(dataset.projects||[]).some(p=>p.project_id===v&&!p.merged_into))fail('project_missing',404);
   if(k==='task_id'&&!(dataset.tasks||[]).some(t=>t.task_id===v&&!t.merged_into))fail('task_missing',404);
  }
@@ -210,16 +224,13 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member',c
   values.performer_id=values.performer_ids[0]||'unknown';
   delete values.owner;delete values.owners;
  }
- if(entity==='task'&&'owner'in values){
-  const previous=new Set(before?.explicit_assignee_ids || []);
-  const current=values.owner&&values.owner!=='unknown'?[values.owner]:[];
+ if(entity==='task'&&('owner'in values||'owners'in values)){
+  const current=[...new Set(values.owners??(values.owner==='unknown'?[]:[values.owner]))];
   values.explicit_assignee_ids=current;
-  values.assigned_person_ids=[...new Set([
-   ...(before?.assigned_person_ids || []).filter(id=>!previous.has(id)),
-   ...(before?.auto_creator_ids || []),...current,
-  ])];
+  values.assigned_person_ids=current;
+  values.assignee_id=current[0]||'unknown';
+  delete values.owner;delete values.owners;
  }
- if('owner'in values){values[entity==='task'?'assignee_id':'performer_id']=values.owner;delete values.owner;}
  if(entity==='task'&&'status'in values)values.status=values.status==='완료'?'completed':'in_progress';
  if(entity==='task'&&values.status==='in_progress')values.completed_at=null;
  // A person's ETA replaces any collected basis (ADR 2026-12-14 §2).
@@ -227,7 +238,7 @@ function correct(dataset,input,actor,id,now,partialWorklog=false,role='member',c
  Object.assign(after,values);
  if(op!=='create')after.version=(before.version||1)+1;
  if(entity==='task'&&op!=='remove'){
-  if(op==='create'&&(!fields.title||!fields.project_id||!fields.owner))fail('required_field');
+  if(op==='create'&&(!fields.title||!fields.project_id||(!fields.owner&&!fields.owners)))fail('required_field');
   if(after.start_date&&after.due_date&&after.start_date>after.due_date)fail('invalid_range');
   if(after.status==='completed'&&!date(after.completed_at))fail('completion_date_required');
   after.status||='in_progress';after.plan_source||='activity';

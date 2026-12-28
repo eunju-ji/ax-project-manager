@@ -14,7 +14,7 @@ export function listAccounts(userId: string) {
         WHERE m.workspace_id = c.workspace_id AND m.user_id = a.user_id
           AND m.role = 'admin' AND NOT w.is_example) AS "canConfigureSheet",
       sheet_title AS "sheetTitle", row_count AS "rowCount", c.warnings,
-      CASE WHEN c.lease_until > now() AND c.lease IS NOT NULL THEN '업데이트 중' WHEN c.id IS NOT NULL THEN coalesce(c.outcome,'업데이트 시작 대기') END AS collection,
+      CASE WHEN c.id IS NOT NULL THEN '자동 수집 중지' END AS collection,
       CASE WHEN p.id IS NOT NULL THEN coalesce(p.outcome,'시트 반영 대기') END AS publication
     FROM ax_manager_google_accounts a
     LEFT JOIN ax_manager_sync_jobs c ON c.google_id=a.id AND c.kind='collect'

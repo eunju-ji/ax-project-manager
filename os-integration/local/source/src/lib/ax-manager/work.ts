@@ -2,7 +2,7 @@ import { connectedPersonId } from './personNames';
 import { createHash, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { withUserScope, type UserScopedTx } from '@/lib/db/withUserScope';
-import { classificationReviews, resolveClassification } from './autoJudgmentReview';
+import { classificationReviews, resolveClassification } from './manualReview';
 
 // Share only the ledger IDs. The referenced source and its contents remain private.
 function worklogReviewIds(dataset: object, visible: Set<string>) {

@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { House, ChevronRight, Settings, Shield, Sheet, LayoutDashboard } from 'lucide-react';
 import Accounts from './Accounts';
-import AiChatImport from './AiChatImport';
 import { useOsStore } from '@/core/store/osStore';
 import ManagerSheetControls from './ManagerSheetControls';
 import { useManagerAccounts } from './useManagerAccounts';
@@ -237,7 +236,6 @@ export default function AxProjectManagerApp() {
                 onRefreshMembership={() => setAttempt((a) => a + 1)}
               />
             </div>
-            {teamSpace && canOpen && <AiChatImport key={'ai-' + selected} workspaceId={selected} />}
             {accountError && <p role="alert">{accountError}</p>}
             {canSetUpTeam && !workspaces.some((w) => !w.isExample) && (
               <section className={styles.accounts}>
@@ -294,7 +292,7 @@ export default function AxProjectManagerApp() {
           hidden={panel !== 'work' && panel !== 'admin'}
           className={styles.frame}
           title={panel === 'admin' ? 'AX팀 프로젝트 관리장 관리자 화면' : 'AX팀 프로젝트 관리장 업무 화면'}
-          src={'/ax-manager/index.html?ui=20261223-14&workspaceId=' + encodeURIComponent(selected) + (panel === 'admin' ? '&view=admin' : '')}
+          src={'/ax-manager/index.html?ui=20261228-01&workspaceId=' + encodeURIComponent(selected) + (panel === 'admin' ? '&view=admin' : '')}
           referrerPolicy="same-origin"
         />
       )}

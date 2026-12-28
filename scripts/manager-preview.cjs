@@ -38,6 +38,9 @@ function sampleView(
     ...ledger,
     reviews: (ledger.reviews || []).filter((r) => r.kind !== "classification"),
   });
+  if (!editable || role !== "admin") {
+    view.correctionData.persons = view.correctionData.persons.map(({ aliases, ...person }) => person);
+  }
   const questions = ledger.previewReviews || {};
   const settledClosures = new Set((ledger.reviews || [])
     .filter(r => r.question_kind === "close-project" && r.status === "decided")

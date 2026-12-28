@@ -3,7 +3,7 @@ export const nativeTabs = {
   '프로젝트 현황': [
     '프로젝트',
     '구분',
-    '책임자',
+    '담당자',
     '현재 단계',
     '완료 / 전체',
     '이번 주 변화',
@@ -31,7 +31,7 @@ export const nativeTabs = {
   ],
   '작업 기록': [
     '작업일',
-    '수행자',
+    '담당자',
     '프로젝트',
     '연결 태스크',
     '한 일',
@@ -83,7 +83,7 @@ export const tabNames = Object.keys(nativeTabs) as Tab[];
 type Value = string | number | null;
 export type OutputRow = { key: string; cells: Value[] };
 type Raw = Record<string, unknown>;
-type Log = { assignmentNames?: string[]; id: string; owner: string; owners?: string[]; title: string; performedAt: string; sourceId?: string };
+type Log = { id: string; owner: string; owners?: string[]; title: string; performedAt: string; sourceId?: string };
 type Task = {
   assignedPersonIds?: string[];
   id: string;
@@ -116,7 +116,7 @@ type Project = {
   }[];
 };
 type Pair = { project: Project; task: Task };
-type ReportRow = { projectId: string; taskId: string };
+type ReportRow = { projectId: string; taskId: string; owners: string[] };
 type WeeklyReport = {
   lastWeek: { completed: ReportRow[]; progressed: ReportRow[] };
   thisWeek: { completed: ReportRow[]; continuing: ReportRow[]; starting: ReportRow[] };
@@ -147,7 +147,7 @@ const records = (v: unknown): Raw[] => (Array.isArray(v) ? v : []);
 const obj = (v: unknown): Raw =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : {};
 const state = (v: unknown) =>
-  v === 'completed' ? '완료' : v === 'completion_proposed' ? '완료 확인 필요' : '진행 중';
+  v === 'planned' ? '예정' : v === 'completed' ? '완료' : v === 'completion_proposed' ? '완료 확인 필요' : '진행 중';
 const dateCell = (v?: string): number | string => {
   const day = model.day(v);
   return day ? Date.parse(day + 'T00:00:00Z') / 86400000 + 25569 : '';
@@ -165,9 +165,12 @@ const historyFields: Record<string, string> = {
   description: '설명',
   project_id: '프로젝트',
   task_id: '연결 태스크',
+  owner_id: '담당자',
+  owner_ids: '담당자',
   assignee_id: '담당자',
-  performer_id: '수행자',
-  performer_ids: '공동 수행자',
+  explicit_assignee_ids: '담당자',
+  performer_id: '담당자',
+  performer_ids: '담당자',
   weekly_summary: '이번 주 변화',
   summary: '요약',
   completion_basis: '완료 근거',
@@ -284,7 +287,7 @@ export function projectSheet(dataset: object) {
           '작업 기록',
           l.id,
           dateCell(l.performedAt),
-          [...new Set(workers.length ? workers : l.assignmentNames)].join(', '),
+          [...new Set(workers)].join(', '),
           p.name,
           t.title,
           l.title,
@@ -295,23 +298,24 @@ export function projectSheet(dataset: object) {
       }
     }
   }
-  const periods: [string, Pair[]][] = [
-    ['지난주 완료', report.lastWeek.completed.map(pair)],
-    ['지난주 진행', report.lastWeek.progressed.map(pair)],
-    ['이번 주 완료', report.thisWeek.completed.map(pair)],
-    ['이번 주 계속', report.thisWeek.continuing.map(pair)],
-    ['이번 주 시작', report.thisWeek.starting.map(pair)],
-    ['멈춤', report.stalled.map(pair)],
+  const periods: [string, ReportRow[]][] = [
+    ['지난주 완료', report.lastWeek.completed],
+    ['지난주 진행', report.lastWeek.progressed],
+    ['이번 주 완료', report.thisWeek.completed],
+    ['이번 주 계속', report.thisWeek.continuing],
+    ['이번 주 시작', report.thisWeek.starting],
+    ['멈춤', report.stalled],
   ];
   for (const [period, items] of periods)
-    for (const { project: p, task: t } of items) {
+    for (const row of items) {
+      const { project: p, task: t } = pair(row);
       add(
         '이번 주·다음 주',
         JSON.stringify([period, t.id]),
         period,
         p.name,
         t.title,
-        taskOwners(t),
+        row.owners.map(id => persons.get(id)).filter(Boolean).join(', '),
         dateCell(t.startDate),
         dateCell(t.dueDate),
         state(t.status),
@@ -456,8 +460,8 @@ export function projectSheet(dataset: object) {
       historicalTasks.set(label(change.entity_id), label(row.subject_id));
   }
   for (const change of history) {
-    const before = obj(change.before),
-      after = obj(change.after),
+    const before = { ...obj(change.before) },
+      after = { ...obj(change.after) },
       row = change.after ? after : before;
     const id = label(change.entity_id),
       kind = label(change.entity_type);
@@ -482,12 +486,19 @@ export function projectSheet(dataset: object) {
       projects.get(historicalProjects.get(taskId) || '');
     if (!project && !classification) continue;
     const projectName = project?.name || label(classification?.proposed_project);
+    for (const [single, multiple] of [['owner_id', 'owner_ids'], ['assignee_id', 'explicit_assignee_ids'], ['performer_id', 'performer_ids']]) {
+      if (!Array.isArray(before[multiple]) && !Array.isArray(after[multiple])) continue;
+      for (const entry of [before, after]) {
+        entry[multiple] ??= entry[single] ? [entry[single]] : [];
+        delete entry[single];
+      }
+    }
     const fields = Object.keys(historyFields).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
     const humanValue = (field: string, value: unknown) => {
       if (value == null) return '';
       if (field === 'status' && kind === 'tasks') return state(value);
-      if (['assignee_id', 'performer_id'].includes(field)) return persons.get(value) || '';
-      if (field === 'performer_ids' && Array.isArray(value)) return value.map(id => persons.get(id)).filter(Boolean).join(', ');
+      if (['owner_id', 'assignee_id', 'performer_id'].includes(field)) return persons.get(value) || '';
+      if (['owner_ids', 'explicit_assignee_ids', 'performer_ids'].includes(field) && Array.isArray(value)) return value.map(id => persons.get(id)).filter(Boolean).join(', ');
       if (field === 'project_id') return projects.get(label(value))?.name || '';
       if (field === 'task_id') return tasks.get(label(value))?.task.title || '';
       return label(value);

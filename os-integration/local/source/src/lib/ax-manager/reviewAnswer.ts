@@ -1,10 +1,8 @@
-// Effects of a person's answer in the AX manager review box (design 11-1).
-// Every change is made by the answering member and audited in history, so later
-// automatic judgment treats the changed fields as human decisions.
+// Attribute changes to the answering member and preserve the audit trail.
 import { randomUUID } from 'node:crypto';
-import { consolidationReview, sourceGroup, type Snapshot } from './autoJudgment';
-import { norm, str } from './judgmentChecks';
-import { defaultChoices, type Receipt } from './judgmentOutcome';
+import {
+  consolidationReview, defaultChoices, norm, sourceGroup, str, type Receipt, type Snapshot,
+} from './manualLedger';
 import type { ProjectState, QuestionKind } from './ledgerTypes';
 import { mergeProjects, mergeTasks, moveTask, renameTask, setProjectState } from './projectOps';
 
@@ -71,8 +69,7 @@ export class AnswerCtx {
     this.history(table, row[KEY[table]], before, changed, reason);
   }
 
-  /** Deletes rows with an audit entry and a target suppression so judgment does not recreate
-   * them. Unlike a manual removal it does not block the source: its other content still counts.
+  /** Suppress only the deleted targets. Other content from the source remains available.
    * Every deleted row, link and added suppression is written to history. */
   remove(type: 'task' | 'worklog', ids: Set<unknown>, reason: string) {
     const table = type === 'task' ? 'tasks' : 'worklogs';

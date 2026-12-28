@@ -1,5 +1,4 @@
-import { isDeepStrictEqual } from 'node:util';
-import { enqueueDemo, startDemoWorker } from './prDemo';
+import { startDemoWorker } from './prDemo';
 import { sql } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import { withUserScope, type UserScopedTx } from '@/lib/db/withUserScope';
@@ -7,19 +6,10 @@ import { workspaceData } from './work';
 import { googleConnection } from './googleWorkImport';
 import { accountProvider } from './accountsRepo';
 import { GwsConnectionError, gwsWorkConnection } from './gwsWorkAuth';
-import { collectGwsSourcePage } from './gwsSources';
 import { publishGwsTeamSheet } from './gwsSheet';
-import { activeGithubAccount } from './githubRepo';
-import { judgeSourcePage, sourceProgress } from './judgeSourcePage';
-import { collectSourcePage } from './autoSources';
 import { publishTeamSheet, TeamSheetConflict } from './autoSheet';
 import { outputSheet } from './outputSheet';
 import { registerManagerWake } from './syncWake';
-import { workerOnline } from './judgmentRelay';
-import { historyStart } from './historyWindow';
-import { consolidate, roundProjects } from './consolidate';
-import { drainAiChatInbox } from './aiChats';
-import type { Snapshot } from './autoJudgment';
 
 interface Job {
   id: string;
@@ -29,13 +19,6 @@ interface Job {
   google_id: string | null;
   github_id: string | null;
   kind: 'collect' | 'publish';
-  outcome: string | null;
-  cursor: string | null;
-  since: string | null;
-  cycle_start: Date | string | null;
-  warnings: string[];
-  known_collections: string[];
-  new_collections: string[];
 }
 
 class SyncStageError extends Error {}
@@ -49,9 +32,7 @@ async function atStage<T>(label: string, action: () => Promise<T>): Promise<T> {
     throw new SyncStageError(
       (error instanceof GwsConnectionError
         ? error.message
-        : label === 'AI 업무 분류' && status === 502
-          ? 'AI 결과 검증 · 재시도 대기'
-          : label) +
+        : label) +
         (Number.isInteger(status) && status >= 400 && status <= 599
           ? ' (HTTP ' + status + ')'
           : ''),
@@ -73,188 +54,7 @@ async function credentials(job: Job) {
     if (provider !== 'google') throw new Error('account_disconnected');
     return { kind: 'google' as const, ...(await googleConnection(job.user_id, job.google_id)) };
   }
-  const github = await activeGithubAccount(job.user_id, job.github_id!);
-  return {
-    kind: 'github' as const,
-    access: github.access,
-    principal: github.githubId,
-    verify: github.verifyConnection,
-  };
-}
-
-async function collect(job: Job) {
-  if (process.env.AX_MANAGER_AI_PROVIDER === 'codex-worker' && !workerOnline())
-    throw new SyncStageError('팀 업무 판별 서비스 연결 대기 · 연결되면 수집을 이어갑니다');
-  const user = job.user_id,
-    workspace = job.workspace_id;
-  const initial = await withUserScope(user, async (tx) => {
-    const team = await workspaceData(tx, user, workspace, false);
-    if (team.isExample)
-      throw new SyncStageError('예시 작업공간에서는 팀 자료를 수집할 수 없습니다.');
-    const actor = team.members.find((member) => member.id === user);
-    if (!actor) throw new Error('workspace_not_found');
-    const [identity] = await tx.execute<{ email: string }>(
-      sql`SELECT email FROM users WHERE id=${user}`,
-    );
-    return { ...team, actorName: actor.name, earliest: historyStart(identity.email) };
-  });
-  const account = await atStage('계정 인증 갱신 실패 · 연결 상태를 확인하세요', () =>
-    credentials(job),
-  );
-  const since = new Date(
-    Math.max(Date.parse(initial.earliest), job.since ? Date.parse(job.since) : 0),
-  ).toISOString();
-  const collections = new Set(job.known_collections);
-  const allowedSpaces = account.kind === 'github' ? undefined : new Set(account.chatSpaces);
-  const progress = sourceProgress(job.cursor);
-  const source = progress ? progress.source : job.cursor;
-  const page = await atStage('자료 조회 실패 · 연결한 서비스의 읽기 권한을 확인하세요', () =>
-    account.kind === 'gws-work'
-      ? collectGwsSourcePage(
-          account.access,
-          source,
-          since,
-          outputSheet(),
-          collections,
-          {
-            email: account.email,
-            sub: account.googleSubject,
-            connectionId: account.connectionId,
-            epoch: account.epoch,
-          },
-          allowedSpaces,
-        )
-      : collectSourcePage(
-          account.kind,
-          account.access,
-          source,
-          since,
-          outputSheet(),
-          collections,
-          allowedSpaces,
-          initial.earliest,
-        ),
-  );
-  const records = page.records
-    .filter((r) => Date.parse(r.date) >= Date.parse(initial.earliest))
-    .map(({ actorPrincipal, assigneePrincipals, ...record }) => {
-      const isPrincipal = (id?: string) => !!id && id === account.principal;
-      const author =
-        (!!job.google_id && actorPrincipal === 'self') ||
-        (!!actorPrincipal && isPrincipal(actorPrincipal));
-      const assignee =
-        !!job.github_id && !!record.assignees?.some((_, i) => isPrincipal(assigneePrincipals?.[i]));
-      return {
-        ...record,
-        creator:
-          record.creator && (record.creator.self || isPrincipal(record.creator.principal))
-            ? { ...record.creator, name: initial.actorName, userId: user }
-            : record.creator,
-        actorPrincipal,
-        assigneePrincipals,
-        actor: author ? initial.actorName : record.actor,
-        assignees: assignee
-          ? record.assignees?.map((name, i) =>
-              isPrincipal(assigneePrincipals?.[i]) ? initial.actorName : name,
-            )
-          : record.assignees,
-        member:
-          author || assignee
-            ? {
-                userId: user,
-                name: initial.actorName,
-                author,
-                assignee,
-                ...(author && record.actor && record.actor !== initial.actorName
-                  ? { alias: record.actor }
-                  : {}),
-              }
-            : undefined,
-      };
-    });
-  const legacyRetry =
-    job.outcome?.startsWith('AI 결과 검증') || job.outcome?.startsWith('AI 판단 실패');
-  const result = await atStage('AI 업무 분류', () =>
-    judgeSourcePage(
-      initial.dataset,
-      records,
-      { name: initial.name, description: initial.description, historyStart: initial.earliest },
-      source,
-      page.next,
-      progress ?? (legacyRetry ? { source, checked: [] } : null),
-    ),
-  );
-  const { data, next } = result;
-  const warnings = [
-    ...new Set([
-      ...(job.cursor ? job.warnings : []),
-      ...(page.warnings ?? []),
-      ...(result.warning ? [result.warning] : []),
-    ]),
-  ];
-  const inventory = [...new Set([...job.new_collections, ...(page.collections ?? [])])];
-  const completed = next === null && !warnings.length;
-  await withUserScope(user, async (tx) => {
-    const current = await workspaceData(tx, user, workspace, true);
-    await account.verify(tx);
-    await assertLease(tx, job);
-    if (account.kind === 'github') {
-      for (const record of records) if (record.demoSource)
-        await enqueueDemo(tx, workspace, job.id, record.demoSource);
-    }
-    // Never replace an intervening correction, another account's merge or a manual import.
-    if (page.records.length && !isDeepStrictEqual(current.dataset, initial.dataset))
-      throw new Error('team_changed');
-    if (!isDeepStrictEqual(data, initial.dataset)) {
-      await tx.execute(sql`UPDATE ax_manager_workspaces SET dataset=${JSON.stringify(data)}::jsonb,
-        updated_at=clock_timestamp() WHERE workspace_id=${workspace}`);
-    }
-    await tx.execute(sql`UPDATE ax_manager_sync_jobs SET cursor=${next},
-      since=CASE WHEN ${completed} THEN cycle_start ELSE since END,
-      known_collections=CASE WHEN ${completed} THEN ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(inventory)}::jsonb)) ELSE known_collections END,
-      new_collections=ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(next ? inventory : [])}::jsonb)),
-      cycle_start=CASE WHEN ${next === null} THEN NULL ELSE cycle_start END,
-      ready_at=CASE WHEN ${next === null} THEN public.ax_manager_next_collection(cycle_start) ELSE now() END,
-      last_success=CASE WHEN ${result.madeProgress} THEN now() ELSE last_success END,
-      outcome=${result.outcome || (next === null ? (warnings.length ? '일부 자료 재확인 예정' : '조회 완료') : '수집 중')},
-      warnings=ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(warnings)}::jsonb)),
-      lease=NULL,lease_until=NULL WHERE id=${job.id}`);
-  });
-  if (next === null) await consolidateRound(job);
-}
-
-// The account closed its round: consolidate the projects this round's runs changed.
-// Saved under the same team_changed rule as other writes. Never fails the round.
-async function consolidateRound(job: Job) {
-  const user = job.user_id,
-    workspace = job.workspace_id;
-  const since = job.cycle_start ? new Date(job.cycle_start).toISOString() : null;
-  try {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const start = await withUserScope(user, async (tx) => {
-        const team = await workspaceData(tx, user, workspace, false);
-        const [row] = await tx.execute<{ done: boolean }>(
-          sql`SELECT public.ax_manager_backfill_done(${workspace}::uuid) AS done`,
-        );
-        return { dataset: team.dataset as Snapshot, backfillDone: row?.done === true };
-      });
-      const projects = roundProjects(start.dataset, since);
-      const now = new Date().toISOString();
-      const data = await consolidate(start.dataset, projects, now, start.backfillDone);
-      if (data === start.dataset) return;
-      const saved = await withUserScope(user, async (tx) => {
-        const current = await workspaceData(tx, user, workspace, true);
-        if (!isDeepStrictEqual(current.dataset, start.dataset)) return false;
-        await tx.execute(sql`UPDATE ax_manager_workspaces SET dataset=${JSON.stringify(data)}::jsonb,
-          updated_at=clock_timestamp() WHERE workspace_id=${workspace}`);
-        return true;
-      });
-      if (saved) return;
-    }
-    console.warn('[ax-manager] 회차 끝 정리 저장 보류 · team_changed');
-  } catch (error) {
-    console.warn('[ax-manager] 회차 끝 정리 실패', error instanceof Error ? error.message : '');
-  }
+  throw new SyncStageError('시트 반영에는 Google 업무 계정이 필요합니다.');
 }
 
 async function publish(job: Job) {
@@ -352,8 +152,16 @@ export async function runNextSync() {
   )) as unknown as Job[];
   if (!job) return false;
   try {
-    if (job.kind === 'collect') await collect(job);
-    else await publish(job);
+    // Legacy collection rows authorize membership. Never consume or reset their cursors.
+    if (job.kind === 'collect') {
+      await withUserScope(job.user_id, async (tx) => {
+        await assertLease(tx, job);
+        await tx.execute(sql`UPDATE ax_manager_sync_jobs SET ready_at='infinity', lease=NULL,
+          lease_until=NULL, outcome='자동 수집 중지' WHERE id=${job.id} AND lease=${job.lease}`);
+      });
+      return true;
+    }
+    await publish(job);
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     if (message === 'workspace_not_found') {
@@ -367,17 +175,8 @@ export async function runNextSync() {
       );
       if (removed.length) return true;
     }
-    const conflict = message === 'team_changed';
-    const status =
-      error instanceof TeamSheetConflict || error instanceof SyncStageError
-        ? message
-        : message === 'test_sheet_required'
-          ? '시트 자동 게시 꺼짐'
-          : conflict
-            ? '팀 변경사항을 포함해 다시 판단 중'
-            : job.kind === 'publish'
-              ? '시트 갱신 실패 · 대상 시트 편집 권한과 탭 구성을 확인하세요'
-              : '수집·판단 재시도 대기 · 연결 권한과 AI 설정을 확인하세요';
+    const status = error instanceof TeamSheetConflict || error instanceof SyncStageError
+      ? message : message === 'test_sheet_required' ? '시트 자동 게시 꺼짐' : '시트 갱신 실패';
     await withUserScope(job.user_id, async (tx) => {
       if (job.kind === 'publish') {
         // An account that cannot open the workbook must not prevent another
@@ -388,7 +187,7 @@ export async function runNextSync() {
             AND user_id=${job.user_id} AND gws_sheet_state->>'pending' IS NULL)`);
       }
       await tx.execute(sql`UPDATE ax_manager_sync_jobs
-      SET ready_at=now()+${conflict ? 1 : 60}*interval '1 second',lease=NULL,lease_until=NULL,outcome=${status}
+      SET ready_at=now()+interval '60 seconds',lease=NULL,lease_until=NULL,outcome=${status}
       WHERE id=${job.id} AND lease=${job.lease}`);
     });
   }
@@ -412,9 +211,7 @@ export function startManagerWorker() {
     requested = false;
     let wait = 5000;
     try {
-      // Uploaded AI chats wait in their own inbox; one batch per tick, failures stay queued.
-      const drained = await drainAiChatInbox().catch(() => false);
-      if ((await runNextSync()) || drained) wait = 100;
+      if (await runNextSync()) wait = 100;
     } catch {
       wait = 60000;
     } finally {

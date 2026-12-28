@@ -87,11 +87,15 @@
     const people = log.ownerIds ?? log.owners ?? [log.ownerId || log.owner];
     return [...new Set(people.filter(knownOwner))];
   };
+  const taskPeople = task => [...new Set([
+    ...(task.assignedPersonIds ?? []), task.ownerId || task.owner,
+    ...(task.subtasks || []).flatMap(worklogOwners),
+  ].filter(knownOwner))];
   const owners = (rows) => {
     const counts = new Map();
     rows.forEach((p) =>
       p.tasks.forEach((t) => {
-        if (knownOwner(t.owner) && !counts.has(t.owner)) counts.set(t.owner, 0);
+        for (const owner of taskPeople(t)) if (!counts.has(owner)) counts.set(owner, 0);
         (t.subtasks || []).forEach((s) => {
           for (const owner of worklogOwners(s)) counts.set(owner, (counts.get(owner) || 0) + 1);
         });
@@ -314,9 +318,9 @@
     );
   };
   const workSummary = (rows, owner = '전체', ownerName = (id) => id) =>
-    [...new Set(rows.map((r) => r.subtask.owner || ''))]
+    (owner === '전체' ? [...new Set(rows.flatMap(({ subtask }) => worklogOwners(subtask).length ? worklogOwners(subtask) : ['']))] : [owner])
       .map((person) => {
-        const work = rows.filter((r) => (r.subtask.owner || '') === person),
+        const work = rows.filter(({ subtask }) => person ? worklogOwners(subtask).includes(person) : !worklogOwners(subtask).length),
           subject =
             owner === '전체'
               ? (person
@@ -479,7 +483,7 @@
     const upcoming = nextWeekTasks(projects, today),
       work = weekRecords(projects, recent);
     return owners(projects).map((owner) => {
-      const stalled = stopped.filter((r) => r.task.owner === owner),
+      const stalled = stopped.filter((r) => taskPeople(r.task).includes(owner)),
         stalledIds = new Set(stalled.map((r) => r.task.id));
       const logs = work.filter((r) => worklogOwners(r.subtask).includes(owner) && !stalledIds.has(r.task.id)),
         total = logs.length;
@@ -493,13 +497,13 @@
       const current = all.filter(
         ({ task: t }) =>
           t.status !== 'completed' &&
-          ((t.owner === owner && currentTask(t, today)) ||
+          ((taskPeople(t).includes(owner) && currentTask(t, today)) ||
             weekWork(t, recent).some((s) => worklogOwners(s).includes(owner))),
       );
-      const nextTasks = upcoming.filter((r) => r.task.owner === owner);
+      const nextTasks = upcoming.filter((r) => taskPeople(r.task).includes(owner));
       const planned = all.filter(
         ({ task: t }) =>
-          t.status !== 'completed' && t.owner === owner && day(t.startDate) > next.end,
+          t.status !== 'completed' && taskPeople(t).includes(owner) && day(t.startDate) > next.end,
       );
       const dates = current
           .map((r) => day(r.task.dueDate))
@@ -572,15 +576,9 @@
       projectKind: project.kind || 'core',
       taskId: task.id,
       title: task.title,
-      owners: [
-        ...new Set(
-          [
-            task.ownerId || task.owner,
-            ...(task.assignedPersonIds || []),
-            ...logs.flatMap(worklogOwners),
-          ].filter(Boolean),
-        ),
-      ],
+      owners: !logs.length && task.status !== 'completed'
+        ? (task.explicitAssigneeIds ?? taskPeople(task))
+        : [...new Set(logs.flatMap(worklogOwners))],
       worklogs: titles.slice(0, limit),
       moreWorklogs: Math.max(0, titles.length - limit),
       planStart: day(task.startDate),
@@ -699,7 +697,7 @@
                 '- ' +
                   r.title +
                   ' (' +
-                  (r.owners.map(name).join(', ') || '담당 미정') +
+                  (r.owners.map(name).join(', ') || '담당자 미정') +
                   ') · ' +
                   (span(r.actualStart, r.actualEnd) || '작업 없음') +
                   (r.completedOn
@@ -716,6 +714,7 @@
   };
   const api = {
     worklogOwners,
+    taskPeople,
     knownOwner,
     weeklyReport,
     weeklyReportText,

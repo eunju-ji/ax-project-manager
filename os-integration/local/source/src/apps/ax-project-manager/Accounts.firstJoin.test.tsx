@@ -133,7 +133,8 @@ it.each([false, true])('shows sheet settings only for a permitted account (%s) a
     }),
   );
   render(<AxProjectManagerApp />);
-  expect(await screen.findByRole('button', { name: /Chat.*공간 선택/ })).toBeTruthy();
+  expect(await screen.findByText('수동 관리 · 자동 수집 중지')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Chat.*공간 선택/ })).toBeNull();
   const account = screen.getByRole('combobox', { name: /연결 계정/ });
   expect(account).toHaveValue('new');
   fireEvent.click(screen.getByText('계정 관리'));

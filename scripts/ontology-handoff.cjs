@@ -11,6 +11,7 @@ const manifest = path.join(baseline, "manifest.json");
 const digest = (bytes) =>
   crypto.createHash("sha256").update(bytes).digest("hex");
 const readJSON = (filename) => JSON.parse(fs.readFileSync(filename, "utf8"));
+const retired = readJSON(path.join(integration, "local/retired.json"));
 const hashFile = (filename) =>
   fs.existsSync(filename) ? digest(fs.readFileSync(filename)) : null;
 
@@ -58,6 +59,12 @@ function sourceEntries(location, captured) {
     }
   }
   visit(location);
+  if (location === source) {
+    for (const [relative, sha256] of Object.entries(retired)) {
+      if (fs.existsSync(safePath(source, relative))) throw new Error("제거한 파일이 다시 존재합니다 " + relative);
+      entries.set(relative, { path: relative, sha256, retired: true });
+    }
+  }
   return [...entries.values()];
 }
 
@@ -97,6 +104,10 @@ function planChanges(entries, sourceRoot, targetRoot) {
     const to = safePath(targetRoot, entry.path);
     const sourceHash = hashFile(from);
     const targetHash = hashFile(to);
+    if (entry.retired && retired[entry.path] === entry.sha256 && !sourceHash) {
+      const action = !targetHash ? "same" : targetHash === entry.sha256 ? "retire" : "conflict";
+      return { path: entry.path, action, sourceHash, targetHash };
+    }
     if (!sourceHash) throw new Error("개발 원본 누락 " + entry.path);
     const action =
       sourceHash === targetHash
@@ -165,12 +176,17 @@ function applyPackage(bundle, targetRoot) {
   const receipt = readJSON(path.join(bundle, "handoff.json"));
   if (path.resolve(receipt.target) !== path.resolve(targetRoot))
     throw new Error("반영 대상이 준비한 경로와 다릅니다");
-  const changes = receipt.changes.filter((change) => change.action === "copy");
+  const changes = receipt.changes.filter((change) => ["copy","retire"].includes(change.action));
   for (const change of changes) {
     if (!managedPath(change.path))
       throw new Error("관리장 반영 범위 밖의 파일 " + change.path);
     if (hashFile(safePath(targetRoot, change.path)) !== change.targetHash)
       throw new Error("준비 후 Ontology 변경 감지 " + change.path);
+    if (change.action === "retire") {
+      if (!retired[change.path] || retired[change.path] !== change.targetHash)
+        throw new Error("제거 대상 불일치 " + change.path);
+      continue;
+    }
     if (
       hashFile(safePath(path.join(bundle, "source"), change.path)) !==
       change.sourceHash
@@ -191,6 +207,10 @@ function applyPackage(bundle, targetRoot) {
       }
       fs.mkdirSync(path.dirname(target), { recursive: true });
       applied.push(change);
+      if (change.action === "retire") {
+        fs.unlinkSync(target);
+        continue;
+      }
       fs.copyFileSync(
         safePath(path.join(bundle, "source"), change.path),
         target,
@@ -231,9 +251,9 @@ function main() {
       console.log("운영 화면 보존본", verifyBaseline(production), "파일 검증");
     const entries = sourceEntries(source, captured.files);
     for (const entry of entries)
-      if (!hashFile(safePath(source, entry.path)))
+      if (!entry.retired && !hashFile(safePath(source, entry.path)))
         throw new Error("개발 파일 누락 " + entry.path);
-    console.log("개발 원본", entries.length, "파일 확인");
+    console.log("개발 원본", entries.filter((entry) => !entry.retired).length, "파일 확인");
     return;
   }
   if (command === "apply") {
@@ -263,6 +283,7 @@ function main() {
         target,
         same: changes.filter((c) => c.action === "same").length,
         copy: changes.filter((c) => c.action === "copy").map((c) => c.path),
+        retire: changes.filter((c) => c.action === "retire").map((c) => c.path),
         conflict: changes
           .filter((c) => c.action === "conflict")
           .map((c) => c.path),

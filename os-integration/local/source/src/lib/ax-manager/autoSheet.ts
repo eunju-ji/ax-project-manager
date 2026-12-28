@@ -83,7 +83,13 @@ export function planTab(
     gridProperties: { rowCount, columnCount },
   } = sheet.properties;
   const rows = sheet.data?.[0]?.rowData?.map((r) => r.values || []) || [];
-  const names = rows[2]?.map(text) ?? [];
+  // Match existing managed columns without renaming a team's header cells.
+  const names = (rows[2] ?? []).map(cell => {
+    const name = text(cell);
+    if (tab === '프로젝트 현황' && name === '책임자') return '담당자';
+    if (tab === '작업 기록' && (name === '수행자' || name === '작업자')) return '담당자';
+    return name;
+  });
   const headers: readonly string[] = nativeTabs[tab];
   const columns = headers.map((h) => names.indexOf(h));
   if (columns.some((c, i) => c < 0 || c !== names.lastIndexOf(headers[i])))

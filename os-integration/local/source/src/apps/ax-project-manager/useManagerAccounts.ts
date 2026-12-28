@@ -24,7 +24,6 @@ export type ManagerAccount = {
 
 export type AccountStatus = {
   gwsConfigured?: boolean;
-  judgmentWorkerOnline?: boolean | null;
   configured: boolean;
   osEmail: string;
   accounts: ManagerAccount[];

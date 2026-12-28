@@ -8,7 +8,6 @@ import { sheetId } from '@/lib/ax-manager/sheetLocation';
 import { withUserScope } from '@/lib/db/withUserScope';
 import { nativeTabs, projectSheet, tabNames } from '@/lib/ax-manager/autoSheetProjection';
 import { collectionReport, reportHeaders, reportTitle } from '@/lib/ax-manager/collectionReport';
-import { collectionStatus } from '@/lib/ax-manager/collectionStatus';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -37,7 +36,6 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({
         workspaces,
         canSetUpTeam: ctx.session.role === 'admin' && ctx.session.via !== 'api-key',
-        usesCodex: ['codex', 'codex-worker'].includes(process.env.AX_MANAGER_AI_PROVIDER ?? ''),
         outputSheetId: workspaces.some((w) => !w.isExample && w.hasTeamAccount) ? sheetId : '',
       });
     }
@@ -54,9 +52,7 @@ export async function GET(request: NextRequest) {
           warnings: string[];
         }>(
           sql`SELECT CASE WHEN google_id IS NULL THEN 'GitHub' ELSE 'Google' END AS provider,
-            CASE WHEN outcome = '사용자 요청으로 중지' THEN '중지'
-              WHEN cursor IS NULL AND cycle_start IS NULL AND last_success IS NOT NULL
-              AND ready_at > now() THEN '종료' ELSE '진행 대기 또는 처리 중' END AS state,
+            '중지' AS state,
             outcome, warnings FROM ax_manager_sync_jobs
             WHERE workspace_id=${id} AND user_id=${ctx.userId} AND kind='collect' ORDER BY id`,
         );
@@ -102,7 +98,7 @@ export async function GET(request: NextRequest) {
                   '',
                   '',
                   '',
-                  j.state === '종료' ? '이번 수집 종료' : collectionStatus(j.outcome),
+                  '수동 관리 · 자동 수집 중지',
                 ]),
                 ...collectionReport(dataset, limit ? Number(limit) : undefined).map((row) =>
                   row.map(String),

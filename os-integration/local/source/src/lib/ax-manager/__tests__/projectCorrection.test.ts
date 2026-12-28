@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guarded, type Row, type Snapshot } from '../autoJudgment';
+import { guarded, type Row, type Snapshot } from '../manualLedger';
 
 const { correct } = require('../upstream/server/core/correction.cjs');
 const { makeView } = require('../upstream/server/core/view.cjs');

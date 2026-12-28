@@ -1,8 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Evidence } from '../autoSources';
-import { judgeTeam, unsettledKeys, type Snapshot } from '../autoJudgment';
-import type { TaskDecision, TeamDecision } from '../autoJudgmentModel';
-import { digest } from '../judgmentChecks';
+import { describe, expect, it } from 'vitest';
+import type { Snapshot } from '../manualLedger';
 import { mergeProjects, mergeTasks, moveTask, renameTask, setProjectState } from '../projectOps';
 
 const now = '2026-12-09T00:00:00Z';
@@ -44,6 +41,23 @@ describe('project ops', () => {
     expect(out.history.length).toBeGreaterThan(4);
   });
 
+  it('preserves manual people across merges without turning authors or logs into assignments', () => {
+    const input = base();
+    Object.assign(input.tasks[0], { assignee_id: 'a', explicit_assignee_ids: ['a', 'b'] });
+    Object.assign(input.tasks[1], { assignee_id: 'c', explicit_assignee_ids: ['c', 'b'] });
+    input.tasks.push({ task_id: 't3', project_id: 'A', assignee_id: 'writer',
+      auto_assignee_credit: { role: 'author' }, assigned_person_ids: ['writer', 'd'] });
+    input.worklogs.push({ worklog_id: 'w', task_id: 't2', performer_id: 'e' });
+    const out = mergeTasks(input, ['t2', 't3'], 't1', 'human', now);
+    expect(out.tasks[0]).toMatchObject({ assignee_id: 'a', explicit_assignee_ids: ['a', 'b', 'c', 'd'],
+      assigned_person_ids: ['a', 'b', 'c', 'd'] });
+    expect(out.worklogs[0]).toMatchObject({ task_id: 't1', performer_id: 'e' });
+    Object.assign(input.projects[0], { owner_ids: ['a', 'b'] });
+    input.projects[1].owner_id = 'b';
+    expect(mergeProjects(input, 'A', 'B', 'human', now).projects[1])
+      .toMatchObject({ owner_id: 'b', owner_ids: ['b', 'a'] });
+  });
+
   it('human-decided field is not overwritten', () => {
     const human = renameTask(base(), 't1', '사람 제목', '요약', 'person-1', now);
     expect(human.tasks[0].title).toBe('사람 제목');
@@ -70,167 +84,5 @@ describe('project ops', () => {
     expect(closed.projects[0]).toMatchObject({ state: 'closed', closed_at: now, outcome: '완료' });
     const back = setProjectState(closed, 'A', 'active', 'person-1', '2026-12-10', undefined);
     expect(back.projects[0]).toMatchObject({ state: 'active', reopened_at: '2026-12-10' });
-  });
-});
-
-describe('project ops with judgment', () => {
-  const evidence: Evidence = {
-    key: 'drive:123',
-    revision: '1',
-    title: '공개 일정표',
-    text: '민수와 최종 게시 초안을 검토했다. 공지 게시 마감은 2026-12-09로 합의했다.',
-    url: 'https://drive.google.com/open?id=123',
-    date: '2026-11-30T02:30:00Z',
-    service: 'Google Drive',
-    actor: '민수',
-  };
-  const proof = { ref: 0, quote: '최종 게시 초안을 검토했다' };
-  const action: TaskDecision = {
-    projectId: 'A',
-    proofs: [proof],
-    confidence: 0.95,
-    title: '팀 공지 게시',
-    summary: '공지 초안의 검토 의견을 정리함',
-    category: '기획·설계',
-    stage: '기획',
-    owner: '민수',
-    work: [{ title: '공지 초안 검토', summary: '게시 전 내용을 점검함', actor: '민수', proof }],
-  };
-  const send = vi.fn();
-  beforeEach(() => {
-    vi.stubEnv('AX_MANAGER_AI_PROVIDER', 'ollama');
-    vi.stubEnv('AX_MANAGER_AI_MODEL', 'synthetic-test');
-    vi.stubEnv('AX_MANAGER_OLLAMA_URL', 'http://localhost:11434');
-    vi.stubGlobal('fetch', send.mockReset());
-  });
-  afterEach(() => {
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-  });
-  const reply = (tasks: TaskDecision[]) =>
-    send.mockResolvedValueOnce(
-      Response.json({
-        done: true,
-        message: { content: JSON.stringify({ tasks, ignored: [] } satisfies TeamDecision) },
-      }),
-    );
-
-  it('merged name resolves to target', async () => {
-    const merged = mergeProjects(base(), 'A', 'B', 'person-1', now);
-    reply([
-      {
-        ...action,
-        projectId: undefined,
-        project: {
-          name: '옛 이름',
-          kind: 'core',
-          signals: [{ ref: 0, type: 'assignment', quote: '마감은 2026-12-09로 합의' }],
-        },
-      },
-    ]);
-    const out = (await judgeTeam(merged as never, [evidence])) as unknown as Snapshot;
-    expect(out.projects).toHaveLength(2);
-    expect(out.tasks.find((t) => t.title === '팀 공지 게시')?.project_id).toBe('B');
-  });
-
-  it('closed project stays closed when the decision ends as a question', async () => {
-    const closed = setProjectState(base(), 'A', 'closed', 'person-1', now, '완료');
-    reply([
-      {
-        ...action,
-        projectId: undefined,
-        project: { name: '없는 프로젝트', kind: 'core', signals: [] },
-      },
-    ]);
-    const out = (await judgeTeam(closed as never, [evidence])) as unknown as Snapshot;
-    expect(out.projects[0]).toMatchObject({ state: 'closed' });
-    expect(out.projects[0].reopened_at).toBeUndefined();
-  });
-
-  it('projectId of a merged project redirects to the target', async () => {
-    const merged = setProjectState(
-      mergeProjects(base(), 'A', 'B', 'person-1', now),
-      'B',
-      'closed',
-      'person-1',
-      now,
-    );
-    reply([action]);
-    const out = (await judgeTeam(merged as never, [evidence])) as unknown as Snapshot;
-    expect(out.tasks.find((t) => t.title === '팀 공지 게시')?.project_id).toBe('B');
-    expect(out.projects[1]).toMatchObject({ state: 'active' });
-    expect(out.projects[0].reopened_at).toBeUndefined();
-  });
-
-  it.each([false, true])('preserves a retired generated ID when its old name is proposed again (excluded %s)', async (excluded) => {
-    const name = '원래 명칭';
-    const oldId = 'PR-auto-' + digest(JSON.stringify([name]));
-    const data = base();
-    data.projects[0].project_id = oldId;
-    data.projects[0].name = '수동 변경';
-    data.tasks.forEach((task) => { task.project_id = oldId; });
-    const merged = mergeProjects(data, oldId, 'B', 'person-1', now);
-    merged.projects[1].aliases = [];
-    if (excluded) merged.excluded = { projects: ['B'] };
-    const proposal: TaskDecision = { ...action, projectId: undefined, project: {
-      name, kind: 'core', signals: [{ ref: 0, type: 'assignment', quote: '마감은 2026-12-09로 합의' }],
-    } };
-    reply([proposal]);
-    if (excluded) reply([proposal]);
-    const out = await judgeTeam(merged, [evidence]) as Snapshot;
-    expect(out.projects).toHaveLength(2);
-    expect(out.projects[0]).toEqual(merged.projects[0]);
-    expect(out.projects[1].name).toBe('새 이름');
-    expect(out.projects[1].aliases).toEqual([]);
-    expect(out.tasks.some((t) => t.project_id === oldId)).toBe(false);
-    if (excluded) {
-      expect(unsettledKeys(out)).toEqual([evidence.key]);
-      expect(out.worklogs).toHaveLength(0);
-    } else {
-      expect(out.tasks.find((t) => t.title === action.title)?.project_id).toBe('B');
-      expect(out.worklogs).toHaveLength(1);
-    }
-  });
-
-  it('accepts a moved task together with its former project ID', async () => {
-    const data = mergeProjects(base(), 'A', 'B', 'person-1', now);
-    reply([{ ...action, taskId: 't1' }]);
-    const out = await judgeTeam(data, [evidence]) as Snapshot;
-    expect(unsettledKeys(out)).toEqual([]);
-    expect(out.worklogs[0].task_id).toBe('t1');
-  });
-
-  it.each(['excluded source', 'excluded target', 'cycle', 'missing target', 'different task project', 'outside context'])(
-    'rejects a former project ID with %s', async (reason) => {
-      const data = mergeProjects(base(), 'A', 'B', 'person-1', now);
-      const decision = { ...action };
-      if (reason === 'excluded source') data.excluded = { projects: ['A'] };
-      if (reason === 'excluded target') data.excluded = { projects: ['B'] };
-      if (reason === 'cycle') data.projects[1].merged_into = 'A';
-      if (reason === 'missing target') data.projects[0].merged_into = 'missing';
-      if (reason === 'different task project') {
-        data.projects.push({ project_id: 'C', name: '별도 사업' });
-        data.tasks[0].project_id = 'C';
-        decision.taskId = 't1';
-      }
-      if (reason === 'outside context') {
-        data.tasks = [];
-        data.projects.unshift(...Array.from({ length: 101 }, (_, i) => ({ project_id: 'other-' + i, name: '다른 사업' })));
-      }
-      reply([decision]);
-      reply([decision]);
-      const out = await judgeTeam(data, [evidence]) as Snapshot;
-      expect(unsettledKeys(out)).toEqual([evidence.key]);
-      expect(out.worklogs).toHaveLength(0);
-    },
-  );
-
-  it('closed project reopens on new evidence', async () => {
-    const closed = setProjectState(base(), 'A', 'closed', 'person-1', now, '완료');
-    reply([action]);
-    const out = (await judgeTeam(closed as never, [evidence])) as unknown as Snapshot;
-    expect(out.projects[0]).toMatchObject({ state: 'active' });
-    expect(out.projects[0].reopened_at).toBeTruthy();
-    expect(out.history.some((h) => h.entity_id === 'A' && h.actor_id === 'system')).toBe(true);
   });
 });

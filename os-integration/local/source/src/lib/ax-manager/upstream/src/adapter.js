@@ -47,6 +47,30 @@
       expectedEnd: kstDay(t.completed_at) || kstDay(t.eta) || kstDay(t.due_date) || null,
     };
   };
+  function assignmentResolver(history) {
+    const manualAssignees = new Map();
+    for (const change of history || []) {
+      if (change.entity_type === 'tasks' && change.result === 'applied' &&
+          /^human correction (create|update)$/.test(change.reason) &&
+          change.before?.assignee_id !== change.after?.assignee_id) {
+        manualAssignees.set(change.entity_id, change.after?.assignee_id);
+      }
+    }
+    return (task) => {
+      let assignedIds = task.explicit_assignee_ids;
+      if (assignedIds == null) {
+        const primary = task.assignee_id;
+        const role = task.auto_assignee_credit?.role;
+        const creators = new Set(task.auto_creator_ids || []);
+        if (role === 'author' || role === 'creator') creators.add(primary);
+        if (role === 'assignee' || manualAssignees.get(task.task_id) === primary) creators.delete(primary);
+        assignedIds = [primary, ...(task.assigned_person_ids || [])].filter(id => !creators.has(id));
+      }
+      return Array.isArray(assignedIds)
+        ? [...new Set(assignedIds.filter(id => typeof id === 'string' && id && id !== 'unknown'))]
+        : [];
+    };
+  }
   function adapt(data) {
     const runs = new Map((data.runs || []).map((r) => [r.run_id, r.state]));
     // Manual records may omit run_id; an explicit unknown/noncomplete Run fails closed.
@@ -106,31 +130,15 @@
       return groups;
     };
     const logsByTask = groupBy(logs, (log) => log.task_id);
-    const manualAssignees = new Map();
-    for (const change of data.history || []) {
-      if (change.entity_type === 'tasks' && change.result === 'applied' &&
-          /^human correction (create|update)$/.test(change.reason) &&
-          change.before?.assignee_id !== change.after?.assignee_id) {
-        manualAssignees.set(change.entity_id, change.after?.assignee_id);
-      }
-    }
-    for (const [taskId, taskLogs] of logsByTask) {
-      const task = taskMap.get(taskId);
-      if (!task) continue;
-      let assignedIds = task.explicit_assignee_ids;
-      if (assignedIds == null) {
-        const primary = task.assignee_id;
-        const role = task.auto_assignee_credit?.role;
-        const creators = new Set(task.auto_creator_ids || []);
-        if (role === 'author' || role === 'creator') creators.add(primary);
-        if (role === 'assignee' || manualAssignees.get(taskId) === primary) creators.delete(primary);
-        assignedIds = [primary, ...(task.assigned_person_ids || [])].filter(id => !creators.has(id));
-      }
-      const ids = Array.isArray(assignedIds) ? [...new Set(assignedIds.filter(id => owner(id)))] : [];
-      if (!ids.length) continue;
-      // A saved selection, including an empty one, takes precedence for that record alone.
-      logsByTask.set(taskId, taskLogs.map(log => Array.isArray(log.performer_ids) || performerIds(log).length
-        ? log : { ...log, assignmentIds: ids }));
+    const assignedIds = assignmentResolver(data.history);
+    const explicitByTask = new Map();
+    const peopleByTask = new Map();
+    for (const task of tasks) {
+      const taskId = task.task_id;
+      const ids = assignedIds(task).filter(id => owner(id));
+      explicitByTask.set(taskId, ids);
+      const logged = (logsByTask.get(taskId) || []).flatMap(performerIds).filter(id => owner(id));
+      peopleByTask.set(taskId, [...new Set([...ids, ...logged])]);
     }
     const linksByProject = groupBy(links, (link) => taskMap.get(link.taskId).project_id);
     // A confirmed direct task link identifies reference material. Only an explicit
@@ -216,6 +224,8 @@
       )
       .map((p) => {
         const projectTasks = tasks.filter((t) => t.project_id === p.project_id);
+        const explicitOwnerIds = [...new Set((Array.isArray(p.owner_ids) ? p.owner_ids : [p.owner_id]).filter(id => owner(id)))];
+        const ownerIds = [...new Set([...explicitOwnerIds, ...projectTasks.flatMap(t => peopleByTask.get(t.task_id))])];
         const projectLinks = linksByProject.get(p.project_id) || [];
         const bySource = groupBy(projectLinks, (link) => link.sourceKey);
         const files = [...bySource.keys()]
@@ -279,8 +289,10 @@
           desc: p.purpose || '',
           goal: p.purpose || '',
           aliases: Array.isArray(p.aliases) ? p.aliases.filter((a) => typeof a === 'string') : [],
-          owner: p.display_owner || owner(p.owner_id),
-          ownerId: owner(p.owner_id) ? p.owner_id : '',
+          explicitOwnerIds,
+          ownerIds,
+          owner: ownerIds.map(owner).join(', ') || p.display_owner || '',
+          ownerId: explicitOwnerIds[0] || '',
           lifecycle: p.lifecycle || 'ongoing',
           state: p.state || 'active',
           ...(p.closed_at ? { closedAt: p.closed_at } : {}),
@@ -312,12 +324,14 @@
             detail: t.completion_criteria || '',
             decision: t.decision || '',
             weeklySummary: t.weekly_summary || '',
-            owner: owner(t.assignee_id),
-            ownerId: owner(t.assignee_id) ? t.assignee_id : '',
-            assignedPersonIds: [...new Set([...(t.assigned_person_ids || []), ...(t.explicit_assignee_ids || [])])].filter(id => owner(id)),
+            explicitAssigneeIds: explicitByTask.get(t.task_id),
+            assignedPersonIds: peopleByTask.get(t.task_id),
+            owner: owner(explicitByTask.get(t.task_id)[0]),
+            ownerId: explicitByTask.get(t.task_id)[0] || '',
             createdAt: t.created_at || '',
             subtasks: (logsByTask.get(t.task_id) || [])
               .map((w) => {
+                const ownerIds = performerIds(w).filter(id => owner(id));
                 const link = bestWorklogLink.get(w.worklog_id);
                 const precision = w.performed_at_precision;
                 const performedAt =
@@ -330,11 +344,10 @@
                   id: w.worklog_id,
                   title: w.title || w.summary,
                   summary: w.summary,
-                  ...(w.assignmentIds ? { ownerBasis: 'task-assignment', assignmentIds: w.assignmentIds, assignmentNames: w.assignmentIds.map(owner) } : {}),
-                  owners: performerIds(w).map(owner).filter(Boolean),
-                  ownerIds: performerIds(w).filter(id => owner(id)),
-                  owner: owner(w.performer_id),
-                  ownerId: owner(w.performer_id) ? w.performer_id : '',
+                  owners: ownerIds.map(owner),
+                  ownerIds,
+                  owner: owner(ownerIds[0]),
+                  ownerId: ownerIds[0] || '',
                   performedAt,
                   performedAtPrecision: precision,
                   artifact: link ? sources.get(link.sourceKey).title : '',
@@ -385,7 +398,7 @@
       demoNotice: data.demoNotice || '',
     };
   }
-  const api = { adapt, performerIds };
+  const api = { adapt, performerIds, assignmentResolver };
   if (typeof module !== 'undefined') module.exports = api;
   else root.AXAdapter = api;
 })(globalThis);

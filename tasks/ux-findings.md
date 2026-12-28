@@ -26,7 +26,7 @@
 | A14 | 연결 실패 화면의 gws-work·OAuth·GitHub App·AX_TF 노출, '설정을 확인하세요'를 주체 있는 문구로 | `src/lib/ax-manager/accounts.ts:115-142`, `src/app/api/ax-manager/**/callback`, `teamDrive.ts` | 완료(2026-12-25) |
 | A15 | OAuth 복귀 후 '연결 완료' 안내 1회, `account` 쿼리 제거 | `src/apps/ax-project-manager/index.tsx:55`, `ChatSpacePicker.tsx:40-51` | 완료(2026-12-25) |
 | A16 | 관리장 시트: 탭 0개일 때 끝나지 않는 로딩, 401/403에 '잠시 후' 안내 → 상태 구분 | `src/apps/ax-project-manager/SheetReader.tsx:102-147` | 완료(2026-12-25) |
-| A17 | 용어집 적용: 프로젝트 종료/태스크 완료, 작업 내역, 마감/예상 종료, 빈 값 표기, '미상' 통일 | 문구 검사 규칙 `term-*` | 진행(11회차 manager.js 작업 내역 시각·날짜 없음, 주간 보고 표 '마감'·빈 칸 '–' 완료. 남은 것: '작업자 미상'(용어집에 표기 없음, `model.js:85` 비교 값과 얽힘), `term-hide`(용어집에 숨김 표기 없음), 정의 목록의 '—'·'미정'(`manager.js:1664`, `:1681`, `:1383`), `StatusOverview.tsx:53` '미정', `model.js` '일정 미정'·'배정~미정'(A18과 함께)) |
+| A17 | 용어집 적용: 프로젝트 종료/태스크 완료, 작업 내역, 마감/예상 종료, 빈 값 표기, '미상' 통일 | 문구 검사 규칙 `term-*` | 진행(11회차 작업 내역 시각·날짜 없음, 주간 보고 표 '마감'·빈 칸 '–'. 12회차 manager.js 빈 값 '—' 6곳·표/정의 목록 '미정' 3곳, `StatusOverview.tsx` 표 '미정' 2곳 → '–'. 남은 것: '작업자 미상'(용어집에 표기 없음, `model.js:85` 비교 값과 얽힘), `term-hide`(용어집에 숨김 표기 없음), 문장 속 빈 날짜 '–'(`manager.js:1218` '12/1~–'·'담당 미정', `:1049`·`:1271` '출처 · –', `:2032`, `:1357` → '날짜 없음'·'마감 없음'), `:1164` 담당 없을 때 아바타 '미'·툴팁 '미정', `:1407` '담당자 미정', `:1790` '소속 미정', `model.js` '일정 미정'·'배정~미정'(A18과 함께)) |
 | A18 | 날짜 표기 통일(짧은·긴 표기, 기간 구분자, 해 넘김 연도) | `public/ax-manager/manager.js`, `model.js:173-227` | 대기 |
 | A19 | 긴 이름 말줄임표와 title(text-overflow: clip 17곳) | `public/ax-manager/styles.css` | 대기 |
 | A20 | 색으로만 구분하는 상태(단계 칩, 마감 임박)에 글자·aria 추가, 히트맵 범례 숫자 | `styles.css:7897`, `manager.js:785-811`, `:1576` | 대기 |
@@ -46,6 +46,8 @@
 | A34 | 셸 밖에서 연 관리장(`/ax-manager/index.html` 직접 열기)에서는 '업무 계정 연결하기'와 계정 설정 버튼이 부모 창이 없어 아무 일도 하지 않음(검토함만 닫힘) → 셸 밖이면 `/ax-manager` 계정 화면 링크로. 검토함을 닫을 때 포커스가 '검토 필요' 버튼으로 돌아가는지도 jsdom 테스트에서 확인되지 않음(7회차, 3회 시도 후 검사 뺌) → 브라우저 회귀로 확인 | `public/ax-manager/manager.js`(`connect-account`, `settings`, `close`) | 대기 |
 | A35 | GitHub 토큰 교환 실패를 한 문구('GitHub 계정 연결을 마치지 못했습니다. 관리장에서 다시 연결하세요')로 보여 줌. 받은 토큰이 읽기 전용 앱 토큰이 아닌 경우는 팀원이 다시 연결해도 안 되는 운영자 설정 문제 → 이 경우만 '관리장 운영자에게 문의하세요'로 나눔(8회차 검토 지적) | `src/lib/ax-manager/githubApi.ts`(`exchangeGithub`) | 대기 |
 | A36 | 관리장 시트가 400(`invalid_workspace`, `invalid_limit`)에도 '잠시 후 다시 확인합니다'를 보여 줌. 다시 읽어도 회복되지 않으므로 '관리장 운영자에게 문의하세요'로(10회차 검토 지적, 화면에서 거르는 값이라 실제로는 드묾) | `src/apps/ax-project-manager/SheetReader.tsx`(`failureMessages`) | 대기 |
+| A37 | 프로젝트 목록 행의 '태스크 3 · 기록 6'이 작업 내역을 '기록'으로 부름(용어집: '작업 내역') → '작업 내역 6'. 고친 뒤 문구 검사 규칙(패턴 '· 기록 ') 추가(12회차 캡처 `admin-desktop-work.txt`) | `public/ax-manager/manager.js:815`, `:949` | 대기 |
+| A38 | 서비스 이름이 셸 'AX팀 프로젝트 관리장', 바닥글 'AX 프로젝트 관리장', 용어집 'AX팀 관리장'으로 제각각 → 바닥글을 셸 제목과 맞춤(셸 제목을 바꿀지는 용어집 '제목 외' 해석에 따름, 12회차 캡처) | `public/ax-manager/manager.js:2323`(page-footer) | 대기 |
 
 ## 결정 (사용자 결정 전에는 구현하지 않음)
 

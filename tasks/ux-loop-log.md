@@ -4,6 +4,26 @@
 
 절차는 [UX 루프 운영 절차](../docs/runbooks/ux-loop.md)를 따른다. 새 기록은 이 줄 아래 맨 위에 추가한다.
 
+## 2026-12-28 12:00 KST · 13회차(정기 실행)
+
+- 준비: 잠금 없음 → 생성. 추적 파일 변경 없음. 작업 브랜치 미병합(PR #14 열림)
+- 처리: A18 일부. 작업 내역·자료 목록의 짧은 날짜 '12.09' → '12/9'(`date()`). 기간 구분자 ' ~ '·'~' → '–': 계획 기간(읽기·편집 모드 구분자·태스크 행), 실제 기간(`periodText`), 주간 보고 글. 계획 기간에 한쪽 날짜만 있으면 '12/7–'·'–12/16'(이전 '12/7 ~ –'). 프로젝트 기간 ' ~ 진행 중' → '–진행 중', ' 배정~미정' → ' 배정 · 마감 없음'. A18은 `진행` 유지(남은 것은 findings 표)
+- 고른 이유: A17(`진행`)의 남은 범위는 용어집 표기가 없어 막힘 → 다음 `대기` 자동 항목 A18
+- 바뀐 파일: `public/ax-manager/manager.js`, `model.js`, 테스트 `model.test.ts`(기대 문구 갱신, 사례 2개 추가: '12/2–진행 중', `periodText` '–12/16'), `ManagerJudgment.test.ts`, `os-integration/tests/preview.browser.cjs`(기대값 '12/7–12/16'·'12/8–12/14'), `docs/ux/wording-rules.json`(규칙 `date-range-tilde`)
+- 동작 변화: 문구만. 시트 게시 값 그대로: `autoSheetProjection.ts`는 model.js에서 `day`·`nextTask`·`progress`·`taskState`·`waitingReason`·`weekRange`·`weeklyReport`만 쓰고, 바뀐 `projectPeriod`·`span`·`weeklyReportText`는 쓰지 않음. `manager.js`의 `period.label === '일정 미정'` 비교 값은 바꾸지 않음
+- 중간 실수: 처음에 `plannedLabel`을 위해 `dash`의 빈 값을 ''로 바꿨다가 `dash`가 종료 예정·날짜 칸에도 쓰여 되돌리고 `plannedLabel` 안에서만 처리함(검증 전에 수정)
+- 검증:
+  - 시작 `loop-verify` 6단계 통과, 수정 후 6단계 통과, 검토 반영 후 6단계 통과
+  - `model.test.ts` 46개 통과(OS 별칭 설정 `.cache/ax-vitest.mjs`로 원본에서 실행)
+  - 독립 검토(dev-kit:code-reviewer, 같은 턴): 차단 결함 없음. 권고 반영: 편집 모드 계획 기간 구분자 '~'(`manager.js:494`) → '–', openEnd·`periodText` 테스트 추가. 기록만: 새 문구 규칙은 고친 두 문구('~ 진행', '배정~')의 재발만 잡음(검사기가 한글 든 문자열만 봄), 한쪽 날짜 계획 기간과 `date()` 형식은 화면 테스트 없음
+  - `loop-verify --ontology` 1차에 7단계 모두 통과(OS 관리장 테스트 45초). 테스트 파일·개수는 출력 꼬리에 없어 적지 못함
+  - 문구 검사: 17건(기준 17건, 변화 없음. 새 규칙 `date-range-tilde` 0건, 옛 문구 ' ~ 진행 중'·' 배정~미정'에는 걸리는 것을 정규식으로 확인)
+- Ontology 반영: 패키지 `.cache/ontology-handoff/2026-12-28T03-09-58-596Z`(4개 파일). copy 목록과 바꾼 원본 파일 일치, 충돌 0
+- 캡처: `.cache/ux-captures/2026-12-28T03-12-01-457Z`(14장). 캡처 문구에 '~' 없음, 기간은 '12/1–12/14' 형식
+- 새 검토(8번): 하루 첫 실행이 아니고 자동 항목이 남아 있어 하지 않음
+- 새 결정 대기: 없음(D16, D17 그대로). 해 넘김 연도 표기 형식은 용어집 제안이 필요(A18 남은 것)
+- 커밋: `f25fb98`(A18), 기록 커밋은 이어서
+
 ## 2026-12-28 10:00 KST · 12회차(정기 실행)
 
 - 준비: 잠금 없음 → 생성. 추적 파일 변경 없음. 작업 브랜치 미병합(PR #14 열림). 시작 전 사용자 커밋 `e0cd43b`·`7e29fdb`(12-28 오전)가 브랜치에 있음, 그대로 둠

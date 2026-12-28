@@ -1143,7 +1143,8 @@ function taskTimeline(p, month) {
         // One bar (기간): open runs from the first work day to today; completed ends on
         // its completion day, cancelled on its last work day.
         const finished = effectiveTask(t).status === 'completed',
-          bar = M.taskBar(effectiveTask(t), owner === '전체' ? '' : owner, AX_DATA.demoAsOf),
+          // Like the project row, a closed or waiting project's tasks never run to today.
+          bar = M.taskBar(effectiveTask(t), owner === '전체' ? '' : owner, AX_DATA.demoAsOf, ['closed', 'waiting'].includes(p.state)),
           barStyle = bar ? ganttBarStyle(bar, month) : '',
           note = finished ? ' · 완료' : effectiveTask(t).status === 'cancelled' ? ' · 취소' : '';
         const actual = barStyle

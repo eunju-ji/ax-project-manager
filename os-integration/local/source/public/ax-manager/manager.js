@@ -315,7 +315,7 @@ function projectSignals(p) {
   );
 }
 function stageChip(t, p) {
-  return t.stage ? stageTag(t.stage) : '—';
+  return t.stage ? stageTag(t.stage) : '–';
 }
 function projectAvatars(p) {
   const names = [...new Set([p.owner, ...p.tasks.flatMap(taskPeople)].filter(Boolean))];
@@ -416,8 +416,8 @@ const avatar = (owner) => {
   const n = ownerName(owner);
   return `<span class="avatar avatar-${n === '김지현' ? 1 : n === '박성진' ? 2 : 3}" title="${esc(n)}" aria-hidden="true">${esc(n.slice(0, 1))}</span>`;
 };
-const date = (s) => (s ? M.day(s).slice(5).replace('-', '.') : '—');
-const fullDate = (s) => (s ? M.day(s).replaceAll('-', '.') : '—');
+const date = (s) => (s ? M.day(s).slice(5).replace('-', '.') : '–');
+const fullDate = (s) => (s ? M.day(s).replaceAll('-', '.') : '–');
 const week = () => M.summaryRange(AX_DATA.demoAsOf, state.summaryUnit, state.week);
 // Legacy data has no kind; operational data must explicitly be completion.
 const completionReviews = () =>
@@ -547,7 +547,7 @@ function summaryTasks(all) {
         previous = project.id;
         return (
           group +
-          `<tr class="summary-task-row" role="button" tabindex="0" data-action="summary-task" data-task="${esc(t.id)}" aria-haspopup="dialog" aria-label="${esc(t.title)} 열기"><td><span class="summary-task-name">${esc(cleanWbs(t.title))}</span><span class="row-open">열기</span></td><td>${esc(people.join(', ') || (pendingWorkers ? '' : '담당자 미정'))}${pendingWorkers ? ' ' + unknownWorkerTag : ''}</td><td>${esc(M.taskCategory(t))}</td><td>${planStatus(t, true)}</td><td>${esc(plannedLabel(t))}</td><td>${esc(actualLabel(t))}</td><td>${esc(expectedLabel(t))}</td><td>${periodLogs.length}</td></tr>`
+          `<tr class="summary-task-row" role="button" tabindex="0" data-action="summary-task" data-task="${esc(t.id)}" aria-haspopup="dialog" aria-label="${esc(t.title)} 열기"><td><span class="summary-task-name">${esc(cleanWbs(t.title))}</span><span class="row-open">열기</span></td><td>${esc(people.join(', ') || (pendingWorkers ? '' : '–'))}${pendingWorkers ? ' ' + unknownWorkerTag : ''}</td><td>${esc(M.taskCategory(t))}</td><td>${planStatus(t, true)}</td><td>${esc(plannedLabel(t))}</td><td>${esc(actualLabel(t))}</td><td>${esc(expectedLabel(t))}</td><td>${periodLogs.length}</td></tr>`
         );
       })
       .join('') || '<tr><td colspan="8">태스크 없음</td></tr>'
@@ -1161,7 +1161,7 @@ function taskTimeline(p, month) {
           })
           .join('');
         const assignees = taskAssignees(t);
-        return `<div class="timeline-row task-gantt-row ${open ? 'is-expanded' : ''}" data-gantt-task="${esc(t.id)}"><button class="gantt-task-toggle wbs-columns" data-action="task" data-task="${esc(t.id)}" aria-expanded="${open}" aria-controls="${controls}"><span class="gantt-task-copy" style="--wbs-depth:1" title="${esc([t.title, t.description].filter(Boolean).join('\n'))}">${linearTheme() ? '' : '<span class="expand-chevron">›</span>'}<strong>${name}</strong>${checkTags(t)}</span><span class="wbs-owner">${avatar(assignees[0] || '미정')}<span>${esc([...new Set(assignees.map(ownerName))].join(', ') || '미정')}</span></span><span class="wbs-period">${esc(M.periodText(work.start, [work.end, effectiveTask(t).status === 'completed' && owner === '전체' ? M.day(effectiveTask(t).completedAt || '') : ''].sort().at(-1)) || '–')}</span><span>${planStatus(t, true)}<span class="row-open">열기</span></span></button><div class="timeline-lane">${wbsGrid(month)}${todayLine}${plan}${actual}${dots}</div></div>${open && !linearTheme() ? '<div class="gantt-task-details">' + taskDetails(t, p) + '</div>' : ''}`;
+        return `<div class="timeline-row task-gantt-row ${open ? 'is-expanded' : ''}" data-gantt-task="${esc(t.id)}"><button class="gantt-task-toggle wbs-columns" data-action="task" data-task="${esc(t.id)}" aria-expanded="${open}" aria-controls="${controls}"><span class="gantt-task-copy" style="--wbs-depth:1" title="${esc([t.title, t.description].filter(Boolean).join('\n'))}">${linearTheme() ? '' : '<span class="expand-chevron">›</span>'}<strong>${name}</strong>${checkTags(t)}</span><span class="wbs-owner">${avatar(assignees[0] || '미정')}<span>${esc([...new Set(assignees.map(ownerName))].join(', ') || '–')}</span></span><span class="wbs-period">${esc(M.periodText(work.start, [work.end, effectiveTask(t).status === 'completed' && owner === '전체' ? M.day(effectiveTask(t).completedAt || '') : ''].sort().at(-1)) || '–')}</span><span>${planStatus(t, true)}<span class="row-open">열기</span></span></button><div class="timeline-lane">${wbsGrid(month)}${todayLine}${plan}${actual}${dots}</div></div>${open && !linearTheme() ? '<div class="gantt-task-details">' + taskDetails(t, p) + '</div>' : ''}`;
       })
       .join('');
   const ordered = [...planned, ...activity];
@@ -1179,7 +1179,7 @@ function taskTimeline(p, month) {
       .join('') + rows(ordered.filter((t) => !t.stage))
   );
 }
-const planDate = (s) => (s ? Number(s.slice(5, 7)) + '/' + Number(s.slice(8, 10)) : '—');
+const planDate = (s) => (s ? Number(s.slice(5, 7)) + '/' + Number(s.slice(8, 10)) : '–');
 function statusLegend() {
   return (
     '<span class="work-record-legend">● 작업한 날</span>' +
@@ -1377,7 +1377,7 @@ function adminProjectDetail(p) {
     <header class="admin-detail-intro"><h1 id="admin-heading" tabindex="-1">${esc(p.name)}</h1>
       ${purpose.map(line => `<p>${esc(line)}</p>`).join('')}
       ${p.outcome && !purpose.includes(p.outcome) ? `<p><strong>결과</strong> ${esc(p.outcome)}</p>` : ''}
-      <div class="admin-status-actions"><dl>${[['담당', ownerName(p.owner) || '미정'], ['분류', kind], ['상태', projectState]].filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${projectWaitButton(p)}${projectLifecycleButton(p)}</div>
+      <div class="admin-status-actions"><dl>${[['담당', ownerName(p.owner) || '–'], ['분류', kind], ['상태', projectState]].filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${projectWaitButton(p)}${projectLifecycleButton(p)}</div>
       <span role="status">${esc(saveStatus)}</span>
     </header><div class="admin-detail-columns">
     <section class="admin-detail-block"><h2>태스크 <small>${tasks.length}개</small></h2>
@@ -1652,7 +1652,7 @@ function layoutProjects(rail = false) {
                         : next.startDate
                           ? '시작 ' + planDate(next.startDate)
                           : '마감 없음')
-                  : '—',
+                  : '–',
               ) +
               '</dd></div><div><dt>참여</dt><dd class="project-participants">' +
               (people
@@ -1669,7 +1669,7 @@ function layoutProjects(rail = false) {
                     '%</span>'
                   );
                 })
-                .join('') || '—') +
+                .join('') || '–') +
               '</dd></div></dl>'
             : '') +
           '</div></article>'

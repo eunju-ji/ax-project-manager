@@ -190,6 +190,12 @@ async function main() {
           check((await row.locator("td").nth(5).innerText()) === "12/8~12/14", "실제 기간이 작업 기간이 아닙니다");
           check(!await table.locator('[data-task="T-undated"]').count(), "날짜 미상 작업이 기간 작업으로 집계됐습니다");
           check(!await weekly.locator('.summary-undated').count(), "기간 밖 확인 목록이 표시됐습니다");
+          const valueCells = await page
+            .locator("#main td, #main dd, #main time, #main .wbs-period, #main .wbs-owner > span:last-child")
+            .evaluateAll((c) => c.map((x) => x.textContent.trim()));
+          check(valueCells.length > 0, "빈 값 검사 대상 칸을 찾지 못했습니다");
+          check(!valueCells.some((t) => t.includes("—")), "빈 값에 '—'가 남아 있습니다('–'로 씁니다)");
+          check(!valueCells.some((t) => /^(담당자 )?미정$/.test(t)), "표·정의 목록 칸에 '미정'이 남아 있습니다('–'로 씁니다)");
         }
         await page.screenshot({
           path: path.join(output, variant + ".png"),

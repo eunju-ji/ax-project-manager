@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   consolidationReview, defaultChoices, norm, sourceGroup, str, type Receipt, type Snapshot,
 } from './manualLedger';
-import type { ProjectState, QuestionKind } from './ledgerTypes';
+import { QUESTION_KINDS, type ProjectState, type QuestionKind } from './ledgerTypes';
 import { mergeProjects, mergeTasks, moveTask, renameTask, setProjectState } from './projectOps';
 
 type Row = Record<string, unknown>;
@@ -239,6 +239,7 @@ export function siblings(data: Ledger, review: Row): Row[] {
 }
 
 export function choicesOf(review: Row): string[] {
+  if (!QUESTION_KINDS.includes(review.question_kind as QuestionKind)) return [];
   return Array.isArray(review.choices)
     ? review.choices.map(str)
     : (defaultChoices[review.question_kind as QuestionKind] ?? []);

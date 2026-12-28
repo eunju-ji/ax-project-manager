@@ -416,7 +416,7 @@ const avatar = (owner) => {
   const n = ownerName(owner);
   return `<span class="avatar avatar-${n === '김지현' ? 1 : n === '박성진' ? 2 : 3}" title="${esc(n)}" aria-hidden="true">${esc(n.slice(0, 1))}</span>`;
 };
-const date = (s) => (s ? M.day(s).slice(5).replace('-', '.') : '–');
+const date = (s) => (s ? planDate(M.day(s)) : '–');
 const fullDate = (s) => (s ? M.day(s).replaceAll('-', '.') : '–');
 const week = () => M.summaryRange(AX_DATA.demoAsOf, state.summaryUnit, state.week);
 // Legacy data has no kind; operational data must explicitly be completion.
@@ -471,7 +471,7 @@ function statusFilters(tasks, value, actionName) {
 // 계획 기간 = start/due only; 실제 기간 is a separate cell (ADR 2026-12-14 §2).
 const dash = (d) => (d ? planDate(d) : '–');
 function plannedLabel(task) {
-  return task.startDate || task.dueDate ? `${dash(task.startDate)} ~ ${dash(task.dueDate)}` : '–';
+  return task.startDate || task.dueDate ? `${task.startDate ? planDate(task.startDate) : ''}–${task.dueDate ? planDate(task.dueDate) : ''}` : '–';
 }
 function actualLabel(task) {
   const a = M.taskActual(effectiveTask(task));
@@ -491,7 +491,7 @@ function drawerDates(t) {
   const task = effectiveTask(t),
     done = task.status === 'completed',
     end = M.taskActual(task).expectedEnd,
-    plan = `<span class="date-range">${dateControl('start_date', t.id, t.startDate, '계획 시작')}<span class="date-sep" aria-hidden="true">~</span>${dateControl('due_date', t.id, t.dueDate, '계획 마감')}</span>`,
+    plan = `<span class="date-range">${dateControl('start_date', t.id, t.startDate, '계획 시작')}<span class="date-sep" aria-hidden="true">–</span>${dateControl('due_date', t.id, t.dueDate, '계획 마감')}</span>`,
     finish = done
       ? dateControl('completed_at', t.id, t.completedAt, '완료일')
       : dateControl('eta', t.id, end, '종료 예정');
@@ -1215,7 +1215,7 @@ function planStatus(t, dot = false) {
 }
 function taskItem(t, p) {
   const open = state.expanded.has(t.id);
-  return `<article class="task-item ${open ? 'is-expanded' : ''}"><button class="task-toggle" data-action="task" data-task="${esc(t.id)}" aria-expanded="${open}" aria-controls="task-${esc(t.id)}"><span class="expand-chevron">›</span><span class="task-copy"><strong>${esc(t.title)} ${t.planSource === 'wbs' ? planStatus(t) : workStatus(t.id) + ' ' + dueLabel(t)} ${checkTags(t)}</strong><small>${t.planSource === 'wbs' ? esc(taskPeopleLabel(t) || '담당 미정') + ' · ' + planDate(t.startDate) + '~' + planDate(t.dueDate) : esc(t.summary)}</small></span><span class="task-output-count">${t.subtasks.length}건의 작업 내역</span><time>${date(t.createdAt)}</time></button>${open ? taskDetails(t, p) : ''}</article>`;
+  return `<article class="task-item ${open ? 'is-expanded' : ''}"><button class="task-toggle" data-action="task" data-task="${esc(t.id)}" aria-expanded="${open}" aria-controls="task-${esc(t.id)}"><span class="expand-chevron">›</span><span class="task-copy"><strong>${esc(t.title)} ${t.planSource === 'wbs' ? planStatus(t) : workStatus(t.id) + ' ' + dueLabel(t)} ${checkTags(t)}</strong><small>${t.planSource === 'wbs' ? esc(taskPeopleLabel(t) || '담당 미정') + ' · ' + plannedLabel(t) : esc(t.summary)}</small></span><span class="task-output-count">${t.subtasks.length}건의 작업 내역</span><time>${date(t.createdAt)}</time></button>${open ? taskDetails(t, p) : ''}</article>`;
 }
 function taskDetails(t, p) {
   return `<div class="task-expanded" id="task-${esc(t.id)}">${taskReviewForm(t, p)}<p class="task-description">${esc(t.detail)}</p><div class="subtask-heading"><span>작업 내역</span><small>담당자 / 기록 시각 / 관련 자료</small></div><div class="subtask-list">${t.subtasks.map((s) => `<article class="subtask-row"><span class="subtask-branch">└</span><div><strong>${esc(s.title)}</strong><div class="subtask-execution-log"><span class="execution-log-label">작업 내역</span><time datetime="${esc(s.performedAt)}">${clockTime(s.performedAt)}</time><p>${esc(s.summary)}</p></div>${worklogReviewNote(t.id,s.id)}${artifactButton(p, t, s)}</div><span class="subtask-person">${s.owner ? avatar(s.owner) : ''}${workerLabel(s)}</span></article>`).join('')}</div><div class="task-decision"><span>${icon('info', 14)} 결정사항</span><p>${esc(t.decision)}</p></div></div>`;

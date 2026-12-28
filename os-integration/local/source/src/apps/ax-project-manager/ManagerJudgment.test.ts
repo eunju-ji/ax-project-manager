@@ -119,13 +119,13 @@ it('renders the progress bar, period and the closed project section without a re
   )!;
   expect(row.querySelector('.wbs-progress')?.textContent).toContain('완료 1 · 진행 1 · 예정 1');
   expect(row.querySelectorAll('.progress-segments i')).toHaveLength(3);
-  expect(row.querySelector('.wbs-period')?.textContent).toContain('12/1~12/6');
+  expect(row.querySelector('.wbs-period')?.textContent).toContain('12/1–12/6');
   expect(row.querySelector('.wbs-period')?.textContent).toContain('마지막 활동 3일 전');
   expect(row.textContent).not.toContain('다시 열림');
   const other = [...doc.querySelectorAll('.wbs-project-row')].find((r) =>
     r.textContent?.includes('다른 진행 프로젝트'),
   )!;
-  expect(other.querySelector('.wbs-period')?.textContent).toContain('12/8 배정~미정');
+  expect(other.querySelector('.wbs-period')?.textContent).toContain('12/8 배정 · 마감 없음');
   // Closed projects appear in the separate history section.
   expect([...doc.querySelectorAll('.wbs-project-row')].some((r) => r.textContent?.includes('끝난 행사'))).toBe(false);
   const filters = doc.querySelector('.project-toolbar .status-filters')!.textContent;

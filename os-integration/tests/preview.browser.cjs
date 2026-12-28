@@ -186,8 +186,8 @@ async function main() {
           for (const id of ["T-drive-2", "T-search-eval", "T-mgr-weekly"])
             check(await table.locator(`.summary-task-row[data-task="${id}"]`).count() === 1, "기간 작업 태스크 누락 또는 중복: " + id);
           check(await table.locator(".summary-task-row").count() === 3, "선택 기간 작업 기록이 없는 태스크가 포함됐습니다");
-          check((await row.locator("td").nth(4).innerText()) === "12/7 ~ 12/16", "계획 기간이 계획 날짜가 아닙니다");
-          check((await row.locator("td").nth(5).innerText()) === "12/8~12/14", "실제 기간이 작업 기간이 아닙니다");
+          check((await row.locator("td").nth(4).innerText()) === "12/7–12/16", "계획 기간이 계획 날짜가 아닙니다");
+          check((await row.locator("td").nth(5).innerText()) === "12/8–12/14", "실제 기간이 작업 기간이 아닙니다");
           check(!await table.locator('[data-task="T-undated"]').count(), "날짜 미상 작업이 기간 작업으로 집계됐습니다");
           check(!await weekly.locator('.summary-undated').count(), "기간 밖 확인 목록이 표시됐습니다");
           const valueCells = await page
@@ -208,8 +208,8 @@ async function main() {
         {
           const props = await drawerProperties(page);
           const want = {
-            "계획 기간": "12/7 ~ 12/16",
-            "실제 기간": "12/8~12/14",
+            "계획 기간": "12/7–12/16",
+            "실제 기간": "12/8–12/14",
             "종료 예정": "12/16",
           };
           for (const [k, v] of Object.entries(want))

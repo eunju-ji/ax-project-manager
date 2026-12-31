@@ -18,7 +18,7 @@ export function isNamedEditor(
 }
 
 export const missingEditor =
-  'AX_TF 공유 드라이브에서 OS 로그인 이메일의 편집 멤버 권한을 확인할 수 없습니다. 드라이브 관리자에게 권한을 확인하거나 팀 관리장에 초대를 요청하세요.';
+  'AX팀 공유 드라이브의 편집 멤버인지 확인하지 못했습니다. 드라이브 관리자에게 OS 로그인 이메일의 편집 권한을 요청하거나 관리장 운영자에게 초대를 요청하세요.';
 
 const pageShape = z.object({
   permissions: z.array(

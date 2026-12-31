@@ -11,6 +11,9 @@ export class GithubFailure extends Error {
   }
 }
 
+export const githubNotReady =
+  'GitHub 연결이 아직 준비되지 않았습니다. 관리장 운영자에게 문의하세요.';
+
 export function githubConfigured() {
   return !!(
     process.env.AX_GITHUB_CLIENT_ID &&
@@ -52,7 +55,7 @@ export async function exchangeGithub(parameters: Record<string, string>): Promis
   });
   const data = await res.json();
   if (!res.ok || typeof data.access_token !== 'string' || !data.access_token.startsWith('ghu_'))
-    throw new GithubFailure(403, '읽기 전용 GitHub App 연결을 다시 시작하세요.');
+    throw new GithubFailure(403, 'GitHub 계정 연결을 마치지 못했습니다. 관리장에서 다시 연결하세요.');
   return {
     access: data.access_token,
     refresh: typeof data.refresh_token === 'string' ? data.refresh_token : null,

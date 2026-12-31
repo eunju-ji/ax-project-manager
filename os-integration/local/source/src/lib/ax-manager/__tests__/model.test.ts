@@ -76,6 +76,15 @@ describe('taskState (design 8)', () => {
     ).toBe('needs_check');
   });
 
+  it("a waiting project's planned task is not flagged for checking, even past its due date", () => {
+    expect(
+      model.taskState(
+        task({ status: 'planned', assignedAt: '2026-11-01', dueDate: '2026-12-01', projectWaiting: true }),
+        asOf,
+      ),
+    ).toBe('planned');
+  });
+
   it('work makes a task active, and late once its due date passed', () => {
     expect(model.taskState(task({ status: 'in_progress', subtasks: [work('2026-12-08')] }), asOf)).toBe(
       'active',
@@ -138,9 +147,9 @@ describe('projectPeriod', () => {
       activity: '마지막 활동 3일 전',
     });
   });
-  it('shows "M/D 배정~미정" when only an assignment exists', () => {
+  it('shows "M/D 배정 · 마감 없음" when only an assignment exists', () => {
     const p = { tasks: [task({ status: 'planned', assignedAt: '2026-12-07' })] };
-    expect(model.projectPeriod(p, asOf)).toEqual({ label: '12/7 배정~미정', activity: '' });
+    expect(model.projectPeriod(p, asOf)).toEqual({ label: '12/7 배정 · 마감 없음', activity: '' });
   });
   it('keeps the planned range when a due date exists', () => {
     const p = {
@@ -149,6 +158,20 @@ describe('projectPeriod', () => {
       ],
     };
     expect(model.projectPeriod(p, asOf)).toEqual({ label: '12/2–12/20', activity: '마지막 활동 오늘' });
+  });
+  it('shows an open plan as "M/D–진행 중" with one separator', () => {
+    const p = {
+      tasks: [
+        task({ status: 'in_progress', startDate: '2026-12-02', dueDate: '2026-12-05', subtasks: [work('2026-12-03')] }),
+        task({ status: 'in_progress', startDate: '2026-12-04', subtasks: [work('2026-12-09')] }),
+      ],
+    };
+    expect(model.projectPeriod(p, asOf).label).toBe('12/2–진행 중');
+  });
+  it('periodText writes ranges with "–" only', () => {
+    expect(model.periodText('2026-12-08', '2026-12-14')).toBe('12/8–12/14');
+    expect(model.periodText('', '2026-12-16')).toBe('–12/16');
+    expect(model.periodText('2026-12-08', '')).toBe('12/8');
   });
 });
 
@@ -483,8 +506,8 @@ describe('weekly report on the synthetic ledger', () => {
     const text = model.weeklyReportText(report, (id: string) =>
       fixture.persons.find((p: { person_id: string }) => p.person_id === id)?.display_name ?? id,
     );
-    expect(text).toContain('- 2팀 이관 완료 (박도윤, 김하늘) · 12/9~12/11 · 종료 예정 12/22');
-    expect(text).toContain('- 2팀 이관 완료 (박도윤) · 12/9~12/14 · 종료 예정 12/22');
+    expect(text).toContain('- 2팀 이관 완료 (박도윤, 김하늘) · 12/9–12/11 · 종료 예정 12/22');
+    expect(text).toContain('- 2팀 이관 완료 (박도윤) · 12/9–12/14 · 종료 예정 12/22');
     expect(text).not.toContain('투입');
     expect(text).toContain('- 시트 주간 탭 정리 (이서준) · 작업 없음 · 종료 예정 미정');
     expect(text).toContain('    · 외 1건');

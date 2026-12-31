@@ -186,10 +186,16 @@ async function main() {
           for (const id of ["T-drive-2", "T-search-eval", "T-mgr-weekly"])
             check(await table.locator(`.summary-task-row[data-task="${id}"]`).count() === 1, "기간 작업 태스크 누락 또는 중복: " + id);
           check(await table.locator(".summary-task-row").count() === 3, "선택 기간 작업 기록이 없는 태스크가 포함됐습니다");
-          check((await row.locator("td").nth(4).innerText()) === "12/7 ~ 12/16", "계획 기간이 계획 날짜가 아닙니다");
-          check((await row.locator("td").nth(5).innerText()) === "12/8~12/14", "실제 기간이 작업 기간이 아닙니다");
+          check((await row.locator("td").nth(4).innerText()) === "12/7–12/16", "계획 기간이 계획 날짜가 아닙니다");
+          check((await row.locator("td").nth(5).innerText()) === "12/8–12/14", "실제 기간이 작업 기간이 아닙니다");
           check(!await table.locator('[data-task="T-undated"]').count(), "날짜 미상 작업이 기간 작업으로 집계됐습니다");
           check(!await weekly.locator('.summary-undated').count(), "기간 밖 확인 목록이 표시됐습니다");
+          const valueCells = await page
+            .locator("#main td, #main dd, #main time, #main .wbs-period, #main .wbs-owner > span:last-child")
+            .evaluateAll((c) => c.map((x) => x.textContent.trim()));
+          check(valueCells.length > 0, "빈 값 검사 대상 칸을 찾지 못했습니다");
+          check(!valueCells.some((t) => t.includes("—")), "빈 값에 '—'가 남아 있습니다('–'로 씁니다)");
+          check(!valueCells.some((t) => /^(담당자 )?미정$/.test(t)), "표·정의 목록 칸에 '미정'이 남아 있습니다('–'로 씁니다)");
         }
         await page.screenshot({
           path: path.join(output, variant + ".png"),
@@ -202,8 +208,8 @@ async function main() {
         {
           const props = await drawerProperties(page);
           const want = {
-            "계획 기간": "12/7 ~ 12/16",
-            "실제 기간": "12/8~12/14",
+            "계획 기간": "12/7–12/16",
+            "실제 기간": "12/8–12/14",
             "종료 예정": "12/16",
           };
           for (const [k, v] of Object.entries(want))
@@ -315,6 +321,8 @@ async function connectedBoard(browser) {
     await page.waitForURL("**/ax-manager?view=admin&project=P-manager");
     const back = frame.locator('[data-action="admin-board"]');
     await back.waitFor();
+    // The back button must not repeat the board title it returns to (A22).
+    check((await back.innerText()).trim() === "프로젝트 목록으로", "상세의 뒤로 가기 버튼 이름이 목록 제목과 같습니다");
     await frame.locator(".admin-detail-intro dl div").filter({ has: frame.getByText("상태", { exact: true }) })
       .getByText("진행 중", { exact: true }).waitFor();
     await frame.getByText("주간 보고 자료를 원장에서 만든다", { exact: true }).first().waitFor();
@@ -397,6 +405,8 @@ async function editInPlace(browser, output) {
     const props = Object.keys(await drawerProperties(page));
     check(["계획 기간", "실제 기간", "종료 예정"].every((k) => props.includes(k)), "상세 일정 항목이 빠졌습니다: " + props);
     check(!(await drawer.getByText("일정 미정").count()), "상세에 일정 미정이 남아 있습니다");
+    check(!(await drawer.getByText(/(시각|날짜) 미상/).count()), "상세 작업 내역에 '미상' 표기가 남아 있습니다");
+    check((await drawer.getByText(/^(시각|날짜) 없음$/).count()) > 0, "날짜 없는 작업 내역에 '날짜 없음'·'시각 없음' 표기가 없습니다");
     const picks = await drawer.locator(".task-properties .date-pick").evaluateAll((i) => i.map((x) => x.dataset.inline));
     check(JSON.stringify(picks) === JSON.stringify(["start_date", "due_date", "eta"]), "상세 날짜 입력이 다릅니다: " + picks);
     check(

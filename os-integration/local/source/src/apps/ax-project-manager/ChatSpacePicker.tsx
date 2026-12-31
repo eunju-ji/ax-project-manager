@@ -10,7 +10,9 @@ type Settings = {
   error?: string;
 };
 
-function Picker({ accountId }: { accountId: string }) {
+type PickerProps = { accountId: string; openOnMount?: boolean };
+
+function Picker({ accountId, openOnMount }: PickerProps) {
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [settings, setSettings] = useState<Settings>();
@@ -38,17 +40,11 @@ function Picker({ accountId }: { accountId: string }) {
     }
   }, [endpoint]);
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (
-      openedAfterConnect.current ||
-      params.get('view') !== 'accounts' ||
-      params.get('account') !== accountId
-    )
-      return;
+    if (openedAfterConnect.current || !openOnMount) return;
     openedAfterConnect.current = true;
     setExpanded(true);
     void load();
-  }, [accountId, load]);
+  }, [openOnMount, load]);
   async function save(names: string[]) {
     if (!settings) return;
     setBusy(true);
@@ -148,6 +144,7 @@ function Picker({ accountId }: { accountId: string }) {
   );
 }
 
-export default function ChatSpacePicker({ accountId }: { accountId: string }) {
-  return <Picker key={accountId} accountId={accountId} />;
+/** `openOnMount`: the account just came back from Google sign-in, so open its space list. */
+export default function ChatSpacePicker({ accountId, openOnMount }: PickerProps) {
+  return <Picker key={accountId} accountId={accountId} openOnMount={openOnMount} />;
 }

@@ -165,6 +165,8 @@
     // A person confirmed a planned task as under way (progress question answer).
     if (t.status === 'in_progress' && (t.assignedAt || t.planConfirmedAt))
       return overdue ? 'late' : 'active';
+    // A waiting project's plans are set aside: nothing to check until real work resumes it.
+    if (t.projectWaiting) return 'planned';
     if (overdue) return 'needs_check';
     // Same rule as the server progress question: no check until the planned start date has passed.
     if (day(t.startDate) >= today) return 'planned';
@@ -197,13 +199,13 @@
       const range = plannedRange({ ...p, tasks }, asOf);
       if (range)
         return {
-          label: md(range.start) + (range.openEnd ? ' ~ 진행 중' : '–' + md(range.end)),
+          label: md(range.start) + (range.openEnd ? '–진행 중' : '–' + md(range.end)),
           activity,
         };
     }
     if (days.length) return { label: md(days[0]) + '–' + md(days.at(-1)), activity };
     const assigned = tasks.map((t) => day(t.assignedAt)).filter(Boolean).sort()[0];
-    return { label: assigned ? md(assigned) + ' 배정~미정' : '일정 미정', activity: '' };
+    return { label: assigned ? md(assigned) + ' 배정 · 마감 없음' : '일정 미정', activity: '' };
   };
   // History keeps a closed project's work up to its close day (design 8 ruling).
   const beforeClose = (p) => {
@@ -718,10 +720,10 @@
     ['thisWeek', 'continuing', '이번 주 계속'],
     ['thisWeek', 'starting', '이번 주 시작'],
   ];
-  const span = (a, b) => (!a && !b ? '' : a === b || !b ? md(a) : !a ? '~' + md(b) : md(a) + '~' + md(b));
+  const span = (a, b) => (!a && !b ? '' : a === b || !b ? md(a) : !a ? '–' + md(b) : md(a) + '–' + md(b));
   // Plain text: grouped by project, one line per task, worklog titles indented.
   const weeklyReportText = (report, name = (id) => id) => {
-    const range = (r) => md(r.start) + '~' + md(r.end);
+    const range = (r) => md(r.start) + '–' + md(r.end);
     const groups = [...reportGroups, [null, 'stalled', '확인 필요']];
     return groups
       .map(([week, key, label]) => {

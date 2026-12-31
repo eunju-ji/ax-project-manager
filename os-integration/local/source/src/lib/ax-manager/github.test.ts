@@ -47,6 +47,18 @@ afterEach(() => {
 });
 
 describe('AX GitHub account connection', () => {
+  it('tells members who to ask when GitHub is not set up, without internal names', async () => {
+    vi.stubEnv('AX_GITHUB_CLIENT_ID', '');
+    const res = await connect(req('/api/ax-manager/github/connect'));
+    expect(res.status).toBe(503);
+    const { error } = await res.json();
+    expect(error).toContain('관리장 운영자에게 문의하세요');
+    expect(error).not.toMatch(/GitHub App|OAuth/);
+    const page = await (await callback(req(githubCallback + '?code=code&state=x'))).text();
+    expect(page).toContain('업무 계정을 연결하지 못했습니다');
+    expect(page).toContain('관리장 운영자에게 문의하세요');
+    expect(page).not.toMatch(/GitHub App|OAuth/);
+  });
   it('uses consent bound to user, provider and browser, with no repository write scope', async () => {
     const res = await connect(req('/api/ax-manager/github/connect'));
     const target = new URL(res.headers.get('location')!);

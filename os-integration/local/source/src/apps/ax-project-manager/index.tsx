@@ -74,6 +74,7 @@ export default function AxProjectManagerApp() {
     if (window.location.pathname === '/ax-manager') {
       const url = new URL(window.location.href);
       url.searchParams.delete('account');
+      url.searchParams.delete('connected');
       url.searchParams.delete('githubAccount');
       url.searchParams.delete('tab');
       url.searchParams.delete('through');

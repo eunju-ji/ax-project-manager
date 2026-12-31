@@ -5,6 +5,7 @@ import {
   githubCallback,
   githubConfigured,
   githubCookie,
+  githubNotReady,
   githubRedirect,
 } from '@/lib/ax-manager/githubApi';
 export const dynamic = 'force-dynamic';
@@ -21,7 +22,7 @@ async function authorize(req: NextRequest, team: boolean) {
   const user = await browserUser(req);
   if (!user) return noSession();
   if (!githubConfigured())
-    return Response.json({ error: 'GitHub App 설정이 필요합니다.' }, { status: 503 });
+    return Response.json({ error: githubNotReady }, { status: 503 });
   if (!team && req.nextUrl.searchParams.get('team') === '1')
     return NextResponse.redirect(redirectUri('/ax-manager?view=accounts'), 303);
   const { state, verifier, challenge } = startConsent(

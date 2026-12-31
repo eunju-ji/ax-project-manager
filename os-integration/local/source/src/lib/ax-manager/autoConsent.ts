@@ -28,7 +28,7 @@ export async function enrollTeamAccount(
     FOR SHARE OF m,w`);
   if (!team)
     throw new TeamJoinError(
-      '팀 관리자에게 Ontology 로그인 이메일로 초대를 요청한 뒤 업무 계정을 연결하세요.',
+      '관리장 운영자에게 OS 로그인 이메일로 초대를 요청한 뒤 업무 계정을 연결하세요.',
     );
   const column = provider === 'google' ? sql`google_id` : sql`github_id`;
   for (const kind of provider === 'google' ? ['collect', 'publish'] : ['collect']) {
